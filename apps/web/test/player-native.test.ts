@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { Api } from "../src/api.ts";
+import { createPlayer } from "../src/player.ts";
+
+class FakeVideo {
+  currentTime = 0;
+  paused = false;
+  ended = false;
+  src = "";
+  loadCalls = 0;
+  playCalls = 0;
+  srcHistory: string[] = [];
+  private listeners = new Map<string, Set<() => void>>();
+
+  canPlayType(type: string) {
+    return type === "application/vnd.apple.mpegurl" ? "maybe" : "";
+  }
+
+  addEventListener(event: string, fn: () => void) {
+    const set = this.listeners.get(event) ?? new Set();
+    set.add(fn);
+    this.listeners.set(event, set);
+  }
+
+  removeEventListener(event: string, fn: () => void) {
+    this.listeners.get(event)?.delete(fn);
+  }
+
+  emit(event: string) {
+    for (const fn of this.listeners.get(event) ?? []) fn();
+  }
+
+  pause() {
+    this.paused = true;
+  }
+
+  removeAttribute(name: string) {
+    if (name === "src") this.src = "";
+  }
+
+  load() {
+    this.loadCalls += 1;
+    this.currentTime = 0;
+  }
+
+  async play() {
+    this.playCalls += 1;
+    this.paused = false;
+    this.srcHistory.push(this.src);
+  }
+}
+
+function installNativeEnv() {
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+
+  const docListeners = new Map<string, Set<() => void>>();
+  const winListeners = new Map<string, Set<() => void>>();
+
+  const fakeWindow = {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    addEventListener(event: string, fn: () => void) {
+      const set = winListeners.get(event) ?? new Set();
+      set.add(fn);
+      winListeners.set(event, set);
+    },
+    removeEventListener(event: string, fn: () => void) {
+      winListeners.get(event)?.delete(fn);
+    },
+  };
+
+  const fakeDocument = {
+    hidden: false,
+    addEventListener(event: string, fn: () => void) {
+      const set = docListeners.get(event) ?? new Set();
+      set.add(fn);
+      docListeners.set(event, set);
+    },
+    removeEventListener(event: string, fn: () => void) {
+      docListeners.get(event)?.delete(fn);
+    },
+  };
+
+  Object.defineProperty(globalThis, "window", { value: fakeWindow, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "document", { value: fakeDocument, configurable: true, writable: true });
+  Object.defineProperty(globalThis, "fetch", {
+    value: async () => new Response("#EXTM3U\n#EXTINF:2,\n/v1/hls/s1/media?path=%2Face%2Fc%2Fa%2F0.ts\n", { status: 200 }),
+    configurable: true,
+    writable: true,
+  });
+
+  return () => {
+    Object.defineProperty(globalThis, "window", { value: prevWindow, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "document", { value: prevDocument, configurable: true, writable: true });
+    Object.defineProperty(globalThis, "fetch", { value: prevFetch, configurable: true, writable: true });
+  };
+}
+
+describe("player HLS nativo (watchdog y error antes de playing)", () => {
+  it("si video emite error antes de onPlaying, recarga una vez y no pisa reloadUsed al entrar en playing", async () => {
+    const restore = installNativeEnv();
+    const video = new FakeVideo();
+    let fatalCalls = 0;
+    const api = {
+      open: async () => ({
+        sessionId: "11111111-1111-4111-8111-111111111111",
+        playbackId: "22222222-2222-4222-8222-222222222222",
+        manifestUrl: "/v1/hls/11111111-1111-4111-8111-111111111111/index.m3u8",
+      }),
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined, {
+      onFatal: () => {
+        fatalCalls += 1;
+      },
+    });
+
+    try {
+      // Simula que el primer play() falla (p. ej. autoplay o carga inicial) sin haber disparado playing aún.
+      let firstPlay = true;
+      const origPlay = video.play.bind(video);
+      video.play = async () => {
+        if (firstPlay) {
+          firstPlay = false;
+          throw new Error("autoplay");
+        }
+        return origPlay();
+      };
+
+      await player.play("a".repeat(40), "Canal iOS");
+
+      // Error ANTES de onPlaying: debe hacer la recarga única sin llamar aún a onFatal.
+      const loadsBefore = video.loadCalls;
+      video.emit("error");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(fatalCalls, 0);
+      assert.equal(video.loadCalls, loadsBefore + 1);
+      assert.equal(video.src, "/v1/hls/11111111-1111-4111-8111-111111111111/index.m3u8");
+
+      // Ahora dispara playing tras la recarga: NO debe resetear reloadUsed a false.
+      video.emit("playing");
+
+      // Segundo error tras haber consumido la recarga única: debe escalar a onFatal, no entrar en bucle.
+      video.emit("error");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(fatalCalls, 1);
+    } finally {
+      await player.destroy();
+      restore();
+    }
+  });
+});

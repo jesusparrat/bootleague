@@ -1,0 +1,35 @@
+import { matchesQuery, type Catalog, type Channel, type Source } from "@bootlyga/domain";
+import type { ActiveSelection, AppState } from "./app-state.ts";
+import { sourcesForChannel } from "./failover.ts";
+
+export function channelSources(catalog: Catalog, channelId: string, failedIds?: Iterable<string>): Source[] {
+  return sourcesForChannel(catalog.sources, channelId, failedIds);
+}
+
+export function activeSelection(state: AppState): ActiveSelection | null {
+  if (!state.activeChannelId) return null;
+  const channel = state.catalog.channels.find((item) => item.id === state.activeChannelId);
+  if (!channel) return null;
+  const sources = channelSources(state.catalog, channel.id, state.failedSourceIds);
+  const source = sources.find((item) => item.id === state.activeSourceId) ?? sources[0];
+  if (!source) return null;
+  return { channel, source, sources };
+}
+
+export function visibleChannels(state: AppState): { channel: Channel; primary: Source; sources: Source[] }[] {
+  const rows = state.catalog.channels.flatMap((channel) => {
+    const sources = channelSources(state.catalog, channel.id);
+    const primary = sources[0];
+    return primary ? [{ channel, primary, sources }] : [];
+  }).filter((item) => matchesQuery(item.channel, state.query));
+  if (state.group === "Todos") return rows;
+  return rows.filter((item) => item.channel.group === state.group);
+}
+
+export function nextSourceForActive(state: AppState): { channel: Channel; source: Source } | null {
+  const current = activeSelection(state);
+  if (!current || current.sources.length <= 1) return null;
+  const index = current.sources.findIndex((item) => item.id === current.source.id);
+  const next = current.sources[(index + 1) % current.sources.length];
+  return next ? { channel: current.channel, source: next } : null;
+}

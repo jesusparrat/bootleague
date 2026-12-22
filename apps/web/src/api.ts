@@ -65,6 +65,22 @@ export function createApi(token: string) {
         method: "DELETE",
         keepalive: true,
       }),
+    reportSourceHealth: async (sourceId: string, ok: boolean) => {
+      try {
+        const headers = new Headers();
+        headers.set("authorization", `Bearer ${token}`);
+        headers.set("content-type", "application/json");
+        const response = await fetch(`/v1/sources/${sourceId}/health`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ok }),
+          credentials: "same-origin",
+        });
+        if (response.status === 404 || response.status === 405) return;
+      } catch {
+        // Sin endpoint todavía o red caída: no bloqueamos la reproducción.
+      }
+    },
   };
 }
 
