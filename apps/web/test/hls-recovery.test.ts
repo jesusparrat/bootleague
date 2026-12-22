@@ -5,9 +5,11 @@ import {
   decideHlsFatalError,
   HLS_ERROR_MEDIA,
   HLS_ERROR_NETWORK,
+  markHlsPlaying,
   MAX_MEDIA_RETRIES,
   MAX_NETWORK_RETRIES,
   networkBackoffMs,
+  STABLE_PLAYBACK_RESET_MS,
 } from "../src/hls-recovery.ts";
 
 describe("recuperación hls.js", () => {
@@ -34,5 +36,34 @@ describe("recuperación hls.js", () => {
     counters.lastMediaRecoverAt = now;
     const end = decideHlsFatalError({ type: HLS_ERROR_MEDIA, fatal: true }, counters, now + 2_500);
     assert.deepEqual(end, { action: "fatal" });
+  });
+
+  it("resetea contadores tras reproducción estable sostenida de 60 s", () => {
+    const counters = createHlsRecoveryCounters();
+    let now = 1_000;
+
+    // 3 microcortes espaciados más de 60 s entre sí no agotan el cupo.
+    for (let i = 0; i < MAX_NETWORK_RETRIES + 2; i += 1) {
+      const decision = decideHlsFatalError({ type: HLS_ERROR_NETWORK, fatal: true }, counters, now);
+      assert.deepEqual(decision, { action: "retry-network", delayMs: networkBackoffMs(1) });
+      markHlsPlaying(counters, now + 2_000);
+      assert.equal(markHlsPlaying(counters, now + 30_000), false);
+      assert.equal(markHlsPlaying(counters, now + 2_000 + STABLE_PLAYBACK_RESET_MS), true);
+      assert.equal(counters.networkRetries, 0);
+      assert.equal(counters.mediaRetries, 0);
+      now += STABLE_PLAYBACK_RESET_MS + 10_000;
+    }
+
+    // También resetea al entrar un error si llevaba >= 60 s estable sin poll intermedio.
+    decideHlsFatalError({ type: HLS_ERROR_MEDIA, fatal: true }, counters, now);
+    assert.equal(counters.mediaRetries, 1);
+    markHlsPlaying(counters, now + 1_000);
+    const afterLongStable = decideHlsFatalError(
+      { type: HLS_ERROR_MEDIA, fatal: true },
+      counters,
+      now + 1_000 + STABLE_PLAYBACK_RESET_MS,
+    );
+    assert.deepEqual(afterLongStable, { action: "retry-media" });
+    assert.equal(counters.mediaRetries, 1);
   });
 });

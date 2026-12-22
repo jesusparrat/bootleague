@@ -13,6 +13,7 @@ import { startEngineBadgeRefresh } from "./engine-badge.ts";
 import { bindFocusNavigation } from "./focus-nav.ts";
 import {
   handlePlaybackFailure,
+  handlePlayerState,
   playSource,
   resetPlaybackRound,
 } from "./playback-controller.ts";
@@ -55,11 +56,7 @@ const stageActions = {
 };
 
 function onPlayerState(playerState: PlayerState) {
-  state.playerState = playerState;
-  if (playerState.phase === "playing" && state.activeSourceId && state.api) {
-    void state.api.reportSourceHealth(state.activeSourceId, true);
-  }
-  ui.renderStage();
+  handlePlayerState(state, ui, playerState);
 }
 
 applyStoredTheme();

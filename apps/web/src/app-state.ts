@@ -16,6 +16,7 @@ export type AppState = {
   attemptedSourceIds: Set<string>;
   failedSourceIds: Set<string>;
   failoverInFlight: boolean;
+  healthReportedForAttempt: boolean;
 };
 
 export function createAppState(): AppState {
@@ -33,6 +34,7 @@ export function createAppState(): AppState {
     attemptedSourceIds: new Set(),
     failedSourceIds: new Set(),
     failoverInFlight: false,
+    healthReportedForAttempt: false,
   };
 }
 

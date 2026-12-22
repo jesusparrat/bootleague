@@ -2,6 +2,7 @@ import type { Channel, Source } from "@bootlyga/domain";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { pickFailoverSource } from "./failover.ts";
+import type { PlayerState } from "./player.ts";
 
 export type PlaybackUi = {
   renderList(): void;
@@ -13,6 +14,25 @@ export function resetPlaybackRound(state: AppState, manual: boolean): void {
   state.attemptedSourceIds = new Set();
   state.failedSourceIds = new Set();
   state.failoverInFlight = false;
+  state.healthReportedForAttempt = false;
+}
+
+export function handlePlayerState(
+  state: AppState,
+  ui: Pick<PlaybackUi, "renderStage">,
+  playerState: PlayerState,
+): void {
+  state.playerState = playerState;
+  if (
+    playerState.phase === "playing"
+    && !state.healthReportedForAttempt
+    && state.activeSourceId
+    && state.api
+  ) {
+    state.healthReportedForAttempt = true;
+    void state.api.reportSourceHealth(state.activeSourceId, true);
+  }
+  ui.renderStage();
 }
 
 export async function playSource(
@@ -28,6 +48,7 @@ export async function playSource(
     resetPlaybackRound(state, manual);
   } else {
     state.manualSourcePick = manual;
+    state.healthReportedForAttempt = false;
   }
 
   state.activeChannelId = channel.id;

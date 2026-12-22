@@ -2,6 +2,7 @@ import { ApiError, type Api, type SessionTelemetry } from "./api.ts";
 import {
   createHlsRecoveryCounters,
   decideHlsFatalError,
+  markHlsPlaying,
   type HlsRecoveryCounters,
 } from "./hls-recovery.ts";
 import {
@@ -46,6 +47,7 @@ export function createPlayer(
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
   let generation = 0;
   let statTimer: number | null = null;
+  let networkRetryTimer: number | null = null;
   let preheatAbort: AbortController | null = null;
   let nativeMode = false;
   let phase: PlayerPhase = "idle";
@@ -56,6 +58,7 @@ export function createPlayer(
   let hlsRecovery: HlsRecoveryCounters = createHlsRecoveryCounters();
   let nativeWatchdogTimer: number | null = null;
   let nativeWatchdog: NativeWatchdogSnapshot | null = null;
+  let nativeWatchdogGeneration: number | null = null;
   let nativeReloadPending = false;
 
   function emit(next: Partial<PlayerState>) {
@@ -72,12 +75,20 @@ export function createPlayer(
     }
   }
 
+  function stopNetworkRetry() {
+    if (networkRetryTimer !== null) {
+      window.clearTimeout(networkRetryTimer);
+      networkRetryTimer = null;
+    }
+  }
+
   function stopNativeWatchdog() {
     if (nativeWatchdogTimer !== null) {
       window.clearInterval(nativeWatchdogTimer);
       nativeWatchdogTimer = null;
     }
     nativeWatchdog = null;
+    nativeWatchdogGeneration = null;
     nativeReloadPending = false;
   }
 
@@ -91,6 +102,9 @@ export function createPlayer(
         emit({ telemetry: result.available ? result.stat : null });
         if (phase === "playing") {
           stableStatPolls += 1;
+          if (!video.paused) {
+            markHlsPlaying(hlsRecovery, Date.now());
+          }
         }
       }).catch(() => {
         // Si la consulta puntual falla, mantenemos el último estado conocido.
@@ -122,6 +136,7 @@ export function createPlayer(
     stopNativeWatchdog();
     const now = Date.now();
     nativeWatchdog = createNativeWatchdogSnapshot(video.currentTime, now);
+    nativeWatchdogGeneration = mine;
     nativeWatchdogTimer = window.setInterval(() => {
       if (mine !== generation || !nativeMode || !current || !nativeWatchdog) return;
       const tickNow = Date.now();
@@ -172,6 +187,7 @@ export function createPlayer(
     if (event.persisted) return;
     const leaving = current;
     stopStatPolling();
+    stopNetworkRetry();
     stopNativeWatchdog();
     preheatAbort?.abort();
     preheatAbort = null;
@@ -185,10 +201,13 @@ export function createPlayer(
   };
 
   const onPlaying = () => {
-    if (current && phase !== "playing") {
-      emit({ phase: "playing", message: "Señal en marcha." });
+    if (current) {
+      markHlsPlaying(hlsRecovery, Date.now());
+      if (phase !== "playing") {
+        emit({ phase: "playing", message: "Señal en marcha." });
+      }
     }
-    if (nativeMode && current) {
+    if (nativeMode && current && nativeWatchdogGeneration !== generation) {
       startNativeWatchdog(generation);
     }
   };
@@ -205,7 +224,9 @@ export function createPlayer(
       video.load();
       video.src = manifestUrl;
       void video.play().catch(() => undefined).finally(() => {
-        nativeReloadPending = false;
+        if (mine === generation) {
+          nativeReloadPending = false;
+        }
       });
       return;
     }
@@ -222,6 +243,7 @@ export function createPlayer(
 
   async function releaseCurrent(silent = false) {
     stopStatPolling();
+    stopNetworkRetry();
     stopNativeWatchdog();
     preheatAbort?.abort();
     preheatAbort = null;
@@ -378,6 +400,7 @@ export function createPlayer(
             if (mine !== generation) return;
             video.play().then(() => {
               if (mine !== generation) return;
+              markHlsPlaying(hlsRecovery, Date.now());
               emit({ phase: "playing", message: "Señal en marcha." });
             }).catch(() => {
               if (mine !== generation) return;
@@ -385,11 +408,20 @@ export function createPlayer(
             });
           });
 
+          player.on(Hls.Events.FRAG_BUFFERED, () => {
+            if (mine !== generation) return;
+            if (phase === "playing" && !video.paused) {
+              markHlsPlaying(hlsRecovery, Date.now());
+            }
+          });
+
           player.on(Hls.Events.ERROR, (_event, data) => {
             if (mine !== generation || !data.fatal) return;
             const decision = decideHlsFatalError(data, hlsRecovery, Date.now());
             if (decision.action === "retry-network") {
-              window.setTimeout(() => {
+              stopNetworkRetry();
+              networkRetryTimer = window.setTimeout(() => {
+                networkRetryTimer = null;
                 if (mine !== generation) return;
                 player.startLoad();
               }, decision.delayMs);
@@ -459,17 +491,16 @@ export function createPlayer(
       }
 
       nativeMode = true;
+      startNativeWatchdog(mine);
       video.src = session.manifestUrl;
       setMediaMetadata(title);
       try {
         await video.play();
         if (mine !== generation) return;
         emit({ phase: "playing", message: "Señal en marcha." });
-        startNativeWatchdog(mine);
       } catch {
         if (mine !== generation) return;
         emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
-        startNativeWatchdog(mine);
       }
     },
   };

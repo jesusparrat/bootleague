@@ -32,7 +32,7 @@ export function decideNativeStall(
 }
 
 export function afterNativeReload(snapshot: NativeWatchdogSnapshot, now: number): NativeWatchdogSnapshot {
-  return { ...snapshot, reloadUsed: true, lastAdvanceAt: now, lastTime: snapshot.lastTime };
+  return { ...snapshot, reloadUsed: true, lastAdvanceAt: now, lastTime: 0 };
 }
 
 export function afterNativeTimeAdvance(

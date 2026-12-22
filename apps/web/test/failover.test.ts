@@ -11,7 +11,7 @@ function source(id: string, priority = 0): Source {
     label: null,
     quality: "HD",
     priority,
-    health: { checks: 0, ok: 0, lastAt: null },
+    health: { checks: 0, ok: 0, lastOkAt: null },
   };
 }
 
