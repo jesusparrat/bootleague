@@ -27,8 +27,11 @@ jobs:
           java-version: "17"
           cache: gradle
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Componentes del Android SDK (API 35)
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          echo "sdk.dir=${ANDROID_SDK_ROOT}" >> local.properties
 
       - name: Tests y APK debug
         run: ./gradlew testDebugUnitTest assembleDebug
