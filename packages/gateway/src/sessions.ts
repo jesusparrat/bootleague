@@ -72,6 +72,7 @@ export function createSessions(opts: {
   maxSessions: number;
   maxViewers: number;
   ttlMs: number;
+  onOpenResult?: (aceId: string, ok: boolean) => void;
 }): SessionManager {
   const byAce = new Map<string, LiveSession>();
   const bySession = new Map<string, LiveSession>();
@@ -151,9 +152,13 @@ export function createSessions(opts: {
         let handle: PlaybackHandle;
         try {
           handle = await opts.engine.open(id);
+        } catch (error) {
+          opts.onOpenResult?.(id, false);
+          throw error;
         } finally {
           opening.delete(id);
         }
+        opts.onOpenResult?.(id, true);
         if (disposed) {
           await opts.engine.stop(handle).catch(() => undefined);
           throw new HttpError(503, "El gateway se está cerrando.");
