@@ -1,0 +1,43 @@
+import type { Catalog, Channel, Source } from "@bootlyga/domain";
+import type { Api } from "./api.ts";
+import type { Player, PlayerState } from "./player.ts";
+
+export type AppState = {
+  catalog: Catalog;
+  query: string;
+  group: string;
+  activeChannelId: string | null;
+  activeSourceId: string | null;
+  pendingRemove: string | null;
+  api: Api | null;
+  player: Player | null;
+  playerState: PlayerState;
+  manualSourcePick: boolean;
+  attemptedSourceIds: Set<string>;
+  failedSourceIds: Set<string>;
+  failoverInFlight: boolean;
+};
+
+export function createAppState(): AppState {
+  return {
+    catalog: { version: 1, channels: [], sources: [], events: [] },
+    query: "",
+    group: "Todos",
+    activeChannelId: null,
+    activeSourceId: null,
+    pendingRemove: null,
+    api: null,
+    player: null,
+    playerState: { phase: "idle", message: "", telemetry: null },
+    manualSourcePick: false,
+    attemptedSourceIds: new Set(),
+    failedSourceIds: new Set(),
+    failoverInFlight: false,
+  };
+}
+
+export type ActiveSelection = {
+  channel: Channel;
+  source: Source;
+  sources: Source[];
+};

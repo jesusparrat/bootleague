@@ -1,0 +1,90 @@
+import type { Channel, Source } from "@bootlyga/domain";
+import type { AppState } from "./app-state.ts";
+import { activeSelection } from "./catalog-view.ts";
+import { pickFailoverSource } from "./failover.ts";
+
+export type PlaybackUi = {
+  renderList(): void;
+  renderStage(): void;
+};
+
+export function resetPlaybackRound(state: AppState, manual: boolean): void {
+  state.manualSourcePick = manual;
+  state.attemptedSourceIds = new Set();
+  state.failedSourceIds = new Set();
+  state.failoverInFlight = false;
+}
+
+export async function playSource(
+  state: AppState,
+  ui: PlaybackUi,
+  channel: Channel,
+  source: Source,
+  options: { manual?: boolean; keepRound?: boolean } = {},
+): Promise<void> {
+  if (!state.player) return;
+  const manual = options.manual ?? false;
+  if (!options.keepRound) {
+    resetPlaybackRound(state, manual);
+  } else {
+    state.manualSourcePick = manual;
+  }
+
+  state.activeChannelId = channel.id;
+  state.activeSourceId = source.id;
+  state.attemptedSourceIds.add(source.id);
+  state.playerState = { phase: "connecting", message: "El motor está buscando pares.", telemetry: null };
+  ui.renderList();
+  ui.renderStage();
+  await state.player.play(source.acestreamId, channel.name);
+}
+
+export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Promise<void> {
+  if (state.failoverInFlight) return;
+  state.failoverInFlight = true;
+
+  const selection = activeSelection(state);
+  const failedSourceId = selection?.source.id ?? state.activeSourceId;
+  if (failedSourceId && state.api) {
+    void state.api.reportSourceHealth(failedSourceId, false);
+    state.failedSourceIds.add(failedSourceId);
+  }
+
+  if (!selection || state.manualSourcePick) {
+    state.playerState = {
+      phase: "error",
+      message: state.playerState.message || "El motor no ha entregado vídeo.",
+      telemetry: state.playerState.telemetry,
+    };
+    state.failoverInFlight = false;
+    ui.renderStage();
+    return;
+  }
+
+  const next = pickFailoverSource({
+    sources: selection.sources,
+    attemptedSourceIds: state.attemptedSourceIds,
+    failedSourceIds: state.failedSourceIds,
+    manualSourcePick: state.manualSourcePick,
+  });
+
+  if (!next) {
+    state.playerState = {
+      phase: "error",
+      message: "Ninguna fuente de este canal ha respondido.",
+      telemetry: state.playerState.telemetry,
+    };
+    state.failoverInFlight = false;
+    ui.renderStage();
+    return;
+  }
+
+  state.playerState = {
+    phase: "connecting",
+    message: "Cambiando a otra fuente del canal.",
+    telemetry: state.playerState.telemetry,
+  };
+  ui.renderStage();
+  state.failoverInFlight = false;
+  await playSource(state, ui, selection.channel, next, { manual: false, keepRound: true });
+}
