@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper_dark">#0E0F11</color>
+    <color name="surface_dark">#17181B</color>
+    <color name="ink_light">#F2F2EF</color>
+    <color name="ink_muted">#A6A8AF</color>
+    <color name="rule_dark">#2A2B30</color>
+    <color name="flag">#F2C94C</color>
+    <color name="on_flag">#101113</color>
+</resources>
