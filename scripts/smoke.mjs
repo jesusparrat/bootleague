@@ -58,10 +58,9 @@ if (bytes[0] !== 0x47) throw new Error("el segmento no es MPEG-TS");
 const cookieOnlyStats = await fetch(`${base}/v1/stats`, { headers: { cookie: hlsCookie } });
 if (cookieOnlyStats.status !== 401) throw new Error("la cookie HLS no debe abrir /v1/stats");
 
-const released = await fetch(`${base}/v1/sessions/${aceId}`, {
+const released = await fetch(`${base}/v1/sessions/${session.sessionId}/viewers/${session.playbackId}`, {
   method: "DELETE",
-  headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-  body: JSON.stringify({ playbackId: session.playbackId }),
+  headers: { authorization: `Bearer ${token}` },
 });
 if (!released.ok) throw new Error(await released.text());
 const after = await fetch(`${base}/v1/stats`, { headers: { authorization: `Bearer ${token}` } });

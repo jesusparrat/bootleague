@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   addChannel,
+  addEvent,
+  addSource,
+  CatalogError,
   channelKey,
   detectQuality,
   emptyCatalog,
@@ -9,16 +12,26 @@ import {
   groupCounts,
   importM3u,
   madridParts,
+  matchChannelsForEvent,
   matchesQuery,
   moveFocus,
   normalizeAceId,
   parseCatalog,
+  recordSourceHealth,
   removeChannel,
+  removeEvent,
+  removeSource,
+  reorderSources,
+  replaceEventsBySource,
+  sortSourcesForPlayback,
   suggestGroup,
+  updateChannel,
+  updateSource,
 } from "../src/index.ts";
 
 const ACE = "0123456789abcdef0123456789abcdef01234567";
 const ACE_B = "abcdefabcdefabcdefabcdefabcdefabcdefabcd";
+const ACE_C = "1111111111111111111111111111111111111111";
 
 describe("identificador", () => {
   it("acepta hex y el esquema acestream", () => {
@@ -117,5 +130,187 @@ describe("mando", () => {
     slot = moveFocus(slot, "ArrowLeft", counts);
     assert.deepEqual(slot, { zone: "channel", index: 0 });
     assert.deepEqual(moveFocus(slot, "Home", counts), { zone: "search" });
+  });
+});
+
+describe("mutaciones de canales, fuentes y salud", () => {
+  it("actualiza canal, añade/edita/reordena fuentes y bloquea borrar la última con last_source", () => {
+    const first = addChannel(emptyCatalog(), {
+      name: "DAZN F1",
+      group: "Fórmula 1",
+      acestreamId: ACE,
+      quality: "FHD",
+    });
+    const updated = updateChannel(first.catalog, first.channel.id, {
+      name: "DAZN Fórmula 1",
+      broadcaster: "DAZN",
+      sports: ["f1", "motogp", "f1"],
+    });
+    assert.equal(updated.channel.name, "DAZN Fórmula 1");
+    assert.equal(updated.channel.broadcaster, "DAZN");
+    assert.deepEqual(updated.channel.sports, ["f1", "motogp"]);
+    assert.equal(updated.channel.aliases.includes("DAZN Fórmula 1"), true);
+
+    assert.throws(
+      () => removeSource(updated.catalog, first.source.id),
+      (error: unknown) => error instanceof CatalogError && error.code === "last_source",
+    );
+
+    const withSecond = addSource(updated.catalog, first.channel.id, {
+      acestreamId: ACE_B,
+      quality: "HD",
+      label: "Respaldo",
+    });
+    const withThird = addSource(withSecond.catalog, first.channel.id, {
+      acestreamId: ACE_C,
+      quality: "4K",
+    });
+
+    const editedSource = updateSource(withThird.catalog, withThird.source.id, {
+      label: "Principal 4K",
+      quality: "4K",
+    });
+    assert.equal(editedSource.source.label, "Principal 4K");
+
+    const reordered = reorderSources(editedSource.catalog, first.channel.id, [
+      withThird.source.id,
+      first.source.id,
+      withSecond.source.id,
+    ]);
+    const priorities = new Map(reordered.sources.map((s) => [s.id, s.priority]));
+    assert.equal(priorities.get(withThird.source.id), 0);
+    assert.equal(priorities.get(first.source.id), 1);
+    assert.equal(priorities.get(withSecond.source.id), 2);
+
+    assert.throws(
+      () => reorderSources(reordered, first.channel.id, [first.source.id]),
+      (error: unknown) => error instanceof CatalogError && error.code === "invalid",
+    );
+
+    const afterRemove = removeSource(reordered, first.source.id);
+    assert.equal(afterRemove.sources.length, 2);
+    const compacted = new Map(afterRemove.sources.map((s) => [s.id, s.priority]));
+    assert.equal(compacted.get(withThird.source.id), 0);
+    assert.equal(compacted.get(withSecond.source.id), 1);
+    assert.equal(parseCatalog(afterRemove).sources.length, 2);
+  });
+
+  it("registra salud real de fuentes y lanza not_found si el identificador no existe", () => {
+    const base = addChannel(emptyCatalog(), { name: "Canal", acestreamId: ACE });
+    const failed = recordSourceHealth(base.catalog, base.source.id, false);
+    assert.deepEqual(failed.source.health, { checks: 1, ok: 0, lastOkAt: null });
+
+    const stamp = "2026-12-22T18:00:00.000Z";
+    const ok = recordSourceHealth(failed.catalog, base.source.id, true, stamp);
+    assert.deepEqual(ok.source.health, { checks: 2, ok: 1, lastOkAt: stamp });
+
+    assert.throws(
+      () => updateChannel(ok.catalog, "11111111-1111-4111-8111-111111111111", { name: "X" }),
+      (error: unknown) => error instanceof CatalogError && error.code === "not_found",
+    );
+    assert.throws(
+      () => recordSourceHealth(ok.catalog, "11111111-1111-4111-8111-111111111111", true),
+      (error: unknown) => error instanceof CatalogError && error.code === "not_found",
+    );
+  });
+});
+
+describe("agenda y helpers de reproducción", () => {
+  it("añade, sustituye por fuente de forma idempotente y borra eventos sin tocar canales", () => {
+    const withChannel = addChannel(emptyCatalog(), { name: "Canal F1", acestreamId: ACE });
+    const manual = addEvent(withChannel.catalog, {
+      sport: "f1",
+      competition: "Fórmula 1",
+      title: "Carrera",
+      startsAt: "2026-12-22T19:00:00.000Z",
+      timeKnown: true,
+      broadcasters: ["DAZN F1"],
+      source: "manual",
+    });
+
+    const batch = [{
+      id: "33333333-3333-4333-8333-333333333333",
+      sport: "nfl" as const,
+      competition: "NFL",
+      title: "Chiefs vs Bills",
+      home: "Chiefs",
+      away: "Bills",
+      startsAt: "2026-12-22T21:25:00.000Z",
+      timeKnown: true,
+      durationEstMin: 180,
+      broadcasters: ["DAZN"],
+    }];
+
+    const imported = replaceEventsBySource(manual.catalog, "feed-nfl", batch);
+    assert.equal(imported.count, 1);
+    assert.equal(imported.catalog.events.length, 2);
+    assert.equal(imported.catalog.channels.length, 1);
+    assert.equal(imported.catalog.sources.length, 1);
+
+    const importedAgain = replaceEventsBySource(imported.catalog, "feed-nfl", batch);
+    assert.equal(importedAgain.catalog.events.length, 2);
+    assert.deepEqual(importedAgain.catalog.events, imported.catalog.events);
+
+    const removed = removeEvent(importedAgain.catalog, manual.event.id);
+    assert.equal(removed.events.length, 1);
+    assert.equal(removed.events[0]?.source, "feed-nfl");
+    assert.equal(parseCatalog(removed).events.length, 1);
+
+    assert.throws(
+      () => removeEvent(removed, manual.event.id),
+      (error: unknown) => error instanceof CatalogError && error.code === "not_found",
+    );
+  });
+
+  it("sortSourcesForPlayback ordena por priority y relega fuentes fallidas", () => {
+    const a = addChannel(emptyCatalog(), { name: "Canal", acestreamId: ACE });
+    const b = addSource(a.catalog, a.channel.id, { acestreamId: ACE_B });
+    const c = addSource(b.catalog, a.channel.id, { acestreamId: ACE_C });
+    const withDeadB = recordSourceHealth(c.catalog, b.source.id, false).catalog;
+
+    const initial = sortSourcesForPlayback(withDeadB.sources);
+    assert.deepEqual(
+      initial.map((source) => source.id),
+      [a.source.id, c.source.id, b.source.id],
+    );
+
+    const afterFailA = sortSourcesForPlayback(withDeadB.sources, [a.source.id]);
+    assert.deepEqual(
+      afterFailA.map((source) => source.id),
+      [c.source.id, b.source.id, a.source.id],
+    );
+  });
+
+  it("matchChannelsForEvent empareja sin acentos por emisoras y deporte", () => {
+    const c1 = addChannel(emptyCatalog(), { name: "Movistar Fútbol HD", acestreamId: ACE, group: "Fútbol" });
+    const u1 = updateChannel(c1.catalog, c1.channel.id, { broadcaster: "Movistar", sports: ["football"] });
+    const c2 = addChannel(u1.catalog, { name: "DAZN 1 FHD", acestreamId: ACE_B, group: "Motor" });
+    const u2 = updateChannel(c2.catalog, c2.channel.id, { broadcaster: "DAZN", sports: ["f1"] });
+    const c3 = addChannel(u2.catalog, { name: "DAZN NFL", acestreamId: ACE_C, group: "NFL" });
+    const u3 = updateChannel(c3.catalog, c3.channel.id, { broadcaster: "DAZN", sports: ["nfl"] });
+
+    const byBroadcaster = matchChannelsForEvent(
+      { sport: "nfl", broadcasters: ["dazn"] },
+      u3.catalog.channels,
+    );
+    assert.deepEqual(byBroadcaster.map((ch) => ch.name), ["DAZN NFL", "DAZN 1 FHD"]);
+
+    const accentMatch = matchChannelsForEvent(
+      { sport: "football", broadcasters: ["Movistar Futbol"] },
+      u3.catalog.channels,
+    );
+    assert.deepEqual(accentMatch.map((ch) => ch.name), ["Movistar Fútbol HD"]);
+
+    const sportFallback = matchChannelsForEvent(
+      { sport: "f1", broadcasters: [] },
+      u3.catalog.channels,
+    );
+    assert.deepEqual(sportFallback.map((ch) => ch.name), ["DAZN 1 FHD"]);
+
+    const noMatch = matchChannelsForEvent(
+      { sport: "tennis", broadcasters: ["Otra"] },
+      u3.catalog.channels,
+    );
+    assert.deepEqual(noMatch, []);
   });
 });

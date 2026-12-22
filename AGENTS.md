@@ -47,6 +47,5 @@ Los tests de carga viven en `packages/gateway/test/load.test.ts` y hablan con el
 
 ## Huecos a propósito
 
-- iPhone: Safari no adjunta `Authorization` al HLS nativo. No se resuelve metiendo la clave en la URL.
 - Agenda, salud de fuentes y conmutación automática: el modelo está, la pantalla no.
 - Tauri + libmpv y el cliente de Android TV: después de que la PWA lleve un tiempo en casa.

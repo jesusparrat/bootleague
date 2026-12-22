@@ -1,0 +1,178 @@
+import type { AgendaEvent, Catalog, Channel, Quality, Source, Sport } from "./types.ts";
+
+export type ApiErrorResponse = {
+  error: string;
+};
+
+export type OkResponse = {
+  ok: true;
+};
+
+export type OpenSessionRequest = {
+  aceId?: string;
+  acestreamId?: string;
+};
+
+export type SessionResponse = {
+  sessionId: string;
+  playbackId: string;
+  manifestUrl: string;
+};
+
+export type SessionTelemetry = {
+  status: string | null;
+  peers: number | null;
+  progress: number | null;
+  speedDown: number | null;
+};
+
+export type SessionStatResponse = {
+  available: boolean;
+  stat: SessionTelemetry | null;
+};
+
+export type SessionSummary = {
+  aceId: string;
+  sessionId: string;
+  viewers: number;
+  expiresIn: number;
+};
+
+export type SessionStats = {
+  activeSessions: number;
+  maxP2PSessions: number;
+  maxViewersPerSession: number;
+  sessions: SessionSummary[];
+};
+
+export type CreateChannelRequest = {
+  name: string;
+  group?: string | null;
+  broadcaster?: string | null;
+  aliases?: string[];
+  acestreamId: string;
+  quality?: Quality | "" | null;
+  label?: string | null;
+};
+
+export type CreateChannelResponse = {
+  catalog: Catalog;
+  channel: Channel;
+  source: Source;
+  createdChannel: boolean;
+};
+
+export type UpdateChannelRequest = {
+  name?: string;
+  group?: string | null;
+  broadcaster?: string | null;
+  aliases?: string[];
+  sports?: Sport[];
+};
+
+export type UpdateChannelResponse = {
+  catalog: Catalog;
+  channel: Channel;
+};
+
+export type AddChannelSourceRequest = {
+  acestreamId: string;
+  quality?: Quality | "" | null;
+  label?: string | null;
+};
+
+export type AddChannelSourceResponse = {
+  catalog: Catalog;
+  source: Source;
+};
+
+export type UpdateSourceRequest = {
+  label?: string | null;
+  quality?: Quality | "" | null;
+  priority?: number;
+};
+
+export type UpdateSourceResponse = {
+  catalog: Catalog;
+  source: Source;
+};
+
+export type ReorderSourcesRequest = {
+  sourceIds: string[];
+};
+
+export type ReorderSourcesResponse = {
+  catalog: Catalog;
+};
+
+export type DeleteSourceResponse = {
+  catalog: Catalog;
+};
+
+export type ReportSourceHealthRequest = {
+  ok: boolean;
+  at?: string;
+};
+
+export type ReportSourceHealthResponse = {
+  catalog: Catalog;
+  source: Source;
+};
+
+export type ImportM3uRequest = {
+  text: string;
+};
+
+export type ImportM3uResponse = {
+  catalog: Catalog;
+  addedChannels: number;
+  addedSources: number;
+  skipped: number;
+};
+
+export type EventInput = {
+  id?: string;
+  sport: Sport;
+  competition: string;
+  title: string;
+  home?: string | null;
+  away?: string | null;
+  startsAt: string;
+  timeKnown: boolean;
+  durationEstMin?: number | null;
+  broadcasters?: string[];
+  source?: string;
+  confidence?: "confirmed" | "tentative";
+};
+
+export type ListEventsQuery = {
+  from?: string;
+  to?: string;
+  sport?: Sport;
+};
+
+export type ListEventsResponse = {
+  events: AgendaEvent[];
+};
+
+export type CreateEventRequest = EventInput;
+
+export type CreateEventResponse = {
+  catalog: Catalog;
+  event: AgendaEvent;
+};
+
+export type ImportEventsRequest = {
+  source: string;
+  events: EventInput[];
+};
+
+export type ImportEventsResponse = {
+  catalog: Catalog;
+  source: string;
+  count: number;
+};
+
+export type DeleteEventResponse = {
+  catalog: Catalog;
+};

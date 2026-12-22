@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { emptyCatalog, parseCatalog, type Catalog } from "@bootlyga/domain";
@@ -23,7 +24,7 @@ export function createCatalogStore(filePath: string): CatalogStore {
 
   async function write(catalog: Catalog): Promise<void> {
     await mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.tmp`;
+    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
     await writeFile(tmp, `${JSON.stringify(catalog, null, 2)}\n`);
     await rename(tmp, filePath);
   }

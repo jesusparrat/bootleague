@@ -46,6 +46,9 @@ services:
       MAX_P2P_SESSIONS: "5"
       MAX_VIEWERS_PER_SESSION: "10"
       SESSION_TTL_MS: "300000"
+      BOOTLYGA_SECURE_COOKIE: ${BOOTLYGA_SECURE_COOKIE:-auto}
+      HLS_COOKIE_TTL_SEC: ${HLS_COOKIE_TTL_SEC:-14400}
+      BOOTLYGA_CORS_ORIGINS: ${BOOTLYGA_CORS_ORIGINS:-}
       CATALOG_PATH: /data/catalog.json
       WEB_ROOT: /app/public
     volumes:

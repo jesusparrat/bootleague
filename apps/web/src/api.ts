@@ -60,10 +60,9 @@ export function createApi(token: string) {
       send<{ ok: boolean }>("/v1/hls/auth", { method: "DELETE" }),
     sessionStat: (sessionId: string) =>
       send<SessionStatResponse>(`/v1/sessions/${sessionId}/stat`),
-    release: (aceId: string, playbackId: string) =>
-      send<{ ok: boolean }>(`/v1/sessions/${aceId}`, {
+    release: (sessionId: string, playbackId: string) =>
+      send<{ ok: boolean }>(`/v1/sessions/${sessionId}/viewers/${playbackId}`, {
         method: "DELETE",
-        body: JSON.stringify({ playbackId }),
         keepalive: true,
       }),
   };

@@ -12,11 +12,11 @@ import {
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
 import { applyCors } from "./cors.ts";
-import { createEngine, type Engine } from "./engine.ts";
+import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
 import { HttpError } from "./errors.ts";
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
-import { isSafeEnginePath, isUuid } from "./paths.ts";
+import { isSafeMediaPath, isUuid } from "./paths.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
 import { serveStatic } from "./static.ts";
 
@@ -34,6 +34,7 @@ export type AppServer = Server & {
 
 export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const engine = deps.engine ?? createEngine(config.aceBase);
+  const aceOrigin = new URL(config.aceBase).origin;
   const sessions = deps.sessions ?? createSessions({
     engine,
     clock: config.clock,
@@ -53,11 +54,25 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return;
       }
       if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: error.message });
+        if (error.status === 499) {
+          res.destroy();
+          return;
+        }
+        sendJson(
+          res,
+          error.status,
+          { error: error.message },
+          error.status === 413 ? { connection: "close" } : undefined,
+        );
         return;
       }
       if (error instanceof CatalogError) {
-        sendJson(res, error.code === "duplicate" ? 409 : 400, { error: error.message });
+        const status = error.code === "duplicate" || error.code === "last_source"
+          ? 409
+          : error.code === "not_found"
+            ? 404
+            : 400;
+        sendJson(res, status, { error: error.message });
         return;
       }
       log("error", "petición fallida", { message: error instanceof Error ? error.message : "error" });
@@ -74,6 +89,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   server.on("close", () => {
     void disposeSessions();
   });
+
+  function issueHlsCookie(req: IncomingMessage): string {
+    return formatHlsSetCookie(
+      hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec),
+      { maxAge: config.hlsCookieTtlSec, secure: useSecureCookie(req, config.secureCookie) },
+    );
+  }
 
   async function engineStatus() {
     const now = config.clock.now();
@@ -170,11 +192,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const body = await readJson(req);
       const aceId = firstString(body.aceId, body.acestreamId);
       const session = await sessions.open(aceId);
-      const cookie = formatHlsSetCookie(
-        hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec),
-        { maxAge: config.hlsCookieTtlSec, secure: useSecureCookie(req, config.secureCookie) },
-      );
-      res.setHeader("set-cookie", cookie);
+      res.setHeader("set-cookie", issueHlsCookie(req));
       sendJson(res, 201, session);
       return true;
     }
@@ -201,22 +219,25 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const session = sessions.get(sessionStat[1]);
       if (!session) throw new HttpError(404, "No hay esa sesión.");
       const stat = await engine.stat(session.handle);
+      res.setHeader("set-cookie", issueHlsCookie(req));
       sendJson(res, 200, { available: stat !== null, stat });
       return true;
     }
 
-    const force = /^\/v1\/sessions\/([^/]+)\/force$/.exec(url.pathname);
-    if (req.method === "DELETE" && force?.[1]) {
-      await sessions.forceStop(decodeURIComponent(force[1]));
+    const releaseViewer = /^\/v1\/sessions\/([^/]+)\/viewers\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && releaseViewer?.[1] && releaseViewer?.[2]) {
+      if (!isUuid(releaseViewer[1]) || !isUuid(releaseViewer[2])) {
+        throw new HttpError(404, "No está ese espectador.");
+      }
+      await sessions.release(releaseViewer[1], releaseViewer[2]);
       sendJson(res, 200, { ok: true });
       return true;
     }
-    const release = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
-    if (req.method === "DELETE" && release?.[1]) {
-      const body = await readJson(req);
-      const playbackId = stringField(body.playbackId);
-      if (!playbackId) throw new HttpError(400, "Falta playbackId.");
-      await sessions.release(decodeURIComponent(release[1]), playbackId);
+
+    const forceSession = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && forceSession?.[1]) {
+      if (!isUuid(forceSession[1])) throw new HttpError(404, "No hay esa sesión.");
+      await sessions.forceStop(forceSession[1]);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -224,7 +245,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const manifest = /^\/v1\/hls\/([^/]+)\/index\.m3u8$/.exec(url.pathname);
     if (req.method === "GET" && manifest?.[1]) {
       if (!isUuid(manifest[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyManifest(res, manifest[1]);
+      await proxyManifest(req, res, manifest[1]);
       return true;
     }
     const media = /^\/v1\/hls\/([^/]+)\/media$/.exec(url.pathname);
@@ -236,71 +257,97 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return false;
   }
 
-  async function proxyManifest(res: ServerResponse, sessionId: string) {
-    const session = await sessions.touch(sessionId);
+  async function proxyManifest(req: IncomingMessage, res: ServerResponse, sessionId: string) {
+    const session = sessions.touch(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
-    let upstream;
+    const gone = clientGone(req, res);
+    let upstream: EngineResponse;
     try {
       upstream = await engine.fetch(session.handle.playbackPath, {
-        signal: AbortSignal.any([session.controller.signal, clientGone(res)]),
+        signal: AbortSignal.any([session.controller.signal, gone]),
       });
     } catch (error) {
+      if (gone.aborted) return;
       if (error instanceof HttpError && error.status === 504) {
-        res.writeHead(503, {
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store",
-          "retry-after": "1",
-        });
-        res.end("buscando pares");
+        sendRetryLater(res);
         return;
       }
       throw error;
     }
-    const text = await upstream.text();
+    let text: string;
+    try {
+      text = await upstream.text();
+    } catch (error) {
+      if (gone.aborted) return;
+      if (error instanceof HttpError && error.status === 504) {
+        sendRetryLater(res);
+        return;
+      }
+      throw error;
+    }
     if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
-      res.writeHead(503, {
-        "content-type": "text/plain; charset=utf-8",
-        "cache-control": "no-store",
-        "retry-after": "1",
-      });
-      res.end("buscando pares");
+      sendRetryLater(res);
       return;
     }
-    const body = rewritePlaylist(text, session.sessionId, session.handle.playbackPath);
+    const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
+    session.allowPlaylists(rewritten.playlists);
+    session.allowSegments(rewritten.segments);
     res.writeHead(200, {
       "content-type": "application/vnd.apple.mpegurl",
       "cache-control": "no-store",
     });
-    res.end(body);
+    res.end(rewritten.body);
   }
 
   async function proxyMedia(req: IncomingMessage, res: ServerResponse, sessionId: string, url: URL) {
     const mediaPath = url.searchParams.get("path") ?? "";
-    if (!isSafeEnginePath(mediaPath.split("?")[0] ?? "")) throw new HttpError(400, "Ruta no permitida.");
-    const session = await sessions.touch(sessionId);
+    if (!isSafeMediaPath(mediaPath)) throw new HttpError(403, "Ruta no permitida.");
+    const session = sessions.touch(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
-    const upstream = await engine.fetch(mediaPath, {
-      signal: AbortSignal.any([session.controller.signal, clientGone(res)]),
-      range: headerOne(req.headers.range),
-    });
-    const type = upstream.contentType ?? "";
-    if (mediaPath.includes(".m3u8") || /mpegurl/i.test(type)) {
-      const text = await upstream.text();
-      if (!text.includes("#EXTM3U")) {
-        res.writeHead(503, {
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store",
-          "retry-after": "1",
-        });
-        res.end("buscando pares");
+    const normalized = new URL(mediaPath, aceOrigin);
+    const normalizedPath = normalized.pathname + normalized.search;
+    if (!session.isMediaAllowed(normalizedPath)) throw new HttpError(403, "Ruta no permitida.");
+
+    const gone = clientGone(req, res);
+    let upstream: EngineResponse;
+    try {
+      upstream = await engine.fetch(normalizedPath, {
+        signal: AbortSignal.any([session.controller.signal, gone]),
+        range: headerOne(req.headers.range),
+      });
+    } catch (error) {
+      if (gone.aborted) return;
+      if (error instanceof HttpError && error.status === 504) {
+        sendRetryLater(res);
         return;
       }
-      const body = rewritePlaylist(text, session.sessionId, mediaPath);
+      throw error;
+    }
+    const type = upstream.contentType ?? "";
+    if (normalizedPath.includes(".m3u8") || /mpegurl/i.test(type)) {
+      let text: string;
+      try {
+        text = await upstream.text();
+      } catch (error) {
+        if (gone.aborted) return;
+        if (error instanceof HttpError && error.status === 504) {
+          sendRetryLater(res);
+          return;
+        }
+        throw error;
+      }
+      if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
+        sendRetryLater(res);
+        return;
+      }
+      const rewritten = rewritePlaylist(text, session.sessionId, normalizedPath, aceOrigin);
+      session.allowPlaylists(rewritten.playlists);
+      session.allowSegments(rewritten.segments);
       res.writeHead(200, {
         "content-type": "application/vnd.apple.mpegurl",
         "cache-control": "no-store",
       });
-      res.end(body);
+      res.end(rewritten.body);
       return;
     }
     const responseHeaders: Record<string, string> = {
@@ -315,7 +362,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       res.end();
       return;
     }
-    await pipeline(Readable.fromWeb(upstream.stream as never), res);
+    try {
+      await pipeline(Readable.fromWeb(upstream.stream as never), res);
+    } catch (error) {
+      if (gone.aborted || session.controller.signal.aborted) return;
+      throw error;
+    }
   }
 
   return Object.assign(server, {
@@ -329,6 +381,15 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       await Promise.all([disposeSessions(), closed]);
     },
   });
+}
+
+function sendRetryLater(res: ServerResponse) {
+  res.writeHead(503, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+    "retry-after": "1",
+  });
+  res.end("buscando pares");
 }
 
 function security(res: ServerResponse) {
@@ -353,12 +414,18 @@ function security(res: ServerResponse) {
   );
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown) {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+) {
   const data = JSON.stringify(body);
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(data),
     "cache-control": "no-store",
+    ...extraHeaders,
   });
   res.end(data);
 }
@@ -371,13 +438,14 @@ function readBody(req: IncomingMessage): Promise<string> {
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
+      chunks.length = 0;
       reject(error);
     };
     req.on("data", (chunk: Buffer) => {
+      if (settled) return;
       size += chunk.length;
       if (size > 1_000_000) {
         fail(new HttpError(413, "El cuerpo es demasiado grande."));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -423,11 +491,16 @@ function headerOne(value: string | string[] | undefined): string | null {
   return value ?? null;
 }
 
-function clientGone(res: ServerResponse): AbortSignal {
+function clientGone(req: IncomingMessage, res: ServerResponse): AbortSignal {
   const controller = new AbortController();
-  res.on("close", () => {
+  const abort = () => {
     if (!res.writableEnded) controller.abort();
+  };
+  req.on("aborted", abort);
+  req.on("close", () => {
+    if (!req.complete && !res.writableEnded) controller.abort();
   });
+  res.on("close", abort);
   return controller.signal;
 }
 
