@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
@@ -38,6 +39,20 @@ fun HomeScreen(
     matchedChannels: (AgendaEvent) -> List<Channel>,
     onReload: () -> Unit,
 ) {
+    val showAgenda = ui.events.isNotEmpty()
+
+    LaunchedEffect(showAgenda, ui.selectedTab) {
+        if (!showAgenda && ui.selectedTab == HomeTab.Agenda) {
+            onTab(HomeTab.Channels)
+        }
+    }
+
+    val selectedTabIndex = when {
+        !showAgenda -> 0
+        ui.selectedTab == HomeTab.Channels -> 0
+        else -> 1
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -50,15 +65,17 @@ fun HomeScreen(
             Text(text = "Bootlyga")
             OutlinedButton(onClick = onOpenSettings) { Text("Ajustes") }
         }
-        TabRow(selectedTabIndex = if (ui.selectedTab == HomeTab.Channels) 0 else 1) {
+        TabRow(selectedTabIndex = selectedTabIndex) {
             Tab(
                 selected = ui.selectedTab == HomeTab.Channels,
                 onFocus = { onTab(HomeTab.Channels) },
             ) { Text("Canales") }
-            Tab(
-                selected = ui.selectedTab == HomeTab.Agenda,
-                onFocus = { onTab(HomeTab.Agenda) },
-            ) { Text("Agenda") }
+            if (showAgenda) {
+                Tab(
+                    selected = ui.selectedTab == HomeTab.Agenda,
+                    onFocus = { onTab(HomeTab.Agenda) },
+                ) { Text("Agenda") }
+            }
         }
         when {
             ui.loading -> Text(text = "Abriendo la mesa.", modifier = Modifier.padding(top = 24.dp))
@@ -68,8 +85,9 @@ fun HomeScreen(
                     Text("Reintentar")
                 }
             }
-            ui.selectedTab == HomeTab.Channels -> ChannelsTab(groups, ui.selectedGroup, channels, onGroup, onPlayChannel)
-            else -> AgendaTab(ui.events, matchedChannels, onPlayEventChannel)
+            ui.selectedTab == HomeTab.Agenda && showAgenda ->
+                AgendaTab(ui.events, matchedChannels, onPlayEventChannel)
+            else -> ChannelsTab(groups, ui.selectedGroup, channels, onGroup, onPlayChannel)
         }
     }
 }
