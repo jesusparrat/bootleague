@@ -7,7 +7,6 @@ import "./styles.css";
 import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
 import { initChannelEditor } from "./channel-editor.ts";
-import { TOKEN_KEY } from "./constants.ts";
 import { startClock } from "./clock.ts";
 import { dom } from "./dom.ts";
 import { startEngineBadgeRefresh } from "./engine-badge.ts";
@@ -18,10 +17,11 @@ import {
   playSource,
   resetPlaybackRound,
 } from "./playback-controller.ts";
-import { ApiError, createApi } from "./api.ts";
+import { ApiError, createApi, redeemPairingCode } from "./api.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
+import { clearToken, loadToken, saveToken } from "./session.ts";
 import { renderStage } from "./render-stage.ts";
 import { applyStoredTheme, toggleStoredTheme } from "./theme.ts";
 
@@ -41,6 +41,7 @@ const channelEditor = initChannelEditor(state, {
     ui.renderList();
     ui.renderStage();
     agenda.render();
+    syncAgendaTab();
   },
 });
 
@@ -54,6 +55,7 @@ const agenda = initAgenda(state, {
   onCatalogUpdated() {
     ui.renderList();
     ui.renderStage();
+    syncAgendaTab();
   },
 });
 
@@ -87,6 +89,7 @@ function onPlayerState(playerState: PlayerState) {
 
 function setDeskTab(tab: DeskTab) {
   state.activeDeskTab = tab;
+  if (tab === "channels" && state.catalog.events.length === 0) agendaForced = false;
   const isChannels = tab === "channels";
   dom.tabChannels.setAttribute("aria-selected", isChannels ? "true" : "false");
   dom.tabAgenda.setAttribute("aria-selected", isChannels ? "false" : "true");
@@ -98,6 +101,18 @@ function setDeskTab(tab: DeskTab) {
     agenda.render();
     void agenda.refresh();
   }
+  syncAgendaTab();
+}
+
+/** Sin eventos la Agenda no compite con los canales: solo queda un acceso discreto. */
+let agendaForced = false;
+
+function syncAgendaTab() {
+  const hasEvents = state.catalog.events.length > 0;
+  if (hasEvents) agendaForced = false;
+  const show = hasEvents || agendaForced || state.activeDeskTab === "agenda";
+  dom.tabAgenda.hidden = !show;
+  dom.agendaAddWrap.hidden = show;
 }
 
 applyStoredTheme();
@@ -109,6 +124,12 @@ dom.themeButton.addEventListener("click", toggleStoredTheme);
 
 dom.tabChannels.addEventListener("click", () => setDeskTab("channels"));
 dom.tabAgenda.addEventListener("click", () => setDeskTab("agenda"));
+dom.agendaAddFirst.addEventListener("click", () => {
+  agendaForced = true;
+  setDeskTab("agenda");
+  dom.agendaCreateDetails.open = true;
+  dom.agendaCreateDetails.scrollIntoView({ block: "nearest" });
+});
 
 dom.settingsOpen.addEventListener("click", openSettings);
 dom.overlaySettings.addEventListener("click", openSettings);
@@ -117,10 +138,12 @@ dom.settingsDialog.addEventListener("click", (event) => {
   if (event.target === dom.settingsDialog) closeSettings();
 });
 
-dom.logoutButton.addEventListener("click", () => {
+function signOut() {
   closeSettings();
+  closePairDialog();
   channelEditor.close();
-  sessionStorage.removeItem(TOKEN_KEY);
+  clearToken();
+  agendaForced = false;
   const currentApi = state.api;
   void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
     .then(() => state.player?.destroy())
@@ -131,15 +154,114 @@ dom.logoutButton.addEventListener("click", () => {
       state.activeChannelId = null;
       state.activeSourceId = null;
       state.agendaEvents = [];
+      state.catalog = { version: 1, channels: [], sources: [], events: [] };
+      state.activeDeskTab = "channels";
       state.playerState = { phase: "idle", message: "", telemetry: null };
+      dom.gate.reset();
+      dom.pairRedeemForm.reset();
+      dom.pairRedeemError.textContent = "";
       showGate();
     });
+}
+
+dom.logoutButton.addEventListener("click", signOut);
+dom.signoutButton.addEventListener("click", signOut);
+
+function gateRemember(): boolean {
+  const box = dom.gate.elements.namedItem("remember");
+  return box instanceof HTMLInputElement ? box.checked : true;
+}
+
+dom.pairRedeemForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const code = String(new FormData(dom.pairRedeemForm).get("code") ?? "").trim();
+  dom.pairRedeemError.textContent = "";
+  if (!/^\d{6}$/.test(code)) {
+    dom.pairRedeemError.textContent = "El código debe tener 6 dígitos.";
+    return;
+  }
+  void redeemPairingCode(code).then((token) => {
+    saveToken(token, gateRemember());
+    return enter(token);
+  }).catch((error: unknown) => {
+    dom.pairRedeemError.textContent = error instanceof Error ? error.message : "No se ha podido canjear el código.";
+  });
+});
+
+let pairTimer: number | null = null;
+
+function closePairDialog() {
+  if (pairTimer !== null) {
+    window.clearInterval(pairTimer);
+    pairTimer = null;
+  }
+  if (dom.pairDialog.open) dom.pairDialog.close();
+}
+
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+async function openPairDialog() {
+  if (!state.api) return;
+  if (!dom.pairDialog.open) dom.pairDialog.showModal();
+  dom.pairCode.textContent = "";
+  dom.pairStatus.textContent = "";
+  dom.pairCountdown.textContent = "Generando el código.";
+  dom.pairCopy.disabled = true;
+  dom.pairRenew.hidden = true;
+  if (pairTimer !== null) window.clearInterval(pairTimer);
+  pairTimer = null;
+  try {
+    const result = await state.api.createPairingCode();
+    dom.pairCode.textContent = result.code;
+    dom.pairCopy.disabled = false;
+    const expiresAt = Date.parse(result.expiresAt);
+    const tick = () => {
+      const left = expiresAt - Date.now();
+      if (left <= 0) {
+        dom.pairCountdown.textContent = "El código ha caducado.";
+        dom.pairCopy.disabled = true;
+        dom.pairRenew.hidden = false;
+        if (pairTimer !== null) window.clearInterval(pairTimer);
+        pairTimer = null;
+        return;
+      }
+      dom.pairCountdown.textContent = `Caduca en ${formatCountdown(left)}.`;
+    };
+    tick();
+    pairTimer = window.setInterval(tick, 1_000);
+  } catch (error) {
+    dom.pairCountdown.textContent = "";
+    dom.pairStatus.textContent = error instanceof Error ? error.message : "No se ha podido crear el código.";
+    dom.pairRenew.hidden = false;
+  }
+}
+
+dom.pairOpen.addEventListener("click", () => void openPairDialog());
+dom.pairRenew.addEventListener("click", () => void openPairDialog());
+dom.pairClose.addEventListener("click", closePairDialog);
+dom.pairDialog.addEventListener("close", () => {
+  if (pairTimer !== null) window.clearInterval(pairTimer);
+  pairTimer = null;
+  dom.pairCode.textContent = "";
+});
+dom.pairCopy.addEventListener("click", () => {
+  const code = dom.pairCode.textContent ?? "";
+  if (!code) return;
+  void navigator.clipboard.writeText(code).then(
+    () => { dom.pairStatus.textContent = "Código copiado."; },
+    () => { dom.pairStatus.textContent = "No se ha podido copiar. Anótalo a mano."; },
+  );
 });
 
 dom.gate.addEventListener("submit", (event) => {
   event.preventDefault();
   const token = String(new FormData(dom.gate).get("token") ?? "");
-  sessionStorage.setItem(TOKEN_KEY, token);
+  saveToken(token, gateRemember());
   void enter(token);
 });
 
@@ -223,16 +345,16 @@ dom.overlayNextSource.addEventListener("click", () => {
   if (next) void playSource(state, ui, next.channel, next.source, { manual: true });
 });
 
-bindFocusNavigation(() => dom.settingsDialog.open || dom.channelDialog.open || state.activeDeskTab !== "channels");
+bindFocusNavigation(() => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open || state.activeDeskTab !== "channels");
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open) return;
+  if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open) return;
   if (!state.pendingRemove) return;
   state.pendingRemove = null;
   ui.renderList();
 });
 
-const stored = sessionStorage.getItem(TOKEN_KEY);
+const stored = loadToken();
 if (stored) void enter(stored);
 else showGate();
 
@@ -245,6 +367,8 @@ async function enter(token: string) {
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.pairOpen.hidden = true;
+  dom.signoutButton.hidden = true;
   dom.gateError.textContent = "";
 
   await state.player?.destroy();
@@ -257,7 +381,7 @@ async function enter(token: string) {
     state.catalog = await state.api.catalog();
     state.agendaEvents = state.catalog.events;
   } catch (error) {
-    sessionStorage.removeItem(TOKEN_KEY);
+    clearToken();
     showGate();
     dom.gateError.textContent = error instanceof ApiError && error.status === 401
       ? "La clave no vale."
@@ -268,6 +392,8 @@ async function enter(token: string) {
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
+  dom.pairOpen.hidden = false;
+  dom.signoutButton.hidden = false;
   setDeskTab(state.activeDeskTab);
   ui.renderStage();
 }
@@ -277,6 +403,8 @@ function showGate() {
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.pairOpen.hidden = true;
+  dom.signoutButton.hidden = true;
 }
 
 function openSettings() {

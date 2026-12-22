@@ -32,6 +32,61 @@ export class ApiError extends Error {
   }
 }
 
+export type PairingCode = { code: string; expiresAt: string };
+
+export async function createPairingCode(token: string): Promise<PairingCode> {
+  const response = await fetch("/v1/pairing", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+    credentials: "same-origin",
+  });
+  const text = await response.text();
+  let data: Partial<PairingCode> & { error?: string } = {};
+  try {
+    data = text ? JSON.parse(text) as typeof data : {};
+  } catch {
+    data = {};
+  }
+  if (response.status === 201 && data.code && data.expiresAt) {
+    return { code: data.code, expiresAt: data.expiresAt };
+  }
+  throw new ApiError(
+    response.status === 404 ? "Este gateway todavía no admite códigos." : data.error ?? "No se ha podido crear el código.",
+    response.status,
+  );
+}
+
+export async function redeemPairingCode(code: string): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch("/v1/pairing/redeem", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+      credentials: "same-origin",
+    });
+  } catch {
+    throw new ApiError("No se ha podido contactar con el gateway.", 0);
+  }
+  const text = await response.text();
+  let data: { token?: string; error?: string } = {};
+  try {
+    data = text ? JSON.parse(text) as typeof data : {};
+  } catch {
+    data = {};
+  }
+  if (response.ok && data.token) return data.token;
+  throw new ApiError(pairingErrorMessage(response.status, data.error), response.status);
+}
+
+export function pairingErrorMessage(status: number, error?: string): string {
+  if (status === 400 || error === "invalid_code") return "El código debe tener 6 dígitos.";
+  if (status === 401 || error === "pairing_invalid_or_expired") return "El código no vale o ha caducado.";
+  if (status === 429 || error === "too_many_attempts") return "Demasiados intentos. Espera un poco y prueba de nuevo.";
+  if (status === 404) return "Este gateway todavía no admite códigos.";
+  return "No se ha podido canjear el código.";
+}
+
 export function createApi(token: string) {
   async function send<T>(path: string, init?: RequestInit): Promise<T> {
     const headers = new Headers(init?.headers);
@@ -92,6 +147,7 @@ export function createApi(token: string) {
       send<DeleteEventResponse>(`/v1/events/${eventId}`, { method: "DELETE" }),
     open: (aceId: string) =>
       send<SessionResponse>("/v1/sessions", { method: "POST", body: JSON.stringify({ aceId }) }),
+    createPairingCode: () => createPairingCode(token),
     clearHlsAuth: () =>
       send<{ ok: boolean }>("/v1/hls/auth", { method: "DELETE" }),
     sessionStat: (sessionId: string) =>

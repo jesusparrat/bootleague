@@ -23,7 +23,9 @@
       <div class="mast-tools">
         <p id="engine" class="engine">Comprobando el motor</p>
         <div class="mast-actions">
+          <button type="button" id="pair-open" class="btn-outline" hidden>Vincular dispositivo</button>
           <button type="button" id="settings-open" class="btn-outline" hidden>Ajustes</button>
+          <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
           <button type="button" id="theme" class="btn-outline">Pasar a oscuro</button>
         </div>
       </div>
@@ -39,9 +41,23 @@
           <label>Clave del gateway
             <input name="token" type="password" autocomplete="current-password" required />
           </label>
+          <label class="check">
+            <input name="remember" type="checkbox" checked />
+            <span>Recordar en este dispositivo</span>
+          </label>
           <button type="submit" class="btn-solid">Entrar</button>
           <p id="gate-error" class="form-note" role="alert"></p>
         </form>
+        <details id="pair-redeem-details" class="gate-code">
+          <summary>Tengo un código de 6 dígitos</summary>
+          <form id="pair-redeem-form" class="gate">
+            <label>Código
+              <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+            </label>
+            <button type="submit" class="btn-outline">Canjear código</button>
+            <p id="pair-redeem-error" class="form-note" role="alert"></p>
+          </form>
+        </details>
       </section>
 
       <div id="app" class="player-shell" hidden>
@@ -100,6 +116,7 @@
             <button
               type="button"
               id="tab-agenda"
+              hidden
               role="tab"
               aria-selected="false"
               aria-controls="panel-agenda"
@@ -114,6 +131,9 @@
             <p id="empty" class="empty" hidden>No hay canales en este aparato. Ábrelos desde Ajustes.</p>
             <p id="catalog-error" class="form-note" role="alert" hidden></p>
             <ul id="channels" class="channels"></ul>
+            <p id="agenda-add-wrap" class="agenda-add-wrap" hidden>
+              <button type="button" id="agenda-add-first" class="link-quiet">Añadir evento</button>
+            </p>
           </div>
 
           <div id="panel-agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
@@ -248,9 +268,26 @@
 
         <section class="session-section" aria-labelledby="session-title">
           <h3 id="session-title">Sesión</h3>
-          <p class="session-note">La clave se guarda solo en esta pestaña mientras sigas dentro.</p>
-          <button type="button" id="logout" class="btn-outline">Cambiar clave</button>
+          <p class="session-note">La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta.</p>
+          <button type="button" id="logout" class="btn-outline">Cerrar sesión</button>
         </section>
+      </div>
+    </dialog>
+
+    <dialog id="pair-dialog" class="settings-dialog pair-dialog" aria-labelledby="pair-dialog-title">
+      <div class="settings-head">
+        <h2 id="pair-dialog-title">Vincular dispositivo</h2>
+        <button type="button" id="pair-close" class="btn-outline">Cerrar</button>
+      </div>
+      <div class="settings-body">
+        <p class="session-note">Escribe este código en la pantalla de acceso del otro dispositivo.</p>
+        <p id="pair-code" class="pair-code" aria-live="polite"></p>
+        <p id="pair-countdown" class="form-note" role="timer"></p>
+        <div class="pair-actions">
+          <button type="button" id="pair-copy" class="btn-solid">Copiar código</button>
+          <button type="button" id="pair-renew" class="btn-outline" hidden>Generar otro</button>
+        </div>
+        <p id="pair-status" class="form-note" role="status"></p>
       </div>
     </dialog>
 

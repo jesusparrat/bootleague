@@ -1030,3 +1030,98 @@ footer p {
     animation: none !important;
   }
 }
+
+/* Recordar sesión, código de 6 dígitos y vincular dispositivo */
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+label.check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--ink);
+}
+
+.gate-code {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px dotted var(--rule);
+}
+
+.gate-code summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.gate-code .gate {
+  margin-top: 8px;
+}
+
+.gate-code input[name="code"] {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 22px;
+  letter-spacing: 0.3em;
+}
+
+.pair-code {
+  margin: 0;
+  padding: 20px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--ink);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: clamp(32px, 9vw, 48px);
+  font-weight: 600;
+  letter-spacing: 0.3em;
+  padding-left: calc(20px + 0.3em);
+}
+
+.pair-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pair-actions .btn-solid,
+.pair-actions .btn-outline {
+  padding: 0 14px;
+}
+
+.agenda-add-wrap {
+  margin: 12px 0 0;
+}
+
+.link-quiet {
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  min-height: 44px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link-quiet:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 480px) {
+  .mast-actions .btn-outline {
+    padding: 0 10px;
+    font-size: 13px;
+  }
+}
