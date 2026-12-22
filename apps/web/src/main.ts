@@ -17,7 +17,10 @@ import {
   playSource,
   resetPlaybackRound,
 } from "./playback-controller.ts";
-import { ApiError, createApi, redeemPairingCode } from "./api.ts";
+import { createApi, redeemPairingCode } from "./api.ts";
+import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
+import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
+import { applyPairingCodeToDialog } from "./pairing-dialog-flow.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
@@ -217,23 +220,31 @@ async function openPairDialog() {
   pairTimer = null;
   try {
     const result = await state.api.createPairingCode();
-    dom.pairCode.textContent = result.code;
-    dom.pairCopy.disabled = false;
-    const expiresAt = Date.parse(result.expiresAt);
-    const tick = () => {
-      const left = expiresAt - Date.now();
-      if (left <= 0) {
-        dom.pairCountdown.textContent = "El código ha caducado.";
-        dom.pairCopy.disabled = true;
-        dom.pairRenew.hidden = false;
-        if (pairTimer !== null) window.clearInterval(pairTimer);
-        pairTimer = null;
-        return;
-      }
-      dom.pairCountdown.textContent = `Caduca en ${formatCountdown(left)}.`;
-    };
-    tick();
-    pairTimer = window.setInterval(tick, 1_000);
+    applyPairingCodeToDialog(dom.pairDialog.open, result, {
+      setCode(code) {
+        dom.pairCode.textContent = code;
+      },
+      enableCopy() {
+        dom.pairCopy.disabled = false;
+      },
+      startCountdown(expiresAtIso) {
+        const expiresAt = Date.parse(expiresAtIso);
+        const tick = () => {
+          const left = expiresAt - Date.now();
+          if (left <= 0) {
+            dom.pairCountdown.textContent = "El código ha caducado.";
+            dom.pairCopy.disabled = true;
+            dom.pairRenew.hidden = false;
+            if (pairTimer !== null) window.clearInterval(pairTimer);
+            pairTimer = null;
+            return;
+          }
+          dom.pairCountdown.textContent = `Caduca en ${formatCountdown(left)}.`;
+        };
+        tick();
+        pairTimer = window.setInterval(tick, 1_000);
+      },
+    });
   } catch (error) {
     dom.pairCountdown.textContent = "";
     dom.pairStatus.textContent = error instanceof Error ? error.message : "No se ha podido crear el código.";
@@ -252,10 +263,9 @@ dom.pairDialog.addEventListener("close", () => {
 dom.pairCopy.addEventListener("click", () => {
   const code = dom.pairCode.textContent ?? "";
   if (!code) return;
-  void navigator.clipboard.writeText(code).then(
-    () => { dom.pairStatus.textContent = "Código copiado."; },
-    () => { dom.pairStatus.textContent = "No se ha podido copiar. Anótalo a mano."; },
-  );
+  void copyTextSafe(code, navigator.clipboard).then((outcome) => {
+    dom.pairStatus.textContent = outcome === "copied" ? "Código copiado." : MANUAL_COPY_HINT;
+  });
 });
 
 dom.gate.addEventListener("submit", (event) => {
@@ -381,11 +391,9 @@ async function enter(token: string) {
     state.catalog = await state.api.catalog();
     state.agendaEvents = state.catalog.events;
   } catch (error) {
-    clearToken();
+    if (shouldClearTokenOnCatalogError(error)) clearToken();
     showGate();
-    dom.gateError.textContent = error instanceof ApiError && error.status === 401
-      ? "La clave no vale."
-      : "No se ha podido abrir el catálogo.";
+    dom.gateError.textContent = catalogEnterErrorMessage(error);
     return;
   }
 
