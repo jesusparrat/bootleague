@@ -33,19 +33,21 @@ Ejecuta todo, en este orden, y deja el resultado en la descripción del PR. Si a
 make check
 ```
 
-`make check` encadena: typecheck, lint, tests unitarios (`npm test`), build, integración y extremo a extremo (Playwright con la PWA contra el gateway con el motor simulado en Docker: reproducción del stream y barrido de accesibilidad con axe). La integración HTTP usa `scripts/smoke.mjs` antes del navegador.
+`make check` encadena: typecheck, lint, tests unitarios (`npm test`), build, integración y extremo a extremo (Playwright con la PWA contra el gateway con el motor simulado en Docker: reproducción del stream, CRUD de canales y fuentes, Agenda y barrido de accesibilidad con axe). La integración HTTP usa `scripts/smoke.mjs` antes del navegador.
 
-Los tests de carga viven en `packages/gateway/test/load.test.ts` y hablan con el simulador en proceso. No hace falta el binario Acestream.
+Los tests unitarios propios de la PWA se ejecutan con `npm test -w @bootlyga/web`. En CI (`.github/workflows/ci.yml`), además del job `check`, corre el job `resilience` con los tests de fallos de `packages/mock-engine`, el script `scripts/soak.mjs` y la validación de sintaxis de `compose.yaml` + `compose.engine.yaml`.
+
+Los tests de carga y concurrencia viven en `packages/gateway/test/load.test.ts` y hablan con el simulador en proceso. No hace falta el binario Acestream.
 
 ## Mapa
 
-- `packages/domain`: contrato de `Channel`, `Source` y `AgendaEvent`. La agenda no está construida. Los eventos se conservan al editar canales.
+- `packages/domain`: contrato congelado de `Channel`, `Source`, `AgendaEvent`, tipos HTTP (`api.ts`), mutaciones puras (`mutate.ts`) y helpers de ordenación de fuentes y emparejamiento de eventos (`playback.ts`). Los eventos se conservan al editar canales.
 - `packages/gateway/src/engine.ts`: único sitio que conoce el HTTP API del motor (`format=json`, `command_url?method=stop`).
-- `packages/gateway/src/sessions.ts`: fan-out, límites y TTL de inactividad.
-- `apps/web`: PWA. El foco de mando está en `packages/domain/src/focus.ts`.
+- `packages/gateway/src/sessions.ts`: fan-out, locks por `aceId`, `touch()` síncrono sin lock global, límites, TTL de inactividad y conjuntos LRU acotados de rutas HLS permitidas por sesión.
+- `packages/gateway/src/catalogStore.ts` y `healthTracker.ts`: persistencia atómica de `catalog.json` con copia `.bak` y recuperación ante corrupción, y salud real de fuentes (`Source.health`) con debounce y cooldown.
+- `apps/web`: PWA modular con reproducción (`hls.js` con recuperación acotada y HLS nativo en iPhone/Safari con watchdog), failover automático entre fuentes, edición de canales y fuentes con salud real y vista de Agenda en `Europe/Madrid`. El foco de mando está en `packages/domain/src/focus.ts`.
 - `clients/desktop` y `clients/android-tv`: todavía sin código. Leen el mismo gateway.
 
 ## Huecos a propósito
 
-- Agenda, salud de fuentes y conmutación automática: el modelo está, la pantalla no.
 - Tauri + libmpv y el cliente de Android TV: después de que la PWA lleve un tiempo en casa.
