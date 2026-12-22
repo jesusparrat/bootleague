@@ -127,10 +127,11 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.locator("#channel-dialog-close").click();
 
     // Cambiar a pestaña Agenda y crear evento.
-    await page.locator("#tab-agenda").click();
+    // Sin eventos la pestaña Agenda no se muestra: se llega desde "Añadir evento".
+    await expect(page.locator("#tab-agenda")).toBeHidden();
+    await page.getByRole("button", { name: "Añadir evento" }).click();
     await expect(page.locator("#panel-agenda")).toBeVisible();
-
-    await page.locator("#agenda-create-details summary").click();
+    await expect(page.locator("#agenda-create-details")).toHaveJSProperty("open", true);
     const createForm = page.locator("#agenda-create-form");
     await createForm.locator('select[name="sport"]').selectOption("f1");
     await createForm.locator('input[name="competition"]').fill("Fórmula 1");

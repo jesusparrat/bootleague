@@ -1,0 +1,193 @@
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+const TOKEN = process.env.BOOTLYGA_TOKEN ?? "";
+if (!TOKEN) throw new Error("Falta BOOTLYGA_TOKEN");
+
+const TOKEN_KEY = "bootlyga.token";
+
+async function openGate(page: Page) {
+  await page.goto("/");
+  await page.evaluate(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  await page.goto("/");
+  await expect(page.locator("#gate")).toBeVisible();
+}
+
+async function enter(page: Page, remember = true) {
+  await page.locator("#gate input[name=token]").fill(TOKEN);
+  const box = page.locator('#gate input[name="remember"]');
+  if ((await box.isChecked()) !== remember) await box.setChecked(remember);
+  await page.locator("#gate").getByRole("button", { name: "Entrar" }).click();
+  await expect(page.locator("#app")).toBeVisible();
+}
+
+async function clearEvents(page: Page) {
+  await page.evaluate(async (token) => {
+    const auth = { authorization: `Bearer ${token}` };
+    const res = await fetch("/v1/catalog", { headers: auth });
+    if (!res.ok) return;
+    const catalog = await res.json() as { events: { id: string }[] };
+    for (const ev of catalog.events) {
+      await fetch(`/v1/events/${ev.id}`, { method: "DELETE", headers: auth });
+    }
+  }, TOKEN);
+}
+
+async function expectNoOverflow(page: Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
+}
+
+async function sweepAxe(page: Page) {
+  const light = await new AxeBuilder({ page }).analyze();
+  expect(light.violations).toEqual([]);
+
+  await page.locator("#theme").click();
+  const dark = await new AxeBuilder({ page }).analyze();
+  expect(dark.violations).toEqual([]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobile = await new AxeBuilder({ page }).analyze();
+  expect(mobile.violations).toEqual([]);
+  await expectNoOverflow(page);
+
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.locator("#theme").click();
+}
+
+test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
+  test("recordar en este dispositivo sobrevive a una recarga y Salir limpia todo", async ({ page }) => {
+    await openGate(page);
+    await expect(page.locator('#gate input[name="remember"]')).toBeChecked();
+    await enter(page, true);
+
+    expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
+    expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
+
+    // Simula cerrar y reabrir la PWA: sessionStorage vacío, localStorage intacto.
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload();
+    await expect(page.locator("#app")).toBeVisible();
+    await expect(page.locator("#gate-panel")).toBeHidden();
+
+    const clearAuth = page.waitForRequest((req) => req.url().endsWith("/v1/hls/auth") && req.method() === "DELETE");
+    await page.getByRole("button", { name: "Salir" }).click();
+    await clearAuth;
+    await expect(page.locator("#gate")).toBeVisible();
+    expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+    expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
+
+    await page.reload();
+    await expect(page.locator("#gate")).toBeVisible();
+  });
+
+  test("sin recordar usa sessionStorage y no deja nada en localStorage", async ({ page }) => {
+    await openGate(page);
+    await enter(page, false);
+    expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
+    expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
+  });
+
+  test("la pestaña Agenda se oculta con 0 eventos y aparece al añadir el primero", async ({ page }) => {
+    await openGate(page);
+    await enter(page);
+    await clearEvents(page);
+    await page.reload();
+    await expect(page.locator("#app")).toBeVisible();
+
+    await expect(page.locator("#tab-agenda")).toBeHidden();
+    await expect(page.getByRole("button", { name: "Añadir evento" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Añadir evento" }).click();
+    await expect(page.locator("#panel-agenda")).toBeVisible();
+    const form = page.locator("#agenda-create-form");
+    await form.locator('select[name="sport"]').selectOption("f1");
+    await form.locator('input[name="competition"]').fill("Fórmula 1");
+    await form.locator('input[name="title"]').fill("Primer evento");
+    await form.locator('input[name="date"]').fill("2026-12-22");
+    await form.locator('input[name="time"]').fill("20:00");
+    await form.getByRole("button", { name: "Guardar evento" }).click();
+    await expect(page.locator("#agenda-create-status")).toContainText("Evento guardado");
+
+    await expect(page.locator("#tab-agenda")).toBeVisible();
+    await page.locator("#tab-channels").click();
+    await expect(page.locator("#tab-agenda")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Añadir evento" })).toBeHidden();
+
+    await clearEvents(page);
+  });
+
+  test("vincular dispositivo muestra el código, cuenta atrás y copia", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.route("**/v1/pairing", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      expect(route.request().headers().authorization).toBe(`Bearer ${TOKEN}`);
+      await route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify({ code: "123456", expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }),
+      });
+    });
+    await openGate(page);
+    await enter(page);
+
+    await page.getByRole("button", { name: "Vincular dispositivo" }).click();
+    await expect(page.locator("#pair-dialog")).toBeVisible();
+    await expect(page.locator("#pair-code")).toHaveText("123456");
+    await expect(page.locator("#pair-countdown")).toContainText(/Caduca en [45]:\d\d/);
+
+    await page.getByRole("button", { name: "Copiar código" }).click();
+    await expect(page.locator("#pair-status")).toContainText("copiado");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("123456");
+
+    const a11y = await new AxeBuilder({ page }).analyze();
+    expect(a11y.violations).toEqual([]);
+
+    await page.locator("#pair-close").click();
+    await expect(page.locator("#pair-dialog")).toBeHidden();
+  });
+
+  test("canjear un código de 6 dígitos entra y muestra errores 400, 401 y 429", async ({ page }) => {
+    const answers: { status: number; body: unknown }[] = [
+      { status: 400, body: { error: "invalid_code" } },
+      { status: 401, body: { error: "pairing_invalid_or_expired" } },
+      { status: 429, body: { error: "too_many_attempts" } },
+      { status: 200, body: { token: TOKEN } },
+    ];
+    await page.route("**/v1/pairing/redeem", async (route) => {
+      const next = answers.shift() ?? { status: 401, body: { error: "pairing_invalid_or_expired" } };
+      await route.fulfill({ status: next.status, contentType: "application/json", body: JSON.stringify(next.body) });
+    });
+
+    await openGate(page);
+    await page.getByText("Tengo un código de 6 dígitos").click();
+    const form = page.locator("#pair-redeem-form");
+    const submit = async (code: string) => {
+      await form.locator('input[name="code"]').fill(code);
+      await form.getByRole("button", { name: "Canjear código" }).click();
+    };
+
+    await submit("000000");
+    await expect(page.locator("#pair-redeem-error")).toContainText("6 dígitos");
+    await submit("111111");
+    await expect(page.locator("#pair-redeem-error")).toContainText("caducado");
+    await submit("222222");
+    await expect(page.locator("#pair-redeem-error")).toContainText("Demasiados intentos");
+
+    await submit("333333");
+    await expect(page.locator("#app")).toBeVisible();
+    expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
+  });
+
+  test("axe limpio y sin desbordamiento en la pantalla de acceso y en la app", async ({ page }) => {
+    await openGate(page);
+    await page.getByText("Tengo un código de 6 dígitos").click();
+    await sweepAxe(page);
+
+    await enter(page);
+    await sweepAxe(page);
+  });
+});

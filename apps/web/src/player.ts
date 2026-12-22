@@ -10,9 +10,12 @@ import {
   afterNativeTimeAdvance,
   createNativeWatchdogSnapshot,
   decideNativeStall,
+  decideNativeStartup,
   NATIVE_WATCHDOG_TICK_MS,
+  resetNativeWatchdog,
   type NativeWatchdogSnapshot,
 } from "./native-watchdog.ts";
+import { waitForPlayableManifest } from "./manifest-wait.ts";
 import { statPollIntervalMs } from "./stat-poll.ts";
 import type HlsJs from "hls.js";
 
@@ -60,6 +63,9 @@ export function createPlayer(
   let nativeWatchdog: NativeWatchdogSnapshot | null = null;
   let nativeWatchdogGeneration: number | null = null;
   let nativeReloadPending = false;
+  let nativeReloadUsed = false;
+  let nativeStartupTimer: number | null = null;
+  let nativeStartupAt = 0;
 
   function emit(next: Partial<PlayerState>) {
     if (next.phase !== undefined) phase = next.phase;
@@ -90,6 +96,31 @@ export function createPlayer(
     nativeWatchdog = null;
     nativeWatchdogGeneration = null;
     nativeReloadPending = false;
+    nativeReloadUsed = false;
+    stopNativeStartup();
+  }
+
+  function stopNativeStartup() {
+    if (nativeStartupTimer !== null) {
+      window.clearInterval(nativeStartupTimer);
+      nativeStartupTimer = null;
+    }
+  }
+
+  /** Gracia de arranque P2P: solo hasta el primer `playing`. Pausada con la app oculta. */
+  function startNativeStartupGrace(mine: number) {
+    stopNativeStartup();
+    nativeStartupAt = Date.now();
+    nativeStartupTimer = window.setInterval(() => {
+      if (mine !== generation || !nativeMode || !current) return;
+      if (document.hidden) return;
+      if (decideNativeStartup(nativeStartupAt, Date.now()) === "wait") return;
+      stopNativeStartup();
+      void invokeFatal(
+        mine,
+        "El directo no ha arrancado a tiempo. Prueba otra fuente o vuelve a intentarlo.",
+      );
+    }, NATIVE_WATCHDOG_TICK_MS);
   }
 
   function scheduleStatPoll(sessionId: string, mine: number) {
@@ -133,12 +164,20 @@ export function createPlayer(
   }
 
   function startNativeWatchdog(mine: number) {
-    stopNativeWatchdog();
+    if (nativeWatchdogTimer !== null) {
+      window.clearInterval(nativeWatchdogTimer);
+      nativeWatchdogTimer = null;
+    }
+    stopNativeStartup();
     const now = Date.now();
-    nativeWatchdog = createNativeWatchdogSnapshot(video.currentTime, now);
+    nativeWatchdog = {
+      ...createNativeWatchdogSnapshot(video.currentTime, now),
+      reloadUsed: nativeReloadUsed,
+    };
     nativeWatchdogGeneration = mine;
     nativeWatchdogTimer = window.setInterval(() => {
       if (mine !== generation || !nativeMode || !current || !nativeWatchdog) return;
+      if (document.hidden) return;
       const tickNow = Date.now();
       if (video.currentTime > nativeWatchdog.lastTime + 0.05) {
         nativeWatchdog = afterNativeTimeAdvance(nativeWatchdog, video.currentTime, tickNow);
@@ -154,6 +193,7 @@ export function createPlayer(
       if (decision === "ok") return;
       if (decision === "reload" && current) {
         nativeWatchdog = afterNativeReload(nativeWatchdog, tickNow);
+        nativeReloadUsed = true;
         const url = current.manifestUrl;
         video.pause();
         video.removeAttribute("src");
@@ -177,6 +217,11 @@ export function createPlayer(
     }
     pollingPaused = false;
     stableStatPolls = 0;
+    // Al volver a primer plano los contadores arrancan de cero: nada de fallos falsos.
+    if (nativeWatchdog) {
+      nativeWatchdog = resetNativeWatchdog(nativeWatchdog, video.currentTime, Date.now());
+    }
+    nativeStartupAt = Date.now();
     const sessionId = current?.sessionId;
     if (sessionId) {
       scheduleStatPoll(sessionId, generation);
@@ -216,9 +261,11 @@ export function createPlayer(
     if (!nativeMode || !current || nativeReloadPending) return;
     const mine = generation;
     const manifestUrl = current.manifestUrl;
-    if (nativeWatchdog && !nativeWatchdog.reloadUsed) {
+    if (!nativeReloadUsed) {
       nativeReloadPending = true;
-      nativeWatchdog = afterNativeReload(nativeWatchdog, Date.now());
+      nativeReloadUsed = true;
+      if (nativeWatchdog) nativeWatchdog = afterNativeReload(nativeWatchdog, Date.now());
+      nativeStartupAt = Date.now();
       video.pause();
       video.removeAttribute("src");
       video.load();
@@ -262,29 +309,6 @@ export function createPlayer(
       if (error instanceof ApiError && error.status === 404) return;
       if (!silent) emit({ message: "No se ha podido avisar al motor para que pare." });
     }
-  }
-
-  async function waitForPlayableManifest(manifestUrl: string, signal: AbortSignal): Promise<boolean> {
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      if (signal.aborted) return false;
-      try {
-        const response = await fetch(manifestUrl, {
-          headers: { authorization: `Bearer ${token}` },
-          credentials: "same-origin",
-          signal,
-        });
-        if (response.status === 200) {
-          const text = await response.text();
-          if (hasPlayableSegment(text)) return true;
-        } else if (response.status !== 503 && response.status !== 504) {
-          return false;
-        }
-      } catch {
-        if (signal.aborted) return false;
-      }
-      await sleep(1_000, signal);
-    }
-    return false;
   }
 
   return {
@@ -468,7 +492,7 @@ export function createPlayer(
       const abort = new AbortController();
       preheatAbort = abort;
 
-      const ready = await waitForPlayableManifest(session.manifestUrl, abort.signal);
+      const ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
       if (mine !== generation) return;
       preheatAbort = null;
 
@@ -491,7 +515,7 @@ export function createPlayer(
       }
 
       nativeMode = true;
-      startNativeWatchdog(mine);
+      startNativeStartupGrace(mine);
       video.src = session.manifestUrl;
       setMediaMetadata(title);
       try {
@@ -514,36 +538,8 @@ function hasStandardMse(): boolean {
   return typeof window !== "undefined" && typeof window.MediaSource !== "undefined";
 }
 
-function hasPlayableSegment(playlist: string): boolean {
-  if (!playlist.includes("#EXTM3U")) return false;
-  return playlist
-    .split(/\r?\n/)
-    .some((line) => {
-      const trimmed = line.trim();
-      return trimmed.length > 0 && !trimmed.startsWith("#");
-    });
-}
-
 function setMediaMetadata(title: string) {
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({ title });
   }
-}
-
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      window.clearTimeout(timer);
-      resolve();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
