@@ -17,6 +17,7 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
+import es.bootlyga.tv.ConnectionAuthMode
 import es.bootlyga.tv.ConnectionUi
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -25,8 +26,11 @@ fun SettingsScreen(
     ui: ConnectionUi,
     onGatewayChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
+    onPairingCodeChange: (String) -> Unit,
+    onAuthModeChange: (ConnectionAuthMode) -> Unit,
     onTest: () -> Unit,
     onSave: () -> Unit,
+    onRedeemPairingAndSave: () -> Unit,
     onBack: (() -> Unit)?,
 ) {
     var tokenVisible by remember { mutableStateOf(false) }
@@ -39,38 +43,82 @@ fun SettingsScreen(
     ) {
         Text(text = "Conexión al gateway")
         Text(
-            text = "URL del gateway en la LAN o por Tailscale, y el token Bearer. La clave no va en la query.",
+            text = "URL del gateway por Tailscale o LAN, y acceso con código de 6 dígitos o token Bearer. La clave no va en la query.",
             modifier = Modifier.fillMaxWidth(),
         )
         SettingsField(
             label = "URL del gateway",
             value = ui.gatewayUrl,
-            placeholder = "http://100.64.0.5:8080",
+            placeholder = "https://pc.casa.tail1234.ts.net",
             onValueChange = onGatewayChange,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsPasswordField(
-                    label = "Token Bearer",
-                    value = ui.token,
-                    placeholder = "clave del compose",
-                    onValueChange = onTokenChange,
-                    revealed = tokenVisible,
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (ui.authMode == ConnectionAuthMode.Pairing) {
+                Button(onClick = { }) { Text("Código de 6 dígitos") }
+            } else {
+                OutlinedButton(onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) }) {
+                    Text("Código de 6 dígitos")
+                }
+            }
+            if (ui.authMode == ConnectionAuthMode.Token) {
+                Button(onClick = { }) { Text("Token manual") }
+            } else {
+                OutlinedButton(onClick = { onAuthModeChange(ConnectionAuthMode.Token) }) {
+                    Text("Token manual")
+                }
+            }
+        }
+        when (ui.authMode) {
+            ConnectionAuthMode.Pairing -> {
+                SettingsField(
+                    label = "Código de emparejamiento",
+                    value = ui.pairingCode,
+                    placeholder = "123456",
+                    onValueChange = onPairingCodeChange,
+                )
+                Text(
+                    text = "Pide el código en la PWA (Ajustes del gateway). Solo dígitos, 6 posiciones.",
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            OutlinedButton(onClick = { tokenVisible = !tokenVisible }) {
-                Text(if (tokenVisible) "Ocultar" else "Mostrar")
+            ConnectionAuthMode.Token -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        SettingsPasswordField(
+                            label = "Token Bearer",
+                            value = ui.token,
+                            placeholder = "clave del compose",
+                            onValueChange = onTokenChange,
+                            revealed = tokenVisible,
+                        )
+                    }
+                    OutlinedButton(onClick = { tokenVisible = !tokenVisible }) {
+                        Text(if (tokenVisible) "Ocultar" else "Mostrar")
+                    }
+                }
             }
         }
         ui.status?.let { Text(text = it) }
-        Button(onClick = onTest, enabled = !ui.busy) {
-            Text(if (ui.busy) "Probando…" else "Probar conexión")
-        }
-        Button(onClick = onSave) {
-            Text("Guardar y continuar")
+        when (ui.authMode) {
+            ConnectionAuthMode.Pairing -> {
+                Button(
+                    onClick = onRedeemPairingAndSave,
+                    enabled = !ui.busy && ui.pairingCode.length == 6,
+                ) {
+                    Text(if (ui.busy) "Canjeando…" else "Canjear código y guardar")
+                }
+            }
+            ConnectionAuthMode.Token -> {
+                Button(onClick = onTest, enabled = !ui.busy) {
+                    Text(if (ui.busy) "Probando…" else "Probar conexión")
+                }
+                Button(onClick = onSave, enabled = !ui.busy) {
+                    Text("Guardar y continuar")
+                }
+            }
         }
         if (onBack != null) {
             OutlinedButton(onClick = onBack) {

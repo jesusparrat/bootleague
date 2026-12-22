@@ -1,0 +1,7 @@
+# Override opcional para exponer el gateway en la LAN domestica.
+# Uso: docker compose -f compose.yaml -f compose.lan.yaml up --build
+# Con motor real: docker compose -f compose.yaml -f compose.engine.yaml -f compose.lan.yaml up --build
+services:
+  gateway:
+    ports: !override
+      - "0.0.0.0:8080:8080"

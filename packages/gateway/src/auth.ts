@@ -10,6 +10,7 @@ export type AuthResult =
 export type HlsCookieSigner = {
   issue(nowMs: number, ttlSec: number): string;
   verify(cookieHeader: string | undefined, nowMs: number): boolean;
+  shouldRenew(cookieHeader: string | undefined, nowMs: number, ttlSec: number): boolean;
 };
 
 export function queryCarriesToken(url: URL): boolean {
@@ -36,6 +37,25 @@ export function createHlsCookieSigner(token: string): HlsCookieSigner {
     return createHmac("sha256", key).update(payloadB64).digest("base64url");
   }
 
+  function readExpiry(cookieHeader: string | undefined): number | null {
+    const raw = readCookie(cookieHeader, HLS_COOKIE_NAME);
+    if (!raw) return null;
+    const dot = raw.indexOf(".");
+    if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null;
+    const payload = raw.slice(0, dot);
+    const signature = raw.slice(dot + 1);
+    if (!signature) return null;
+    const expected = sign(payload);
+    if (!safeEqual(signature, expected)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: unknown };
+      if (typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) return null;
+      return parsed.exp;
+    } catch {
+      return null;
+    }
+  }
+
   return {
     issue(nowMs, ttlSec) {
       const payload = Buffer.from(JSON.stringify({ exp: nowMs + ttlSec * 1_000 }), "utf8").toString("base64url");
@@ -43,21 +63,15 @@ export function createHlsCookieSigner(token: string): HlsCookieSigner {
     },
 
     verify(cookieHeader, nowMs) {
-      const raw = readCookie(cookieHeader, HLS_COOKIE_NAME);
-      if (!raw) return false;
-      const dot = raw.indexOf(".");
-      if (dot <= 0 || dot !== raw.lastIndexOf(".")) return false;
-      const payload = raw.slice(0, dot);
-      const signature = raw.slice(dot + 1);
-      if (!signature) return false;
-      const expected = sign(payload);
-      if (!safeEqual(signature, expected)) return false;
-      try {
-        const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: unknown };
-        return typeof parsed.exp === "number" && Number.isFinite(parsed.exp) && parsed.exp > nowMs;
-      } catch {
-        return false;
-      }
+      const exp = readExpiry(cookieHeader);
+      return exp !== null && exp > nowMs;
+    },
+
+    shouldRenew(cookieHeader, nowMs, ttlSec) {
+      const exp = readExpiry(cookieHeader);
+      if (exp === null) return true;
+      const halfTtlMs = (ttlSec * 1_000) / 2;
+      return exp - nowMs < halfTtlMs;
     },
   };
 }

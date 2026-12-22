@@ -1,4 +1,5 @@
 import {
+  parseM3u,
   SPORTS,
   type AddChannelSourceRequest,
   type AgendaEvent,
@@ -12,6 +13,9 @@ import {
   type UpdateSourceRequest,
 } from "@bootlyga/domain";
 import { HttpError } from "./errors.ts";
+
+export const MAX_M3U_IMPORT_CHANNELS = 500;
+export const MAX_EVENTS_IMPORT = 1_000;
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -161,12 +165,27 @@ export function parseEventInput(value: unknown): EventInput {
   return event;
 }
 
+export function validateM3uImport(text: string): void {
+  let parsed;
+  try {
+    parsed = parseM3u(text);
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : "Lista m3u no válida.");
+  }
+  if (parsed.entries.length > MAX_M3U_IMPORT_CHANNELS) {
+    throw new HttpError(400, `Demasiados canales en la lista m3u (máximo ${MAX_M3U_IMPORT_CHANNELS}).`);
+  }
+}
+
 export function parseImportEvents(body: Record<string, unknown>): ImportEventsRequest {
   if (typeof body.source !== "string") {
     throw new HttpError(400, "source tiene que ser texto.");
   }
   if (!Array.isArray(body.events)) {
     throw new HttpError(400, "events tiene que ser una lista.");
+  }
+  if (body.events.length > MAX_EVENTS_IMPORT) {
+    throw new HttpError(400, `Demasiados eventos en la importación (máximo ${MAX_EVENTS_IMPORT}).`);
   }
   return {
     source: body.source,
