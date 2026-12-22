@@ -16,3 +16,16 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: make check
+
+  resilience:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx --test packages/mock-engine/test/*.test.ts
+      - run: node --import tsx scripts/soak.mjs
+      - run: BOOTLYGA_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config

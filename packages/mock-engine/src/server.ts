@@ -4,6 +4,13 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
+import {
+  applyLatency,
+  emptyFaults,
+  faultsFromEnv,
+  resolveFaults,
+  type FaultSnapshot,
+} from "./faults.ts";
 
 export type MockSnapshot = {
   active: string[];
@@ -15,12 +22,15 @@ type Stream = {
   aceId: string;
   token: string;
   playlistReads: number;
+  frozenPlaylistBody?: string;
+  faultPlaylistReads: number;
 };
 
 const defaultFixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../fixtures");
 
-export function createMock(opts: { fixturesDir?: string } = {}) {
+export function createMock(opts: { fixturesDir?: string; envFaults?: FaultSnapshot } = {}) {
   const fixturesDir = opts.fixturesDir ?? process.env.FIXTURES_DIR ?? defaultFixtures;
+  const envFaults = opts.envFaults ?? faultsFromEnv();
   const segments = [
     readFileSync(path.join(fixturesDir, "seg0.ts")),
     readFileSync(path.join(fixturesDir, "seg1.ts")),
@@ -32,20 +42,43 @@ export function createMock(opts: { fixturesDir?: string } = {}) {
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://mock.local");
-    try {
-      route(req, res, url);
-    } catch (error) {
-      res.writeHead(500, { "content-type": "text/plain" });
+    void handle(req, res, url).catch((error) => {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain" });
+      }
       res.end(error instanceof Error ? error.message : "error");
-    }
+    });
   });
 
-  function route(req: IncomingMessage, res: ServerResponse, url: URL) {
+  async function handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+    const faults = resolveFaults(req, url, envFaults);
+    try {
+      await route(req, res, url, faults);
+    } catch (error) {
+      if (!res.headersSent) {
+        res.writeHead(500, { "content-type": "text/plain" });
+      }
+      res.end(error instanceof Error ? error.message : "error");
+    }
+  }
+
+  async function route(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    faults: FaultSnapshot,
+  ) {
     if (req.method === "GET" && url.pathname === "/webui/api/service") {
       json(res, 200, { error: null, result: { platform: "mock", version: "mock-1", code: 1 } });
       return;
     }
     if (req.method === "GET" && url.pathname === "/ace/manifest.m3u8") {
+      await applyLatency(faults.manifestLatencyMs);
+      if (faults.manifestHttpStatus !== null) {
+        res.writeHead(faults.manifestHttpStatus, { "cache-control": "no-store" });
+        res.end();
+        return;
+      }
       const aceId = (url.searchParams.get("id") ?? "").toLowerCase();
       if (!/^[a-f0-9]{40}$/.test(aceId)) {
         json(res, 400, { error: "id", response: null });
@@ -81,15 +114,22 @@ export function createMock(opts: { fixturesDir?: string } = {}) {
         return;
       }
       const host = req.headers.host ?? "127.0.0.1";
+      const body = playlistBody(stream, host, faults);
       res.writeHead(200, {
         "content-type": "application/vnd.apple.mpegurl",
         "cache-control": "no-store",
       });
-      res.end(livePlaylist(host, stream.aceId, startedAt));
+      res.end(body);
       return;
     }
     const segment = /^\/ace\/c\/([a-f0-9]{40})\/(\d+)\.ts$/.exec(url.pathname);
     if (req.method === "GET" && segment) {
+      await applyLatency(faults.segmentLatencyMs);
+      if (faults.segmentHttpStatus !== null) {
+        res.writeHead(faults.segmentHttpStatus, { "cache-control": "no-store" });
+        res.end();
+        return;
+      }
       const stream = streams.get(segment[1] ?? "");
       if (!stream) {
         res.writeHead(404);
@@ -127,8 +167,14 @@ export function createMock(opts: { fixturesDir?: string } = {}) {
     }
     const command = /^\/ace\/cmd\/([a-f0-9]{40})\/([a-f0-9]+)$/.exec(url.pathname);
     if (req.method === "GET" && command && url.searchParams.get("method") === "stop") {
+      await applyLatency(faults.stopLatencyMs);
       const stream = streams.get(command[1] ?? "");
       if (stream && stream.token === command[2]) {
+        if (faults.stopHttpStatus !== null) {
+          res.writeHead(faults.stopHttpStatus, { "cache-control": "no-store" });
+          res.end();
+          return;
+        }
         streams.delete(stream.aceId);
         stops.push({ aceId: stream.aceId });
       }
@@ -149,10 +195,31 @@ export function createMock(opts: { fixturesDir?: string } = {}) {
     res.end("no");
   }
 
+  function playlistBody(stream: Stream, host: string, faults: FaultSnapshot): string {
+    if (faults.frozenPlaylistReads > 0 && stream.faultPlaylistReads < faults.frozenPlaylistReads) {
+      stream.faultPlaylistReads += 1;
+      if (!stream.frozenPlaylistBody) {
+        stream.frozenPlaylistBody = livePlaylist(host, stream.aceId, startedAt);
+      }
+      return stream.frozenPlaylistBody;
+    }
+    if (faults.omitExtM3uReads > 0 && stream.faultPlaylistReads < faults.omitExtM3uReads) {
+      stream.faultPlaylistReads += 1;
+      const full = livePlaylist(host, stream.aceId, startedAt);
+      return full.split("\n").filter((line) => line !== "#EXTM3U").join("\n");
+    }
+    return livePlaylist(host, stream.aceId, startedAt);
+  }
+
   function openStream(aceId: string, useApiStop: boolean): Stream {
     const existing = streams.get(aceId);
     if (existing) return existing;
-    const stream = { aceId, token: randomBytes(8).toString("hex"), playlistReads: 0 };
+    const stream: Stream = {
+      aceId,
+      token: randomBytes(8).toString("hex"),
+      playlistReads: 0,
+      faultPlaylistReads: 0,
+    };
     streams.set(aceId, stream);
     opens.push({ aceId, useApiStop });
     return stream;
@@ -167,10 +234,11 @@ export function createMock(opts: { fixturesDir?: string } = {}) {
         stops: stops.map((item) => ({ ...item })),
       };
     },
+    envFaults: envFaults ?? emptyFaults(),
   };
 }
 
-export async function startMock(opts: { fixturesDir?: string } = {}) {
+export async function startMock(opts: { fixturesDir?: string; envFaults?: FaultSnapshot } = {}) {
   const mock = createMock(opts);
   await new Promise<void>((resolve) => mock.server.listen(0, "127.0.0.1", resolve));
   const address = mock.server.address() as AddressInfo;

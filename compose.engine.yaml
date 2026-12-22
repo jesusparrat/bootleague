@@ -6,6 +6,10 @@ services:
     build: !reset null
     environment: !override
       ALLOW_REMOTE_ACCESS: "yes"
+    mem_limit: 768m
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     volumes:
       - engine-state:/home/appuser/.ACEStream
     healthcheck:
