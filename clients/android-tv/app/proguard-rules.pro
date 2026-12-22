@@ -1,0 +1,1 @@
+# Reglas mínimas para el cliente TV.

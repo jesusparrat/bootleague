@@ -1,0 +1,41 @@
+name: android-tv
+
+on:
+  pull_request:
+    paths:
+      - "clients/android-tv/**"
+      - ".github/workflows/android-tv.yml"
+  push:
+    branches: [main]
+    paths:
+      - "clients/android-tv/**"
+      - ".github/workflows/android-tv.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/android-tv
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Tests y APK debug
+        run: ./gradlew testDebugUnitTest assembleDebug
+
+      - name: Subir APK debug
+        uses: actions/upload-artifact@v4
+        with:
+          name: bootlyga-android-tv-debug
+          path: clients/android-tv/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
