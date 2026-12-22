@@ -783,6 +783,245 @@ footer p {
   }
 }
 
+.desk-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.desk-tabs [role="tab"] {
+  border: 1px solid var(--ink);
+  border-radius: 2px;
+  background: transparent;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.desk-tabs [role="tab"]:hover {
+  background: var(--surface);
+}
+
+.desk-tabs [role="tab"][aria-selected="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.desk-tabs [role="tab"][aria-selected="true"]:hover {
+  background: var(--ink);
+}
+
+.channel-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.channel-edit {
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  background: transparent;
+  padding: 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.channel-edit:hover,
+.channel-remove:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.channel.is-on .channel-edit {
+  border-color: var(--paper);
+  color: var(--paper);
+}
+
+.channel.is-on .channel-edit:focus-visible {
+  outline-color: var(--paper);
+}
+
+.sports-fieldset {
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.sports-fieldset legend {
+  padding: 0 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.sports-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.sport-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.sport-check input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--ink);
+}
+
+.edit-sources-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.edit-source-row {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 16px;
+  border-bottom: 1px dotted var(--rule);
+}
+
+.edit-source-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.edit-source-title,
+.source-health-badge,
+.agenda-meta,
+.agenda-broadcasters,
+.agenda-no-match {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-stretch: 100%;
+  font-weight: 450;
+}
+
+.source-health-badge {
+  color: var(--ink-2);
+}
+
+.edit-source-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  gap: 10px;
+}
+
+.edit-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agenda-filters,
+.agenda-form {
+  display: grid;
+  gap: 10px;
+}
+
+.agenda-dates {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.agenda-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agenda-list {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  max-height: 48vh;
+  overflow-y: auto;
+}
+
+.agenda-item {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px dotted var(--rule);
+}
+
+.agenda-meta,
+.agenda-broadcasters,
+.agenda-no-match {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.agenda-title {
+  margin: 0;
+  font-stretch: 68%;
+  font-weight: 760;
+  letter-spacing: -0.01em;
+  line-height: 1.05;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.agenda-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.agenda-drawer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dotted var(--rule);
+}
+
+.agenda-drawer summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-stretch: 68%;
+  font-weight: 760;
+  font-size: 17px;
+}
+
+.agenda-drawer .agenda-form {
+  margin-top: 10px;
+}
+
+.agenda-drawer .btn-solid {
+  justify-self: start;
+}
+
+@media (max-width: 960px) {
+  .agenda-list {
+    max-height: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .edit-source-fields,
+  .agenda-dates {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

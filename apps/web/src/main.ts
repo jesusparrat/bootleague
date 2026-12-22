@@ -4,8 +4,9 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
-import { createAppState } from "./app-state.ts";
+import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
+import { initChannelEditor } from "./channel-editor.ts";
 import { TOKEN_KEY } from "./constants.ts";
 import { startClock } from "./clock.ts";
 import { dom } from "./dom.ts";
@@ -19,6 +20,7 @@ import {
 } from "./playback-controller.ts";
 import { ApiError, createApi } from "./api.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
+import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
 import { renderStage } from "./render-stage.ts";
 import { applyStoredTheme, toggleStoredTheme } from "./theme.ts";
@@ -34,12 +36,36 @@ const ui = {
   },
 };
 
+const channelEditor = initChannelEditor(state, {
+  onCatalogUpdated() {
+    ui.renderList();
+    ui.renderStage();
+    agenda.render();
+  },
+});
+
+const agenda = initAgenda(state, {
+  onPlayChannel(channelId, sourceId) {
+    const channel = state.catalog.channels.find((item) => item.id === channelId);
+    const source = channelSources(state.catalog, channelId).find((item) => item.id === sourceId);
+    if (!channel || !source) return;
+    void playSource(state, ui, channel, source, { manual: false });
+  },
+  onCatalogUpdated() {
+    ui.renderList();
+    ui.renderStage();
+  },
+});
+
 const listActions = {
   onPlayChannel(channelId: string, sourceId: string) {
     const channel = state.catalog.channels.find((item) => item.id === channelId);
     const source = channelSources(state.catalog, channelId).find((item) => item.id === sourceId);
     if (!channel || !source) return;
     void playSource(state, ui, channel, source, { manual: false });
+  },
+  onEditChannel(channelId: string) {
+    channelEditor.open(channelId);
   },
   onRemoveChannel(id: string) {
     void removeChannel(id);
@@ -59,12 +85,30 @@ function onPlayerState(playerState: PlayerState) {
   handlePlayerState(state, ui, playerState);
 }
 
+function setDeskTab(tab: DeskTab) {
+  state.activeDeskTab = tab;
+  const isChannels = tab === "channels";
+  dom.tabChannels.setAttribute("aria-selected", isChannels ? "true" : "false");
+  dom.tabAgenda.setAttribute("aria-selected", isChannels ? "false" : "true");
+  dom.panelChannels.hidden = !isChannels;
+  dom.panelAgenda.hidden = isChannels;
+  if (isChannels) {
+    ui.renderList();
+  } else {
+    agenda.render();
+    void agenda.refresh();
+  }
+}
+
 applyStoredTheme();
 startClock();
 startEngineBadgeRefresh();
 syncFullscreenButton();
 
 dom.themeButton.addEventListener("click", toggleStoredTheme);
+
+dom.tabChannels.addEventListener("click", () => setDeskTab("channels"));
+dom.tabAgenda.addEventListener("click", () => setDeskTab("agenda"));
 
 dom.settingsOpen.addEventListener("click", openSettings);
 dom.overlaySettings.addEventListener("click", openSettings);
@@ -75,6 +119,7 @@ dom.settingsDialog.addEventListener("click", (event) => {
 
 dom.logoutButton.addEventListener("click", () => {
   closeSettings();
+  channelEditor.close();
   sessionStorage.removeItem(TOKEN_KEY);
   const currentApi = state.api;
   void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
@@ -85,6 +130,7 @@ dom.logoutButton.addEventListener("click", () => {
       resetPlaybackRound(state, false);
       state.activeChannelId = null;
       state.activeSourceId = null;
+      state.agendaEvents = [];
       state.playerState = { phase: "idle", message: "", telemetry: null };
       showGate();
     });
@@ -118,6 +164,7 @@ dom.addForm.addEventListener("submit", (event) => {
     dom.addError.textContent = "Canal añadido.";
     ui.renderList();
     ui.renderStage();
+    agenda.render();
   }).catch((error: unknown) => {
     dom.addError.textContent = error instanceof Error ? error.message : "No se ha podido añadir.";
   });
@@ -146,6 +193,7 @@ dom.importForm.addEventListener("submit", (event) => {
     dom.importResult.textContent = `${result.addedChannels} canales, ${result.addedSources} fuentes. ${result.skipped} líneas se han dejado fuera.`;
     ui.renderList();
     ui.renderStage();
+    agenda.render();
   }).catch((error: unknown) => {
     dom.importResult.textContent = error instanceof Error ? error.message : "La lista no se ha incorporado.";
   });
@@ -175,10 +223,10 @@ dom.overlayNextSource.addEventListener("click", () => {
   if (next) void playSource(state, ui, next.channel, next.source, { manual: true });
 });
 
-bindFocusNavigation(() => dom.settingsDialog.open);
+bindFocusNavigation(() => dom.settingsDialog.open || dom.channelDialog.open || state.activeDeskTab !== "channels");
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || dom.settingsDialog.open) return;
+  if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open) return;
   if (!state.pendingRemove) return;
   state.pendingRemove = null;
   ui.renderList();
@@ -207,6 +255,7 @@ async function enter(token: string) {
 
   try {
     state.catalog = await state.api.catalog();
+    state.agendaEvents = state.catalog.events;
   } catch (error) {
     sessionStorage.removeItem(TOKEN_KEY);
     showGate();
@@ -219,7 +268,7 @@ async function enter(token: string) {
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
-  ui.renderList();
+  setDeskTab(state.activeDeskTab);
   ui.renderStage();
 }
 

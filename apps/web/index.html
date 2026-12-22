@@ -88,13 +88,116 @@
             <h2 id="desk-title">Canales</h2>
             <p id="channel-count" class="channel-count"></p>
           </div>
-          <label class="search">Buscar
-            <input id="search" type="search" autocomplete="off" />
-          </label>
-          <div id="groups" class="groups" aria-label="Grupos"></div>
-          <p id="empty" class="empty" hidden>No hay canales en este aparato. Ábrelos desde Ajustes.</p>
-          <p id="catalog-error" class="form-note" role="alert" hidden></p>
-          <ul id="channels" class="channels"></ul>
+
+          <div class="desk-tabs" role="tablist" aria-label="Vistas de la guía">
+            <button
+              type="button"
+              id="tab-channels"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-channels"
+            >Canales</button>
+            <button
+              type="button"
+              id="tab-agenda"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-agenda"
+            >Agenda</button>
+          </div>
+
+          <div id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
+            <label class="search">Buscar
+              <input id="search" type="search" autocomplete="off" />
+            </label>
+            <div id="groups" class="groups" aria-label="Grupos"></div>
+            <p id="empty" class="empty" hidden>No hay canales en este aparato. Ábrelos desde Ajustes.</p>
+            <p id="catalog-error" class="form-note" role="alert" hidden></p>
+            <ul id="channels" class="channels"></ul>
+          </div>
+
+          <div id="panel-agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
+            <form id="agenda-filters" class="agenda-filters">
+              <label>Deporte
+                <select id="agenda-filter-sport" name="sport">
+                  <option value="">Todos</option>
+                  <option value="nfl">NFL</option>
+                  <option value="football">Fútbol</option>
+                  <option value="f1">Fórmula 1</option>
+                  <option value="motogp">MotoGP</option>
+                  <option value="nba">NBA</option>
+                  <option value="tennis">Tenis</option>
+                  <option value="other">Otros</option>
+                </select>
+              </label>
+              <div class="agenda-dates">
+                <label>Desde
+                  <input id="agenda-filter-from" name="from" type="date" />
+                </label>
+                <label>Hasta
+                  <input id="agenda-filter-to" name="to" type="date" />
+                </label>
+              </div>
+              <div class="agenda-filter-actions">
+                <button type="submit" class="btn-solid">Filtrar</button>
+                <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
+              </div>
+            </form>
+
+            <p id="agenda-error" class="form-note" role="alert" hidden></p>
+            <p id="agenda-empty" class="empty" hidden>No hay eventos en la agenda para este filtro.</p>
+            <ul id="agenda-list" class="agenda-list"></ul>
+
+            <details id="agenda-create-details" class="agenda-drawer">
+              <summary>Añadir evento</summary>
+              <form id="agenda-create-form" class="agenda-form">
+                <label>Deporte
+                  <select name="sport" required>
+                    <option value="football">Fútbol</option>
+                    <option value="nfl">NFL</option>
+                    <option value="f1">Fórmula 1</option>
+                    <option value="motogp">MotoGP</option>
+                    <option value="nba">NBA</option>
+                    <option value="tennis">Tenis</option>
+                    <option value="other">Otros</option>
+                  </select>
+                </label>
+                <label>Competición
+                  <input name="competition" required maxlength="80" autocomplete="off" />
+                </label>
+                <label>Título
+                  <input name="title" required maxlength="120" autocomplete="off" />
+                </label>
+                <div class="agenda-dates">
+                  <label>Fecha
+                    <input name="date" type="date" required />
+                  </label>
+                  <label>Hora en Madrid (opcional)
+                    <input name="time" type="time" />
+                  </label>
+                </div>
+                <label>Emisoras (separadas por coma)
+                  <input name="broadcasters" autocomplete="off" />
+                </label>
+                <button type="submit" class="btn-solid">Guardar evento</button>
+                <p id="agenda-create-status" class="form-note" role="status"></p>
+              </form>
+            </details>
+
+            <details id="agenda-import-details" class="agenda-drawer">
+              <summary>Importar agenda JSON</summary>
+              <form id="agenda-import-form" class="agenda-form">
+                <label>Fuente
+                  <input name="source" value="manual" required maxlength="80" autocomplete="off" />
+                </label>
+                <label>Eventos JSON
+                  <textarea name="eventsJson" rows="5" spellcheck="false" required></textarea>
+                </label>
+                <button type="submit" class="btn-solid">Importar eventos</button>
+                <p id="agenda-import-status" class="form-note" role="status"></p>
+              </form>
+            </details>
+          </div>
         </section>
       </div>
     </main>
@@ -151,8 +254,65 @@
       </div>
     </dialog>
 
+    <dialog id="channel-dialog" class="settings-dialog" aria-labelledby="channel-dialog-title">
+      <div class="settings-head">
+        <h2 id="channel-dialog-title">Editar canal</h2>
+        <button type="button" id="channel-dialog-close" class="btn-outline">Cerrar</button>
+      </div>
+      <div class="settings-body">
+        <form id="edit-channel-form" class="add">
+          <h3>Datos del canal</h3>
+          <label>Nombre
+            <input name="name" required maxlength="80" autocomplete="off" />
+          </label>
+          <label>Grupo
+            <input name="group" maxlength="40" autocomplete="off" />
+          </label>
+          <label>Emisora
+            <input name="broadcaster" maxlength="60" autocomplete="off" />
+          </label>
+          <label>Alias (separados por coma)
+            <input name="aliases" autocomplete="off" />
+          </label>
+          <fieldset class="sports-fieldset">
+            <legend>Deportes</legend>
+            <div id="edit-channel-sports" class="sports-grid"></div>
+          </fieldset>
+          <button type="submit" class="btn-solid">Guardar canal</button>
+          <p id="edit-channel-status" class="form-note" role="status"></p>
+        </form>
+
+        <section class="import-section" aria-labelledby="edit-sources-title">
+          <h3 id="edit-sources-title">Fuentes del canal</h3>
+          <p id="edit-sources-status" class="form-note" role="alert"></p>
+          <ul id="edit-sources-list" class="edit-sources-list"></ul>
+        </section>
+
+        <form id="add-source-form" class="add import-section">
+          <h3>Añadir fuente al canal</h3>
+          <label>Identificador
+            <input name="ace" required maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" />
+          </label>
+          <label>Etiqueta
+            <input name="label" maxlength="40" autocomplete="off" />
+          </label>
+          <label>Calidad
+            <select name="quality">
+              <option value="">sin marcar</option>
+              <option>SD</option>
+              <option>HD</option>
+              <option>FHD</option>
+              <option>4K</option>
+            </select>
+          </label>
+          <button type="submit" class="btn-solid">Añadir fuente</button>
+          <p id="add-source-status" class="form-note" role="status"></p>
+        </form>
+      </div>
+    </dialog>
+
     <footer>
-      <p>Bootlyga no incluye listas ni identificadores. La agenda, cuando llegue, mostrará las horas en Madrid.</p>
+      <p>Bootlyga no incluye listas ni identificadores. Las horas de la agenda se muestran en Madrid.</p>
     </footer>
     <script type="module" src="/src/main.ts"></script>
     <noscript><p class="noscript">Bootlyga necesita JavaScript para reproducir.</p></noscript>

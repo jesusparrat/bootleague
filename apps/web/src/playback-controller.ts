@@ -30,7 +30,15 @@ export function handlePlayerState(
     && state.api
   ) {
     state.healthReportedForAttempt = true;
-    void state.api.reportSourceHealth(state.activeSourceId, true);
+    const reportedId = state.activeSourceId;
+    void state.api.reportSourceHealth(reportedId, true).then((result) => {
+      if (!result?.source) return;
+      state.catalog = {
+        ...state.catalog,
+        sources: state.catalog.sources.map((item) => (item.id === result.source.id ? result.source : item)),
+      };
+      ui.renderStage();
+    });
   }
   ui.renderStage();
 }
