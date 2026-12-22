@@ -1,0 +1,233 @@
+import {
+  SPORTS,
+  type AddChannelSourceRequest,
+  type AgendaEvent,
+  type EventInput,
+  type ImportEventsRequest,
+  type Quality,
+  type ReorderSourcesRequest,
+  type ReportSourceHealthRequest,
+  type Sport,
+  type UpdateChannelRequest,
+  type UpdateSourceRequest,
+} from "@bootlyga/domain";
+import { HttpError } from "./errors.ts";
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseUpdateChannel(body: Record<string, unknown>): UpdateChannelRequest {
+  const patch: UpdateChannelRequest = {};
+  if ("name" in body && body.name !== undefined) {
+    if (typeof body.name !== "string") throw new HttpError(400, "name tiene que ser texto.");
+    patch.name = body.name;
+  }
+  if ("group" in body && body.group !== undefined) {
+    if (body.group !== null && typeof body.group !== "string") {
+      throw new HttpError(400, "group tiene que ser texto o null.");
+    }
+    patch.group = body.group;
+  }
+  if ("broadcaster" in body && body.broadcaster !== undefined) {
+    if (body.broadcaster !== null && typeof body.broadcaster !== "string") {
+      throw new HttpError(400, "broadcaster tiene que ser texto o null.");
+    }
+    patch.broadcaster = body.broadcaster;
+  }
+  if ("aliases" in body && body.aliases !== undefined) {
+    patch.aliases = requireStringArray(body.aliases, "aliases");
+  }
+  if ("sports" in body && body.sports !== undefined) {
+    const items = requireStringArray(body.sports, "sports");
+    patch.sports = items as Sport[];
+  }
+  return patch;
+}
+
+export function parseAddSource(body: Record<string, unknown>): AddChannelSourceRequest {
+  const aceRaw = typeof body.acestreamId === "string" && body.acestreamId.trim()
+    ? body.acestreamId
+    : typeof body.aceId === "string"
+      ? body.aceId
+      : "";
+  const input: AddChannelSourceRequest = { acestreamId: aceRaw };
+  if ("quality" in body && body.quality !== undefined) {
+    if (body.quality !== null && typeof body.quality !== "string") {
+      throw new HttpError(400, "quality tiene que ser texto o null.");
+    }
+    input.quality = body.quality as Quality | "" | null;
+  }
+  if ("label" in body && body.label !== undefined) {
+    if (body.label !== null && typeof body.label !== "string") {
+      throw new HttpError(400, "label tiene que ser texto o null.");
+    }
+    input.label = body.label;
+  }
+  return input;
+}
+
+export function parseUpdateSource(body: Record<string, unknown>): UpdateSourceRequest {
+  const patch: UpdateSourceRequest = {};
+  if ("label" in body && body.label !== undefined) {
+    if (body.label !== null && typeof body.label !== "string") {
+      throw new HttpError(400, "label tiene que ser texto o null.");
+    }
+    patch.label = body.label;
+  }
+  if ("quality" in body && body.quality !== undefined) {
+    if (body.quality !== null && typeof body.quality !== "string") {
+      throw new HttpError(400, "quality tiene que ser texto o null.");
+    }
+    patch.quality = body.quality as Quality | "" | null;
+  }
+  if ("priority" in body && body.priority !== undefined) {
+    if (typeof body.priority !== "number") {
+      throw new HttpError(400, "priority tiene que ser un número.");
+    }
+    patch.priority = body.priority;
+  }
+  return patch;
+}
+
+export function parseReorderSources(body: Record<string, unknown>): ReorderSourcesRequest {
+  return { sourceIds: requireStringArray(body.sourceIds, "sourceIds") };
+}
+
+export function parseReportHealth(body: Record<string, unknown>): ReportSourceHealthRequest {
+  if (typeof body.ok !== "boolean") {
+    throw new HttpError(400, "ok tiene que ser booleano.");
+  }
+  const req: ReportSourceHealthRequest = { ok: body.ok };
+  if ("at" in body && body.at !== undefined) {
+    if (typeof body.at !== "string") {
+      throw new HttpError(400, "at tiene que ser una fecha ISO.");
+    }
+    req.at = body.at;
+  }
+  return req;
+}
+
+export function parseEventInput(value: unknown): EventInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new HttpError(400, "El evento tiene que ser un objeto.");
+  }
+  const body = value as Record<string, unknown>;
+  if (typeof body.sport !== "string") throw new HttpError(400, "sport tiene que ser texto.");
+  if (typeof body.competition !== "string") throw new HttpError(400, "competition tiene que ser texto.");
+  if (typeof body.title !== "string") throw new HttpError(400, "title tiene que ser texto.");
+  if (typeof body.startsAt !== "string") throw new HttpError(400, "startsAt tiene que ser texto.");
+  if (typeof body.timeKnown !== "boolean") throw new HttpError(400, "timeKnown tiene que ser booleano.");
+
+  const event: EventInput = {
+    sport: body.sport as Sport,
+    competition: body.competition,
+    title: body.title,
+    startsAt: body.startsAt,
+    timeKnown: body.timeKnown,
+  };
+
+  if ("id" in body && body.id !== undefined) {
+    if (typeof body.id !== "string") throw new HttpError(400, "id tiene que ser texto.");
+    event.id = body.id;
+  }
+  if ("home" in body && body.home !== undefined) {
+    if (body.home !== null && typeof body.home !== "string") {
+      throw new HttpError(400, "home tiene que ser texto o null.");
+    }
+    event.home = body.home;
+  }
+  if ("away" in body && body.away !== undefined) {
+    if (body.away !== null && typeof body.away !== "string") {
+      throw new HttpError(400, "away tiene que ser texto o null.");
+    }
+    event.away = body.away;
+  }
+  if ("durationEstMin" in body && body.durationEstMin !== undefined) {
+    if (body.durationEstMin !== null && typeof body.durationEstMin !== "number") {
+      throw new HttpError(400, "durationEstMin tiene que ser número o null.");
+    }
+    event.durationEstMin = body.durationEstMin;
+  }
+  if ("broadcasters" in body && body.broadcasters !== undefined) {
+    event.broadcasters = requireStringArray(body.broadcasters, "broadcasters");
+  }
+  if ("source" in body && body.source !== undefined) {
+    if (typeof body.source !== "string") throw new HttpError(400, "source tiene que ser texto.");
+    event.source = body.source;
+  }
+  if ("confidence" in body && body.confidence !== undefined) {
+    if (typeof body.confidence !== "string") throw new HttpError(400, "confidence tiene que ser texto.");
+    event.confidence = body.confidence as "confirmed" | "tentative";
+  }
+  return event;
+}
+
+export function parseImportEvents(body: Record<string, unknown>): ImportEventsRequest {
+  if (typeof body.source !== "string") {
+    throw new HttpError(400, "source tiene que ser texto.");
+  }
+  if (!Array.isArray(body.events)) {
+    throw new HttpError(400, "events tiene que ser una lista.");
+  }
+  return {
+    source: body.source,
+    events: body.events.map(parseEventInput),
+  };
+}
+
+export function filterEvents(events: readonly AgendaEvent[], searchParams: URLSearchParams): AgendaEvent[] {
+  const sportRaw = searchParams.get("sport")?.trim() ?? "";
+  let sport: Sport | null = null;
+  if (sportRaw) {
+    if (!(SPORTS as readonly string[]).includes(sportRaw)) {
+      throw new HttpError(400, "Deporte no válido.");
+    }
+    sport = sportRaw as Sport;
+  }
+
+  const fromRaw = searchParams.get("from")?.trim() ?? "";
+  const toRaw = searchParams.get("to")?.trim() ?? "";
+  const fromMs = fromRaw ? parseQueryBound(fromRaw, "from", false) : null;
+  const toMs = toRaw ? parseQueryBound(toRaw, "to", true) : null;
+
+  return events
+    .filter((event) => {
+      if (sport && event.sport !== sport) return false;
+      const [startMs, endMs] = eventRangeMs(event);
+      if (fromMs !== null && endMs < fromMs) return false;
+      if (toMs !== null && startMs > toMs) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const diff = eventRangeMs(a)[0] - eventRangeMs(b)[0];
+      if (diff !== 0) return diff;
+      return a.id.localeCompare(b.id);
+    });
+}
+
+function parseQueryBound(raw: string, label: string, endOfDay: boolean): number {
+  const value = DATE_ONLY_RE.test(raw)
+    ? `${raw}${endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z"}`
+    : raw;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) {
+    throw new HttpError(400, `Parámetro ${label} no válido.`);
+  }
+  return ms;
+}
+
+function eventRangeMs(event: AgendaEvent): [number, number] {
+  if (event.timeKnown) {
+    const ms = Date.parse(event.startsAt);
+    return [ms, ms];
+  }
+  const start = Date.parse(`${event.startsAt}T00:00:00.000Z`);
+  const end = Date.parse(`${event.startsAt}T23:59:59.999Z`);
+  return [start, end];
+}
+
+function requireStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new HttpError(400, `${label} tiene que ser una lista de textos.`);
+  }
+  return value as string[];
+}

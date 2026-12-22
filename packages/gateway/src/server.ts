@@ -1,7 +1,21 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { addChannel, CatalogError, importM3u, removeChannel } from "@bootlyga/domain";
+import {
+  addChannel,
+  addEvent,
+  addSource,
+  CatalogError,
+  importM3u,
+  removeChannel,
+  removeEvent,
+  removeSource,
+  reorderSources,
+  replaceEventsBySource,
+  updateChannel,
+  updateSource,
+  type Catalog,
+} from "@bootlyga/domain";
 import {
   checkAuth,
   clearHlsSetCookie,
@@ -14,9 +28,20 @@ import type { Config } from "./config.ts";
 import { applyCors } from "./cors.ts";
 import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
 import { HttpError } from "./errors.ts";
+import { createHealthTracker, type HealthTracker, type HealthTrackerOptions } from "./healthTracker.ts";
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
+import {
+  filterEvents,
+  parseAddSource,
+  parseEventInput,
+  parseImportEvents,
+  parseReorderSources,
+  parseReportHealth,
+  parseUpdateChannel,
+  parseUpdateSource,
+} from "./payloads.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
 import { serveStatic } from "./static.ts";
 
@@ -26,6 +51,8 @@ export type AppDeps = {
   engine?: Engine;
   sessions?: SessionManager;
   catalog?: CatalogStore;
+  health?: HealthTracker;
+  healthOptions?: Omit<HealthTrackerOptions, "catalog" | "clock">;
 };
 
 export type AppServer = Server & {
@@ -35,14 +62,20 @@ export type AppServer = Server & {
 export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const engine = deps.engine ?? createEngine(config.aceBase);
   const aceOrigin = new URL(config.aceBase).origin;
+  const catalog = deps.catalog ?? createCatalogStore(config.catalogPath);
+  const health = deps.health ?? createHealthTracker({
+    catalog,
+    clock: config.clock,
+    ...deps.healthOptions,
+  });
   const sessions = deps.sessions ?? createSessions({
     engine,
     clock: config.clock,
     maxSessions: config.maxSessions,
     maxViewers: config.maxViewers,
     ttlMs: config.ttlMs,
+    onOpenResult: (aceId, ok) => health.recordOpenOutcome(aceId, ok),
   });
-  const catalog = deps.catalog ?? createCatalogStore(config.catalogPath);
   const hlsCookies = createHlsCookieSigner(config.token);
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
@@ -81,14 +114,23 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   });
 
   let shuttingDown: Promise<void> | null = null;
-  function disposeSessions(): Promise<void> {
-    if (!shuttingDown) shuttingDown = sessions.dispose();
+  function disposeResources(): Promise<void> {
+    if (!shuttingDown) {
+      shuttingDown = Promise.all([sessions.dispose(), health.dispose()]).then(() => undefined);
+    }
     return shuttingDown;
   }
 
   server.on("close", () => {
-    void disposeSessions();
+    void disposeResources();
   });
+
+  async function mutateCatalog<T>(
+    fn: (current: Catalog) => { catalog: Catalog; value: T },
+  ): Promise<T> {
+    await health.flush();
+    return catalog.change(fn);
+  }
 
   function issueHlsCookie(req: IncomingMessage): string {
     return formatHlsSetCookie(
@@ -160,12 +202,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "GET" && url.pathname === "/v1/catalog") {
-      sendJson(res, 200, await catalog.read());
+      sendJson(res, 200, await health.readCatalog());
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/channels") {
       const body = await readJson(req);
-      const value = await catalog.change((current) => {
+      const value = await mutateCatalog((current) => {
         const added = addChannel(current, {
           name: stringField(body.name),
           group: optionalString(body.group),
@@ -181,7 +223,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (req.method === "POST" && url.pathname === "/v1/import/m3u") {
       const body = await readJson(req);
       const text = stringField(body.text);
-      const value = await catalog.change((current) => {
+      const value = await mutateCatalog((current) => {
         const imported = importM3u(current, text);
         return { catalog: imported.catalog, value: imported };
       });
@@ -202,15 +244,132 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
 
-    const channel = /^\/v1\/channels\/([^/]+)$/.exec(url.pathname);
-    if (req.method === "DELETE" && channel?.[1]) {
-      if (!isUuid(channel[1])) throw new HttpError(400, "Identificador de canal no válido.");
-      const value = await catalog.change((current) => {
-        const next = removeChannel(current, channel[1] as string);
-        return { catalog: next, value: next };
+    if (req.method === "GET" && url.pathname === "/v1/events") {
+      const current = await health.readCatalog();
+      const events = filterEvents(current.events, url.searchParams);
+      sendJson(res, 200, { events });
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/events") {
+      const body = await readJson(req);
+      const input = parseEventInput(body);
+      const value = await mutateCatalog((current) => {
+        const created = addEvent(current, input);
+        return { catalog: created.catalog, value: created };
+      });
+      sendJson(res, 201, value);
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/events/import") {
+      const body = await readJson(req);
+      const input = parseImportEvents(body);
+      const value = await mutateCatalog((current) => {
+        const imported = replaceEventsBySource(current, input.source, input.events);
+        return { catalog: imported.catalog, value: imported };
       });
       sendJson(res, 200, value);
       return true;
+    }
+
+    const eventMatch = /^\/v1\/events\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && eventMatch?.[1]) {
+      const eventId = eventMatch[1];
+      if (!isUuid(eventId)) throw new HttpError(400, "Identificador de evento no válido.");
+      const value = await mutateCatalog((current) => {
+        const next = removeEvent(current, eventId);
+        return { catalog: next, value: { catalog: next } };
+      });
+      sendJson(res, 200, value);
+      return true;
+    }
+
+    const channelSourcesOrder = /^\/v1\/channels\/([^/]+)\/sources\/order$/.exec(url.pathname);
+    if (req.method === "PUT" && channelSourcesOrder?.[1]) {
+      const channelId = channelSourcesOrder[1];
+      if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
+      const body = await readJson(req);
+      const { sourceIds } = parseReorderSources(body);
+      const value = await mutateCatalog((current) => {
+        const next = reorderSources(current, channelId, sourceIds);
+        return { catalog: next, value: { catalog: next } };
+      });
+      sendJson(res, 200, value);
+      return true;
+    }
+
+    const channelSources = /^\/v1\/channels\/([^/]+)\/sources$/.exec(url.pathname);
+    if (req.method === "POST" && channelSources?.[1]) {
+      const channelId = channelSources[1];
+      if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
+      const body = await readJson(req);
+      const input = parseAddSource(body);
+      const value = await mutateCatalog((current) => {
+        const added = addSource(current, channelId, input);
+        return { catalog: added.catalog, value: added };
+      });
+      sendJson(res, 201, value);
+      return true;
+    }
+
+    const channel = /^\/v1\/channels\/([^/]+)$/.exec(url.pathname);
+    if (channel?.[1]) {
+      const channelId = channel[1];
+      if (req.method === "PATCH") {
+        if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
+        const body = await readJson(req);
+        const patch = parseUpdateChannel(body);
+        const value = await mutateCatalog((current) => {
+          const updated = updateChannel(current, channelId, patch);
+          return { catalog: updated.catalog, value: updated };
+        });
+        sendJson(res, 200, value);
+        return true;
+      }
+      if (req.method === "DELETE") {
+        if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
+        const value = await mutateCatalog((current) => {
+          const next = removeChannel(current, channelId);
+          return { catalog: next, value: next };
+        });
+        sendJson(res, 200, value);
+        return true;
+      }
+    }
+
+    const sourceHealth = /^\/v1\/sources\/([^/]+)\/health$/.exec(url.pathname);
+    if (req.method === "POST" && sourceHealth?.[1]) {
+      const sourceId = sourceHealth[1];
+      if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
+      const body = await readJson(req);
+      const input = parseReportHealth(body);
+      const value = await health.reportSource(sourceId, input.ok, input.at);
+      sendJson(res, 200, value);
+      return true;
+    }
+
+    const source = /^\/v1\/sources\/([^/]+)$/.exec(url.pathname);
+    if (source?.[1]) {
+      const sourceId = source[1];
+      if (req.method === "PATCH") {
+        if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
+        const body = await readJson(req);
+        const patch = parseUpdateSource(body);
+        const value = await mutateCatalog((current) => {
+          const updated = updateSource(current, sourceId, patch);
+          return { catalog: updated.catalog, value: updated };
+        });
+        sendJson(res, 200, value);
+        return true;
+      }
+      if (req.method === "DELETE") {
+        if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
+        const value = await mutateCatalog((current) => {
+          const next = removeSource(current, sourceId);
+          return { catalog: next, value: { catalog: next } };
+        });
+        sendJson(res, 200, value);
+        return true;
+      }
     }
 
     const sessionStat = /^\/v1\/sessions\/([^/]+)\/stat$/.exec(url.pathname);
@@ -378,7 +537,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
             server.closeIdleConnections?.();
           })
         : Promise.resolve();
-      await Promise.all([disposeSessions(), closed]);
+      await Promise.all([disposeResources(), closed]);
     },
   });
 }

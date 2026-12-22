@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { emptyCatalog, parseCatalog, type Catalog } from "@bootlyga/domain";
+import { log } from "./log.ts";
 
 export type CatalogStore = {
   read(): Promise<Catalog>;
@@ -9,24 +10,68 @@ export type CatalogStore = {
 };
 
 export function createCatalogStore(filePath: string): CatalogStore {
+  const backupPath = `${filePath}.bak`;
   let tail: Promise<void> = Promise.resolve();
+
+  async function readJsonFile(target: string): Promise<Catalog> {
+    const text = await readFile(target, "utf8");
+    return parseCatalog(JSON.parse(text) as unknown);
+  }
+
+  async function atomicWrite(target: string, content: string): Promise<void> {
+    await mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    await writeFile(tmp, content);
+    await rename(tmp, target);
+  }
+
+  async function recoverFromBackup(reason: string): Promise<Catalog | null> {
+    try {
+      const recovered = await readJsonFile(backupPath);
+      await atomicWrite(filePath, `${JSON.stringify(recovered, null, 2)}\n`);
+      log("warn", "catálogo recuperado desde copia .bak", { reason });
+      return recovered;
+    } catch {
+      return null;
+    }
+  }
 
   async function read(): Promise<Catalog> {
     try {
-      const text = await readFile(filePath, "utf8");
-      return parseCatalog(JSON.parse(text) as unknown);
+      return await readJsonFile(filePath);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return emptyCatalog();
+      if (code === "ENOENT") {
+        const recovered = await recoverFromBackup("missing");
+        return recovered ?? emptyCatalog();
+      }
+      const recovered = await recoverFromBackup(error instanceof Error ? error.message : "corrupt");
+      if (recovered) return recovered;
       throw error;
     }
   }
 
+  async function backupCurrent(): Promise<void> {
+    let existingText: string;
+    try {
+      existingText = await readFile(filePath, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return;
+      throw error;
+    }
+    try {
+      parseCatalog(JSON.parse(existingText) as unknown);
+    } catch {
+      // No sobrescribir un .bak válido con un archivo principal corrupto.
+      return;
+    }
+    await atomicWrite(backupPath, existingText);
+  }
+
   async function write(catalog: Catalog): Promise<void> {
-    await mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(catalog, null, 2)}\n`);
-    await rename(tmp, filePath);
+    await backupCurrent();
+    await atomicWrite(filePath, `${JSON.stringify(catalog, null, 2)}\n`);
   }
 
   return {
