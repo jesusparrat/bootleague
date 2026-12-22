@@ -1,17 +1,22 @@
 import { groupCounts } from "@bootlyga/domain";
+import { formatSourceHealth } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 
 export type ChannelListActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
+  onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
 };
 
 export function renderList(state: AppState, actions: ChannelListActions): void {
   const visible = visibleChannels(state);
   const names = groupCounts(state.catalog.channels);
-  dom.channelCount.textContent = `${visible.length} de ${state.catalog.channels.length}`;
+  if (state.activeDeskTab === "channels") {
+    dom.deskTitle.textContent = "Canales";
+    dom.channelCount.textContent = `${visible.length} de ${state.catalog.channels.length}`;
+  }
 
   dom.groups.replaceChildren();
   const all = chip("Todos", state.catalog.channels.length, state.group === "Todos");
@@ -50,21 +55,38 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     const meta = document.createElement("span");
     meta.className = "channel-meta";
     const sourceLabel = item.sources.length > 1 ? `${item.sources.length} fuentes` : null;
-    meta.textContent = [item.primary.quality, item.channel.group, sourceLabel].filter(Boolean).join(" · ");
+    const healthLabel = formatSourceHealth(item.primary.health, true) || null;
+    meta.textContent = [item.primary.quality, item.channel.group, sourceLabel, healthLabel]
+      .filter(Boolean)
+      .join(" · ");
     play.append(name, meta);
     play.addEventListener("click", () => {
       actions.onPlayChannel(item.channel.id, item.primary.id);
+    });
+
+    const rowActions = document.createElement("div");
+    rowActions.className = "channel-actions";
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "channel-edit";
+    edit.textContent = "Editar";
+    edit.setAttribute("aria-label", `Editar ${item.channel.name}`);
+    edit.addEventListener("click", () => {
+      actions.onEditChannel(item.channel.id);
     });
 
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "channel-remove";
     remove.textContent = state.pendingRemove === item.channel.id ? "Confirmar" : "Quitar";
+    remove.setAttribute("aria-label", `${remove.textContent} ${item.channel.name}`);
     remove.addEventListener("click", () => {
       actions.onRemoveChannel(item.channel.id);
     });
 
-    row.append(play, remove);
+    rowActions.append(edit, remove);
+    row.append(play, rowActions);
     dom.channels.append(row);
   }
 }
