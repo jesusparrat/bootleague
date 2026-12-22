@@ -22,9 +22,7 @@ import es.bootlyga.tv.HomeTab
 import es.bootlyga.tv.HomeUi
 import es.bootlyga.tv.domain.AgendaEvent
 import es.bootlyga.tv.domain.Channel
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import es.bootlyga.tv.domain.EventAgendaFormat
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -120,9 +118,6 @@ private fun AgendaTab(
     matchedChannels: (AgendaEvent) -> List<Channel>,
     onPlayEventChannel: (AgendaEvent, Channel) -> Unit,
 ) {
-    val madrid = ZoneId.of("Europe/Madrid")
-    val fmtTime = DateTimeFormatter.ofPattern("HH:mm").withZone(madrid)
-    val fmtDate = DateTimeFormatter.ofPattern("d MMM", java.util.Locale("es", "ES")).withZone(madrid)
     LazyColumn(
         modifier = Modifier.padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -130,12 +125,7 @@ private fun AgendaTab(
         items(events.sortedBy { it.startsAt }, key = { it.id }) { event ->
             val matches = matchedChannels(event)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val whenText = if (event.timeKnown) {
-                    fmtTime.format(Instant.parse(event.startsAt))
-                } else {
-                    val noonUtc = Instant.parse("${event.startsAt}T12:00:00Z")
-                    fmtDate.format(noonUtc)
-                }
+                val whenText = EventAgendaFormat.formatWhenLabel(event)
                 Text(text = "$whenText · ${event.title} (${event.competition})")
                 if (matches.isEmpty()) {
                     Text(text = "Sin canal enlazado en tu catálogo.")

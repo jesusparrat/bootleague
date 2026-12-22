@@ -10,6 +10,7 @@ import es.bootlyga.tv.domain.EventMatching
 import es.bootlyga.tv.domain.FailoverCoordinator
 import es.bootlyga.tv.domain.Source
 import es.bootlyga.tv.domain.SourceOrdering
+import es.bootlyga.tv.connection.ConnectionInput
 import es.bootlyga.tv.gateway.GatewayClient
 import es.bootlyga.tv.gateway.GatewayException
 import es.bootlyga.tv.prefs.ConnectionPreferences
@@ -106,8 +107,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveConnection() {
         val ui = _connection.value
-        prefs.save(ui.gatewayUrl, ui.token)
-        _connection.value = ui.copy(status = "Guardado en este dispositivo.")
+        val validated = ConnectionInput.validate(ui.gatewayUrl, ui.token)
+        if (validated.isFailure) {
+            val message = when (val error = validated.exceptionOrNull()) {
+                is GatewayException -> error.message
+                else -> error?.message
+            } ?: "No se han podido validar los datos de conexión."
+            _connection.value = ui.copy(status = message)
+            return
+        }
+        val saved = validated.getOrThrow()
+        prefs.save(saved.gatewayUrl, saved.token)
+        _connection.value = ui.copy(
+            gatewayUrl = saved.gatewayUrl,
+            token = saved.token,
+            status = "Guardado en este dispositivo.",
+        )
         rebuildClient()
         _screen.value = AppScreen.Home
         reloadHome()
@@ -212,10 +227,49 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun rebuildClient() {
-        client = if (prefs.isConfigured()) {
-            GatewayClient(prefs.readGatewayUrl(), prefs.readToken())
-        } else {
+        client = if (!prefs.isConfigured()) {
             null
+        } else {
+            ConnectionInput.buildClientIfValid(prefs.readGatewayUrl(), prefs.readToken())
+        }
+    }
+
+    fun releaseViewerBestEffort(sessionId: String, playbackId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val gateway = client ?: ConnectionInput.buildClientIfValid(
+                prefs.readGatewayUrl(),
+                prefs.readToken(),
+            )
+            runCatching {
+                gateway?.releaseViewer(sessionId, playbackId)
+            }
+        }
+    }
+
+    fun reportSourceHealthBestEffort(sourceId: String, ok: Boolean) {
+        val round = _playerRound
+        if (round.healthReportedForAttempt) return
+        round.healthReportedForAttempt = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val gateway = client ?: ConnectionInput.buildClientIfValid(
+                prefs.readGatewayUrl(),
+                prefs.readToken(),
+            )
+            runCatching {
+                gateway?.reportSourceHealth(sourceId, ok)
+            }
+        }
+    }
+
+    fun reportSourceHealthFailureBestEffort(sourceId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val gateway = client ?: ConnectionInput.buildClientIfValid(
+                prefs.readGatewayUrl(),
+                prefs.readToken(),
+            )
+            runCatching {
+                gateway?.reportSourceHealth(sourceId, false)
+            }
         }
     }
 

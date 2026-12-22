@@ -13,6 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -29,6 +31,7 @@ fun SettingsField(
     value: String,
     placeholder: String,
     onValueChange: (String) -> Unit,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(text = label, modifier = Modifier.padding(bottom = 8.dp))
@@ -56,7 +59,25 @@ fun SettingsField(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkLight),
                 cursorBrush = SolidColor(FlagYellow),
                 singleLine = true,
+                visualTransformation = visualTransformation,
             )
         }
     }
+}
+
+@Composable
+fun SettingsPasswordField(
+    label: String,
+    value: String,
+    placeholder: String,
+    onValueChange: (String) -> Unit,
+    revealed: Boolean,
+) {
+    SettingsField(
+        label = label,
+        value = value,
+        placeholder = placeholder,
+        onValueChange = onValueChange,
+        visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+    )
 }

@@ -2,10 +2,15 @@ package es.bootlyga.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
@@ -24,6 +29,8 @@ fun SettingsScreen(
     onSave: () -> Unit,
     onBack: (() -> Unit)?,
 ) {
+    var tokenVisible by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -41,12 +48,23 @@ fun SettingsScreen(
             placeholder = "http://100.64.0.5:8080",
             onValueChange = onGatewayChange,
         )
-        SettingsField(
-            label = "Token Bearer",
-            value = ui.token,
-            placeholder = "clave del compose",
-            onValueChange = onTokenChange,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                SettingsPasswordField(
+                    label = "Token Bearer",
+                    value = ui.token,
+                    placeholder = "clave del compose",
+                    onValueChange = onTokenChange,
+                    revealed = tokenVisible,
+                )
+            }
+            OutlinedButton(onClick = { tokenVisible = !tokenVisible }) {
+                Text(if (tokenVisible) "Ocultar" else "Mostrar")
+            }
+        }
         ui.status?.let { Text(text = it) }
         Button(onClick = onTest, enabled = !ui.busy) {
             Text(if (ui.busy) "Probando…" else "Probar conexión")

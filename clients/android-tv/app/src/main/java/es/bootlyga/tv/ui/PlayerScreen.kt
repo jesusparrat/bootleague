@@ -17,15 +17,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -50,6 +52,7 @@ import es.bootlyga.tv.ui.theme.SurfaceDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -63,6 +66,11 @@ fun PlayerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val currentActive by rememberUpdatedState(active)
+    val currentOnSourceChanged by rememberUpdatedState(onSourceChanged)
+    val currentOnClose by rememberUpdatedState(onClose)
+
     var statusMessage by remember { mutableStateOf("El motor está buscando pares.") }
     var telemetry by remember { mutableStateOf<SessionTelemetry?>(null) }
     var stablePolls by remember { mutableIntStateOf(0) }
@@ -78,47 +86,64 @@ fun PlayerScreen(
             )
     }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            addListener(object : Player.Listener {
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY && playWhenReady) {
-                        statusMessage = "Señal en marcha."
-                        reportHealthOnce(appViewModel, active.source.id, true)
-                    }
-                }
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build()
+    }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    statusMessage = "Error de reproducción."
-                    handleFailure(
-                        appViewModel = appViewModel,
-                        client = client,
-                        active = active,
-                        failedSourceId = active.source.id,
-                        onSourceChanged = onSourceChanged,
-                        onStatus = { statusMessage = it },
-                    )
+    DisposableEffect(exoPlayer, appViewModel) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY && exoPlayer.playWhenReady) {
+                    statusMessage = "Señal en marcha."
+                    val playback = currentActive
+                    appViewModel.reportSourceHealthBestEffort(playback.source.id, ok = true)
                 }
-            })
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                statusMessage = "Error de reproducción."
+                val playback = currentActive
+                handlePlaybackFailure(
+                    appViewModel = appViewModel,
+                    active = playback,
+                    failedSourceId = playback.source.id,
+                    onSourceChanged = currentOnSourceChanged,
+                    onStatus = { statusMessage = it },
+                )
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
         }
     }
 
-    fun releaseSession() {
+    suspend fun releaseSessionAsync(clearLocal: Boolean = true) {
         val sid = sessionId
         val pid = playbackId
+        if (clearLocal) {
+            sessionId = null
+            playbackId = null
+        }
         if (sid != null && pid != null) {
-            try {
-                client.releaseViewer(sid, pid)
-            } catch (_: Exception) {
-                // Mejor esfuerzo al salir.
+            withContext(Dispatchers.IO) {
+                runCatching { client.releaseViewer(sid, pid) }
             }
         }
+    }
+
+    fun releaseSessionFireAndForget() {
+        val sid = sessionId
+        val pid = playbackId
         sessionId = null
         playbackId = null
+        if (sid != null && pid != null) {
+            appViewModel.releaseViewerBestEffort(sid, pid)
+        }
     }
 
     suspend fun startPlayback(source: Source) {
-        releaseSession()
+        releaseSessionAsync()
         appViewModel.markAttempt(source.id)
         statusMessage = "El motor está buscando pares."
         telemetry = null
@@ -141,22 +166,20 @@ fun PlayerScreen(
             startPlayback(active.source)
         } catch (error: GatewayException) {
             statusMessage = error.message ?: "No se ha abierto la sesión."
-            handleFailure(
+            handlePlaybackFailure(
                 appViewModel = appViewModel,
-                client = client,
-                active = active,
+                active = currentActive,
                 failedSourceId = active.source.id,
-                onSourceChanged = onSourceChanged,
+                onSourceChanged = currentOnSourceChanged,
                 onStatus = { statusMessage = it },
             )
         } catch (_: Exception) {
             statusMessage = "No se ha abierto la sesión."
-            handleFailure(
+            handlePlaybackFailure(
                 appViewModel = appViewModel,
-                client = client,
-                active = active,
+                active = currentActive,
                 failedSourceId = active.source.id,
-                onSourceChanged = onSourceChanged,
+                onSourceChanged = currentOnSourceChanged,
                 onStatus = { statusMessage = it },
             )
         }
@@ -188,23 +211,35 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                pollPaused = true
-            } else if (event == Lifecycle.Event.ON_START) {
-                pollPaused = false
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    pollPaused = true
+                    exoPlayer.pause()
+                    exoPlayer.playWhenReady = false
+                    releaseSessionFireAndForget()
+                }
+                Lifecycle.Event.ON_START -> pollPaused = false
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            releaseSession()
+            exoPlayer.stop()
+            releaseSessionFireAndForget()
             exoPlayer.release()
         }
     }
 
-    BackHandler { onClose() }
+    BackHandler {
+        scope.launch {
+            releaseSessionAsync()
+            exoPlayer.stop()
+            currentOnClose()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(PaperDark)) {
         AndroidView(
@@ -252,9 +287,11 @@ fun PlayerScreen(
                     }
                 }
                 OutlinedButton(onClick = {
-                    releaseSession()
-                    exoPlayer.stop()
-                    onClose()
+                    scope.launch {
+                        releaseSessionAsync()
+                        exoPlayer.stop()
+                        currentOnClose()
+                    }
                 }) {
                     Text("Atrás")
                 }
@@ -263,21 +300,8 @@ fun PlayerScreen(
     }
 }
 
-private fun reportHealthOnce(appViewModel: AppViewModel, sourceId: String, ok: Boolean) {
-    val round = appViewModel.playerRound
-    if (round.healthReportedForAttempt) return
-    round.healthReportedForAttempt = true
-    val client = appViewModel.clientOrNull() ?: return
-    try {
-        client.reportSourceHealth(sourceId, ok)
-    } catch (_: Exception) {
-        // No bloqueamos la reproducción.
-    }
-}
-
-private fun handleFailure(
+private fun handlePlaybackFailure(
     appViewModel: AppViewModel,
-    client: GatewayClient,
     active: ActivePlayback,
     failedSourceId: String,
     onSourceChanged: (ActivePlayback) -> Unit,
@@ -286,11 +310,7 @@ private fun handleFailure(
     val round = appViewModel.playerRound
     if (round.failoverInFlight) return
     round.failoverInFlight = true
-    try {
-        client.reportSourceHealth(failedSourceId, false)
-    } catch (_: Exception) {
-        // Sin bloqueo.
-    }
+    appViewModel.reportSourceHealthFailureBestEffort(failedSourceId)
     round.failedSourceIds.add(failedSourceId)
 
     if (round.manualSourcePick) {
