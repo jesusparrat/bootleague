@@ -346,22 +346,23 @@ describe("salud real de fuentes con debounce y cooldown", () => {
       });
       assert.equal(reportA.status, 200);
       const reportABody = await reportA.json() as { catalog: Catalog; source: Source };
-      assert.equal(reportABody.source.health.checks, 2);
-      assert.equal(reportABody.source.health.ok, 2);
+      // open() exitoso no suma ok: true; solo cuenta el reporte explícito del cliente.
+      assert.equal(reportABody.source.health.checks, 1);
+      assert.equal(reportABody.source.health.ok, 1);
       assert.equal(reportABody.source.health.lastOkAt, "2026-12-22T18:00:01.000Z");
 
       // Antes del debounce: lectura proyectada consistente y 0 escrituras en disco.
       assert.equal(writes, 0);
       const projected = await (await fetch(`${base}/v1/catalog`, { headers: headers() })).json() as Catalog;
-      assert.equal(projected.sources.find((s) => s.id === chA.source.id)?.health.checks, 2);
+      assert.equal(projected.sources.find((s) => s.id === chA.source.id)?.health.checks, 1);
       assert.equal(projected.sources.find((s) => s.id === chB.source.id)?.health.checks, 1);
       assert.equal(projected.sources.find((s) => s.id === chB.source.id)?.health.ok, 0);
 
-      // Al vencer el debounce, las 3 actualizaciones se vuelcan en una única escritura atómica.
+      // Al vencer el debounce, las 2 actualizaciones se vuelcan en una única escritura atómica.
       await clock.advance(2_000);
       assert.equal(writes, 1);
       const onDisk = await underlying.read();
-      assert.equal(onDisk.sources.find((s) => s.id === chA.source.id)?.health.checks, 2);
+      assert.equal(onDisk.sources.find((s) => s.id === chA.source.id)?.health.checks, 1);
       assert.equal(onDisk.sources.find((s) => s.id === chB.source.id)?.health.checks, 1);
 
       // Cooldown de fallos encadenados en Canal B: segundo fallo entra y activa cooldown de 30 s.

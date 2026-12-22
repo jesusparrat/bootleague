@@ -158,7 +158,6 @@ export function createSessions(opts: {
         } finally {
           opening.delete(id);
         }
-        opts.onOpenResult?.(id, true);
         if (disposed) {
           await opts.engine.stop(handle).catch(() => undefined);
           throw new HttpError(503, "El gateway se está cerrando.");

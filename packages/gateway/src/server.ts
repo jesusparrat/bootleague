@@ -32,6 +32,7 @@ import { createHealthTracker, type HealthTracker, type HealthTrackerOptions } fr
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
+import { createPairingManager, type PairingManager, type PairingOptions } from "./pairing.ts";
 import {
   filterEvents,
   parseAddSource,
@@ -41,6 +42,7 @@ import {
   parseReportHealth,
   parseUpdateChannel,
   parseUpdateSource,
+  validateM3uImport,
 } from "./payloads.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
 import { serveStatic } from "./static.ts";
@@ -53,6 +55,8 @@ export type AppDeps = {
   catalog?: CatalogStore;
   health?: HealthTracker;
   healthOptions?: Omit<HealthTrackerOptions, "catalog" | "clock">;
+  pairing?: PairingManager;
+  pairingOptions?: Omit<PairingOptions, "token" | "clock">;
 };
 
 export type AppServer = Server & {
@@ -67,6 +71,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     catalog,
     clock: config.clock,
     ...deps.healthOptions,
+  });
+  const pairing = deps.pairing ?? createPairingManager({
+    token: config.token,
+    clock: config.clock,
+    ...deps.pairingOptions,
   });
   const sessions = deps.sessions ?? createSessions({
     engine,
@@ -139,6 +148,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     );
   }
 
+  function maybeRenewHlsCookie(req: IncomingMessage, res: ServerResponse): void {
+    const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+    if (!hlsCookies.shouldRenew(cookieHeader, config.clock.now(), config.hlsCookieTtlSec)) return;
+    res.setHeader("set-cookie", issueHlsCookie(req));
+  }
+
   async function engineStatus() {
     const now = config.clock.now();
     if (now - probeAt < 2_000) return probeValue;
@@ -175,6 +190,18 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/pairing/redeem") {
+      const body = await readJson(req);
+      const clientKey = req.socket.remoteAddress ?? "unknown";
+      const result = pairing.redeem(body.code, clientKey);
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return;
+      }
+      sendJson(res, 200, { token: result.token });
+      return;
+    }
+
     if (url.pathname.startsWith("/v1/")) {
       const auth = checkAuth(req.headers.authorization, config.token);
       const hlsAllowed = !auth.ok
@@ -201,6 +228,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 200, sessions.stats());
       return true;
     }
+    if (req.method === "POST" && url.pathname === "/v1/pairing") {
+      sendJson(res, 201, pairing.issue());
+      return true;
+    }
     if (req.method === "GET" && url.pathname === "/v1/catalog") {
       sendJson(res, 200, await health.readCatalog());
       return true;
@@ -223,6 +254,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (req.method === "POST" && url.pathname === "/v1/import/m3u") {
       const body = await readJson(req);
       const text = stringField(body.text);
+      validateM3uImport(text);
       const value = await mutateCatalog((current) => {
         const imported = importM3u(current, text);
         return { catalog: imported.catalog, value: imported };
@@ -331,6 +363,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           const next = removeChannel(current, channelId);
           return { catalog: next, value: next };
         });
+        health.pruneSources(value);
         sendJson(res, 200, value);
         return true;
       }
@@ -367,6 +400,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           const next = removeSource(current, sourceId);
           return { catalog: next, value: { catalog: next } };
         });
+        health.pruneSources(value.catalog);
         sendJson(res, 200, value);
         return true;
       }
@@ -378,7 +412,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const session = sessions.get(sessionStat[1]);
       if (!session) throw new HttpError(404, "No hay esa sesión.");
       const stat = await engine.stat(session.handle);
-      res.setHeader("set-cookie", issueHlsCookie(req));
+      maybeRenewHlsCookie(req, res);
       sendJson(res, 200, { available: stat !== null, stat });
       return true;
     }
@@ -419,6 +453,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   async function proxyManifest(req: IncomingMessage, res: ServerResponse, sessionId: string) {
     const session = sessions.touch(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
+    maybeRenewHlsCookie(req, res);
     const gone = clientGone(req, res);
     let upstream: EngineResponse;
     try {

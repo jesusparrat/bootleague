@@ -1,6 +1,6 @@
 # Bootlyga
 
-Reproductor de deportes en directo para casa. El motor Acestream vive en un contenedor. El gateway es el único origen que ven el navegador, el móvil y, más adelante, el escritorio y la televisión. La lista de canales la pone quien usa el aparato.
+Reproductor de deportes en directo para casa. El motor Acestream vive en un contenedor. El gateway es el único origen que ven el navegador, el móvil, el televisor y, más adelante, el escritorio. La lista de canales la pone quien usa el aparato.
 
 No hay listas de canales ni identificadores en este repositorio. No se redistribuye el binario del motor.
 
@@ -18,13 +18,14 @@ gateway  ----proxy HLS confinado, sesiones, salud, agenda---->  motor
 | Ruta | Qué es |
 |---|---|
 | `packages/domain` | Catálogo, tipos HTTP compartidos, mutaciones puras, hora de Madrid, parser m3u, emparejamiento de agenda y foco de mando. Lo compartirán Tauri y Android TV. |
-| `packages/gateway` | API HTTP, proxy HLS confinado por sesión, auth, CORS, CRUD de canales/fuentes, salud real con debounce/cooldown, agenda y copia `.bak`. |
+| `packages/gateway` | API HTTP, proxy HLS confinado por sesión, auth, emparejamiento temporal, CORS, CRUD de canales/fuentes, salud real con debounce/cooldown, agenda y copia `.bak`. |
 | `packages/mock-engine` | Motor HTTP de mentira, con barras de color y fallos inyectables opt-in, para pruebas, soak y la pila por defecto. |
 | `apps/web` | PWA modular con recuperación `hls.js`, watchdog nativo iOS, failover automático, editor de canales/fuentes y pestaña de Agenda. |
 | `clients/desktop` | Hueco para Tauri y libmpv. |
-| `clients/android-tv` | Hueco para el mando en el televisor. |
+| `clients/android-tv` | Cliente nativo Kotlin + Media3 ExoPlayer para mando en el televisor. |
 | `compose.yaml` | Gateway y motor simulado. El puerto del gateway solo escucha en `127.0.0.1`. El motor no publica puertos. |
 | `compose.engine.yaml` | Cambia el simulador por `ghcr.io/martinbjeldbak/acestream-http-proxy` fijado por digest. |
+| `compose.lan.yaml` | Override opcional para publicar el gateway en `0.0.0.0:8080` solo en LAN doméstica. |
 
 El simulador es la pila por defecto porque el binario oficial es de código cerrado, solo existe para x86_64 y no debe viajar dentro del repo. La imagen de Martin Bjeldbak lo descarga en su propio build, con licencia MIT para el envoltorio. Aquí solo se referencia.
 
@@ -49,7 +50,7 @@ npm run dev:web
 
 La web de desarrollo está en `http://127.0.0.1:5173` y el proxy de Vite apunta al gateway.
 
-## Motor real en PC e iPhone (LAN y Tailscale)
+## Motor real en PC, iPhone y TV (Tailscale Serve y LAN)
 
 Arranca la pila real con el motor Acestream en Docker:
 
@@ -61,25 +62,33 @@ docker compose -f compose.yaml -f compose.engine.yaml up --build
 
 La imagen es linux/amd64. Un mini PC N100 entra. ARM no.
 
-### Cómo probar en PC e iPhone
+### Cómo conectar dispositivos
 
 - **En el propio PC:** abre `http://127.0.0.1:8080` en Chrome, Edge, Firefox o Safari. En `compose.yaml`, `BOOTLYGA_SECURE_COOKIE` viene en `auto` (detecta HTTP local sin `Secure` y HTTPS con `Secure`).
-- **En iPhone y otros dispositivos por Tailscale (recomendado):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Accede desde el iPhone a `https://<nombre-maquina>.<tailnet>.ts.net` (HTTPS dentro de la tailnet). `tailscale serve` envía `X-Forwarded-Proto: https`, lo que activa el flag `Secure` en la cookie `bootlyga_hls` automáticamente (puedes forzar `BOOTLYGA_SECURE_COOKIE=true` en `.env`). No uses `tailscale funnel`.
-- **En iPhone por LAN sin HTTPS:** si publicas el puerto en la IP local del PC en un override local (sin commitear), mantén `BOOTLYGA_SECURE_COOKIE=auto` (o `false` solo en LAN privada) para que Safari envíe la cookie `HttpOnly` sobre HTTP local.
+- **Por Tailscale Serve (opción principal):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Desde iPhone, portátil o TV dentro de la tailnet accede a `https://<maquina>.<tailnet>.ts.net`. `tailscale serve` envía `X-Forwarded-Proto: https`, lo que activa el flag `Secure` en la cookie `bootlyga_hls` automáticamente (puedes forzar `BOOTLYGA_SECURE_COOKIE=true` en `.env`). No uses `tailscale funnel`.
+- **Por LAN doméstica (override opcional):** por defecto `compose.yaml` ata el gateway a `127.0.0.1:8080`. Si necesitas acceso directo sin Tailscale desde la red local, añade el override `compose.lan.yaml`:
+
+```bash
+docker compose -f compose.yaml -f compose.engine.yaml -f compose.lan.yaml up --build
+```
+
+  Mantén `BOOTLYGA_SECURE_COOKIE=auto` (o `false` solo en LAN privada) para que Safari en iPhone envíe la cookie `HttpOnly` sobre HTTP local.
 
 Los puertos P2P del motor (8621) no se publican. El motor sale a buscar pares. Publicarlos en la LAN puede ayudar más adelante. No es el ajuste de esta versión.
 
-## Clave y CORS
+## Clave, emparejamiento y CORS
 
 La clave va en `Authorization: Bearer`. Si llega en la query (`token`, `access_token`, `api_key`, `apikey`) la respuesta es `400`, aunque la cabecera sea correcta. Así no acaba en historiales ni en registros de un proxy.
 
-La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite una cookie `HttpOnly` firmada (`bootlyga_hls`, `SameSite=Lax`, `Path=/v1/hls/`), y `GET /v1/sessions/:sessionId/stat` la renueva de forma deslizante para soportar emisiones de más de 4 horas. La cookie solo autoriza lecturas `GET /v1/hls/:sessionId/...` sobre rutas reescritas pertenecientes a esa sesión activa (conjuntos LRU acotados por sesión) y nunca abre endpoints de catálogo, estadísticas, agenda o gestión.
+Para vincular un dispositivo nuevo sin teclear una clave larga (por ejemplo, con el mando del televisor), un dispositivo ya autenticado puede emitir un código numérico temporal de 6 dígitos (un solo uso, TTL de 5 minutos, máximo 5 códigos activos simultáneos) mediante `POST /v1/pairing`, y el dispositivo nuevo lo canjea con `POST /v1/pairing/redeem` (con límite de intentos fallidos).
+
+La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite una cookie `HttpOnly` firmada (`bootlyga_hls`, `SameSite=Lax`, `Path=/v1/hls/`), y tanto `GET /v1/sessions/:sessionId/stat` como `GET /v1/hls/:sessionId/index.m3u8` la renuevan de forma deslizante cuando le queda menos de la mitad del TTL para soportar emisiones largas. La cookie solo autoriza lecturas `GET /v1/hls/:sessionId/...` sobre rutas reescritas pertenecientes a esa sesión activa (conjuntos LRU acotados por sesión) y nunca abre endpoints de catálogo, estadísticas, agenda, emparejamiento o gestión.
 
 CORS no lleva `*`. Si `BOOTLYGA_CORS_ORIGINS` está vacío, no se envía `Access-Control-Allow-Origin`. Cuando un origen está permitido explícitamente, se incluye `Access-Control-Allow-Credentials: true`. Un `*` en la variable impide arrancar.
 
 ## Sesiones y resiliencia
 
-Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/:sessionId/index.m3u8`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión por fan-out. El último espectador que suelta el canal, o el silencio durante `SESSION_TTL_MS` (5 minutos), llama a `command_url?method=stop`.
+Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/:sessionId/index.m3u8`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión por fan-out. El último espectador que suelta el canal, o el silencio durante `SESSION_TTL_MS` (2 minutos por defecto en `compose.yaml`: `120000`), llama a `command_url?method=stop`.
 
 Límites por defecto: 5 sesiones P2P simultáneas (`MAX_P2P_SESSIONS`) y 10 espectadores por sesión (`MAX_VIEWERS_PER_SESSION`). Las sesiones usan locks por `aceId` y `touch()` síncrono sin lock global para que un arranque lento no corte la reproducción de otros canales.
 
@@ -87,18 +96,20 @@ Si el manifiesto o un segmento todavía no están listos (o el motor supera el t
 
 ## API del gateway
 
-Salvo `/health*` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootlyga_hls`).
+Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootlyga_hls`).
 
 | Método y ruta | Función |
 |---|---|
 | `GET /health/live`, `/health`, `/health/ready` | Estado del proceso y del motor (sin exponer `aceId` ni estadísticas). |
+| `POST /v1/pairing` | Genera en memoria un código de 6 dígitos de un solo uso (TTL 5 min, máx. 5 activos, `201`). Exige Bearer. |
+| `POST /v1/pairing/redeem` | Canjea `{ "code": "123456" }` sin Bearer (`200 { token }`, `400 invalid_code`, `401 pairing_invalid_or_expired`, `429 too_many_attempts`). |
 | `GET /v1/stats` | Sesiones activas, espectadores y TTL restante. |
 | `POST /v1/sessions` | Abre o reutiliza sesión para `aceId` (`201`) y emite la cookie `bootlyga_hls`. |
 | `GET /v1/sessions/:sessionId/stat` | Telemetría real del motor (`status`, `peers`, `progress`, `speedDown`) y renovación deslizante de la cookie HLS. |
 | `DELETE /v1/sessions/:sessionId/viewers/:playbackId` | Libera un espectador (sin body); si era el último, para la sesión en el motor. |
 | `DELETE /v1/sessions/:sessionId` | Parada forzada inmediata de toda la sesión. |
 | `DELETE /v1/hls/auth` | Revoca la cookie `bootlyga_hls` (`Max-Age=0`). |
-| `GET /v1/hls/:sessionId/index.m3u8` | Proxy y reescritura del manifiesto hacia rutas internas del gateway. |
+| `GET /v1/hls/:sessionId/index.m3u8` | Proxy y reescritura del manifiesto hacia rutas internas del gateway, con renovación deslizante de la cookie HLS. |
 | `GET /v1/hls/:sessionId/media?path=...` | Proxy de sub-playlists y segmentos (con soporte `Range`/`206`), confinado a las rutas reescritas de esa sesión (`403` en cualquier otra ruta). |
 | `GET /v1/catalog` | Devuelve el catálogo completo (`channels`, `sources`, `events`). |
 | `POST /v1/channels` | Crea un canal y su fuente (`201`). |
@@ -108,18 +119,18 @@ Salvo `/health*` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen 
 | `PUT /v1/channels/:channelId/sources/order` | Reordena atómicamente las prioridades de las fuentes de un canal. |
 | `PATCH /v1/sources/:sourceId` | Edita etiqueta, calidad o prioridad de una fuente. |
 | `DELETE /v1/sources/:sourceId` | Borra una fuente individual (`409` si es la última fuente del canal). |
-| `POST /v1/sources/:sourceId/health` | Registra salud real (`ok: boolean`) con persistencia agrupada por debounce y cooldown ante fallos encadenados. |
-| `POST /v1/import/m3u` | Importa un texto m3u aceptando solo `acestream://` con 40 hexadecimales. |
+| `POST /v1/sources/:sourceId/health` | Registra salud real (`ok: boolean`) con persistencia agrupada por debounce (15 s por defecto) y cooldown ante fallos encadenados. |
+| `POST /v1/import/m3u` | Importa un texto m3u (máximo 500 canales) aceptando solo `acestream://` con 40 hexadecimales. |
 | `GET /v1/events` | Lista eventos de la agenda con filtros opcionales `from`, `to` y `sport`. |
 | `POST /v1/events` | Crea un evento en la agenda (`201`). |
-| `POST /v1/events/import` | Sustituye de forma idempotente los eventos de una `source` sin tocar canales ni fuentes. |
+| `POST /v1/events/import` | Sustituye de forma idempotente los eventos de una `source` (máximo 1000 eventos) sin tocar canales ni fuentes. |
 | `DELETE /v1/events/:eventId` | Borra un evento de la agenda. |
 
 ## Catálogo, salud real y agenda
 
 `data/catalog.json` (no se versiona) guarda canales, fuentes y eventos. El ejemplo está en `data/catalog.example.json`. Antes de sobrescribir un catálogo válido se guarda una copia atómica `catalog.json.bak`, y si el archivo principal aparece corrupto al arrancar se recupera automáticamente desde `.bak`.
 
-Cada fuente guarda su salud observada (`checks`, `ok`, `lastOkAt`), alimentada tanto al abrir sesión en el motor como por reportes de reproducción de la PWA, sin inventar porcentajes. Desde la interfaz se pueden editar canales, añadir/reordenar/borrar fuentes, importar listas m3u y gestionar la pestaña de Agenda.
+Cada fuente guarda su salud observada (`checks`, `ok`, `lastOkAt`). El gateway solo anota `ok: false` cuando falla la apertura en el motor; la salud positiva la reporta el cliente tras reproducir vídeo real, sin inventar porcentajes. La escritura en disco se agrupa con debounce (15 s por defecto) y reencola el lote si falla el volcado. Desde la interfaz se pueden editar canales, añadir/reordenar/borrar fuentes, importar listas m3u y gestionar la pestaña de Agenda.
 
 Los eventos de agenda guardan `startsAt` en UTC (o fecha `YYYY-MM-DD` con `timeKnown: false` cuando la hora está por confirmar) y se muestran siempre en `Europe/Madrid`. La vista de Agenda empareja cada evento con los canales del usuario por emisora y deporte para lanzar el directo en un clic.
 
@@ -135,7 +146,7 @@ Comprobaciones adicionales:
 
 - Tests unitarios de la PWA: `npm test -w @bootlyga/web`
 - Tests de carga y concurrencia en proceso: `packages/gateway/test/load.test.ts`
-- Job `resilience` en CI (`.github/workflows/ci.yml`): ejecuta los tests de fallos de `packages/mock-engine`, el soak contra el motor simulado (`node --import tsx scripts/soak.mjs`) y la validación de `docker compose -f compose.yaml -f compose.engine.yaml config`.
+- Job `resilience` en CI (`.github/workflows/ci.yml`): ejecuta los tests de fallos de `packages/mock-engine`, el soak contra mock-engine y gateway en proceso (`node --import tsx scripts/soak.mjs`) y la validación de `docker compose -f compose.yaml -f compose.engine.yaml config`.
 
 ## Decisiones
 
