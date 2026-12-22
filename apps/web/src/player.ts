@@ -68,10 +68,9 @@ export function createPlayer(
     preheatAbort?.abort();
     preheatAbort = null;
     if (!leaving) return;
-    void fetch(`/v1/sessions/${leaving.aceId}`, {
+    void fetch(`/v1/sessions/${leaving.sessionId}/viewers/${leaving.playbackId}`, {
       method: "DELETE",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ playbackId: leaving.playbackId }),
+      headers: { authorization: `Bearer ${token}` },
       credentials: "same-origin",
       keepalive: true,
     });
@@ -115,7 +114,7 @@ export function createPlayer(
     current = null;
     if (!previous) return;
     try {
-      await api.release(previous.aceId, previous.playbackId);
+      await api.release(previous.sessionId, previous.playbackId);
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return;
       if (!silent) emit({ message: "No se ha podido avisar al motor para que pare." });
@@ -191,11 +190,11 @@ export function createPlayer(
         return;
       }
       if (mine !== generation) {
-        await api.release(aceId, session.playbackId).catch(() => undefined);
+        await api.release(session.sessionId, session.playbackId).catch(() => undefined);
         return;
       }
       if (!session.manifestUrl.startsWith("/v1/hls/")) {
-        await api.release(aceId, session.playbackId).catch(() => undefined);
+        await api.release(session.sessionId, session.playbackId).catch(() => undefined);
         emit({
           phase: "error",
           message: "El gateway ha devuelto una ruta que no es suya.",
@@ -210,7 +209,7 @@ export function createPlayer(
       if (!preferNative) {
         const { default: Hls } = await import("hls.js");
         if (mine !== generation) {
-          await api.release(aceId, session.playbackId).catch(() => undefined);
+          await api.release(session.sessionId, session.playbackId).catch(() => undefined);
           return;
         }
         if (Hls.isSupported()) {
@@ -268,7 +267,7 @@ export function createPlayer(
       }
 
       if (!nativeSupported) {
-        await api.release(aceId, session.playbackId).catch(() => undefined);
+        await api.release(session.sessionId, session.playbackId).catch(() => undefined);
         emit({
           phase: "error",
           message: "Este navegador no soporta vídeo HLS.",

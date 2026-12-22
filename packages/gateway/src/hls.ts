@@ -1,35 +1,89 @@
-import { isSafeEnginePath } from "./paths.ts";
+import { isPlaylistPath, isSafeMediaPath } from "./paths.ts";
 
-export function rewritePlaylist(body: string, sessionId: string, playlistPath: string): string {
-  const base = new URL(playlistPath, "http://engine.internal");
-  return body
-    .split(/\r?\n/)
-    .map((line) => rewriteLine(line, sessionId, base))
-    .join("\n");
+export type RewrittenPlaylist = {
+  body: string;
+  playlists: string[];
+  segments: string[];
+};
+
+const PLAYLIST_URI_TAGS = ["#EXT-X-MEDIA:", "#EXT-X-I-FRAME-STREAM-INF:"];
+
+export function rewritePlaylist(
+  body: string,
+  sessionId: string,
+  playlistPath: string,
+  engineOrigin = "http://engine.internal",
+): RewrittenPlaylist {
+  const origin = normalizeOrigin(engineOrigin);
+  const base = new URL(playlistPath, origin);
+  const playlists: string[] = [];
+  const segments: string[] = [];
+  let expectVariantPlaylist = false;
+
+  const lines = body.split(/\r?\n/).map((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#")) {
+      const upper = trimmed.toUpperCase();
+      if (upper.startsWith("#EXT-X-STREAM-INF:")) {
+        expectVariantPlaylist = true;
+        return line;
+      }
+      const isPlaylistTag = PLAYLIST_URI_TAGS.some((tag) => upper.startsWith(tag));
+      return line.replace(/URI="([^"]*)"/g, (_match, uri: string) => {
+        const resolved = resolveEnginePath(uri, base, origin);
+        if (!resolved) return `URI=""`;
+        if (isPlaylistTag || isPlaylistPath(resolved)) {
+          playlists.push(resolved);
+        } else {
+          segments.push(resolved);
+        }
+        return `URI="${mediaUrl(sessionId, resolved)}"`;
+      });
+    }
+    if (!trimmed) return line;
+    const isVariant = expectVariantPlaylist;
+    expectVariantPlaylist = false;
+    const resolved = resolveEnginePath(trimmed, base, origin);
+    if (!resolved) return "# ruta externa omitida";
+    if (isVariant || isPlaylistPath(resolved)) {
+      playlists.push(resolved);
+    } else {
+      segments.push(resolved);
+    }
+    return mediaUrl(sessionId, resolved);
+  });
+
+  return {
+    body: lines.join("\n"),
+    playlists,
+    segments,
+  };
 }
 
-function rewriteLine(line: string, sessionId: string, base: URL): string {
-  if (line.startsWith("#")) {
-    return line.replace(/URI="([^"]*)"/g, (_match, uri: string) => {
-      const path = resolveEnginePath(uri, base);
-      return path ? `URI="${mediaUrl(sessionId, path)}"` : `URI=""`;
-    });
-  }
-  const trimmed = line.trim();
-  if (!trimmed) return line;
-  const path = resolveEnginePath(trimmed, base);
-  return path ? mediaUrl(sessionId, path) : "# ruta externa omitida";
-}
-
-export function resolveEnginePath(ref: string, base: URL): string | null {
+export function resolveEnginePath(ref: string, base: URL, engineOrigin?: string): string | null {
+  const trimmed = ref.trim();
+  if (!trimmed) return null;
+  const rawPathPart = trimmed.split("?")[0] ?? "";
+  if (/%(?:2e|2f|5c)/i.test(rawPathPart)) return null;
   let url: URL;
   try {
-    url = new URL(ref, base);
+    url = new URL(trimmed, base);
   } catch {
     return null;
   }
-  if (!isSafeEnginePath(url.pathname)) return null;
-  return url.pathname + url.search;
+  const allowedOrigin = engineOrigin ? normalizeOrigin(engineOrigin) : base.origin;
+  if (url.origin !== base.origin && url.origin !== allowedOrigin) return null;
+  const normalized = url.pathname + url.search;
+  if (!isSafeMediaPath(normalized)) return null;
+  return normalized;
+}
+
+function normalizeOrigin(value: string): string {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "http://engine.internal";
+  }
 }
 
 function mediaUrl(sessionId: string, path: string): string {

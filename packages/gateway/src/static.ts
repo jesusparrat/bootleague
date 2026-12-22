@@ -38,7 +38,11 @@ export async function serveStatic(root: string, urlPath: string, res: ServerResp
   }
   if (!info.isFile()) return false;
   const ext = path.extname(file);
-  const cache = file.endsWith(`${path.sep}index.html`) || file.endsWith(`${path.sep}sw.js`) ? "no-cache" : "public, max-age=86400";
+  const cache = file.endsWith(`${path.sep}index.html`)
+    || file.endsWith(`${path.sep}sw.js`)
+    || file.endsWith(`${path.sep}manifest.webmanifest`)
+    ? "no-cache"
+    : "public, max-age=86400";
   res.writeHead(200, {
     "content-type": TYPES[ext] ?? "application/octet-stream",
     "content-length": info.size,

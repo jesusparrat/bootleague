@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { manualClock } from "../src/clock.ts";
+import type { Engine, PlaybackHandle } from "../src/engine.ts";
+import { HttpError } from "../src/errors.ts";
+import { createSessions } from "../src/sessions.ts";
 import { ace, headers, openSession, startStack, stats } from "./stack.ts";
 
 describe("iptv-player#1", () => {
@@ -8,21 +12,20 @@ describe("iptv-player#1", () => {
     try {
       const ids = ["a", "b", "c", "d", "e"].map(ace);
       const started = Date.now();
-      let playback = "";
+      let active: { sessionId: string; playbackId: string } | undefined;
       for (const id of ids) {
-        if (playback) {
-          const released = await fetch(`${stack.base}/v1/sessions/${playback.split(" ")[0]}`, {
-            method: "DELETE",
-            headers: headers({ "content-type": "application/json" }),
-            body: JSON.stringify({ playbackId: playback.split(" ")[1] }),
-          });
+        if (active) {
+          const released: Response = await fetch(
+            `${stack.base}/v1/sessions/${active.sessionId}/viewers/${active.playbackId}`,
+            { method: "DELETE", headers: headers() },
+          );
           assert.equal(released.status, 200);
         }
         const opened = await openSession(stack.base, id);
         assert.equal(opened.response.status, 201);
         assert.equal(opened.body.manifestUrl.startsWith("/v1/hls/"), true);
         assert.equal(JSON.stringify(opened.body).includes(stack.mock.url), false);
-        playback = `${id} ${opened.body.playbackId}`;
+        active = { sessionId: opened.body.sessionId, playbackId: opened.body.playbackId };
       }
       assert.ok(Date.now() - started < 10_000);
       const body = await stats(stack.base);
@@ -49,18 +52,16 @@ describe("iptv-player#1", () => {
       assert.equal(body.activeSessions, 1);
       assert.equal(body.sessions[0]?.viewers, 2);
       assert.equal(stack.mock.snapshot().opens.length, 1);
-      const released = await fetch(`${stack.base}/v1/sessions/${id}`, {
-        method: "DELETE",
-        headers: headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ playbackId: first.body.playbackId }),
-      });
+      const released = await fetch(
+        `${stack.base}/v1/sessions/${first.body.sessionId}/viewers/${first.body.playbackId}`,
+        { method: "DELETE", headers: headers() },
+      );
       assert.equal(released.status, 200);
       assert.equal(stack.mock.snapshot().active.length, 1);
-      await fetch(`${stack.base}/v1/sessions/${id}`, {
-        method: "DELETE",
-        headers: headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ playbackId: second.body.playbackId }),
-      });
+      await fetch(
+        `${stack.base}/v1/sessions/${second.body.sessionId}/viewers/${second.body.playbackId}`,
+        { method: "DELETE", headers: headers() },
+      );
       assert.equal(stack.mock.snapshot().stops.length, 1);
       assert.equal((await stats(stack.base)).activeSessions, 0);
     } finally {
@@ -133,5 +134,231 @@ describe("iptv-player#1", () => {
     } finally {
       await stack.close();
     }
+  });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeHandle(aceId: string): PlaybackHandle {
+  return {
+    aceId,
+    infohash: aceId,
+    playbackPath: `/ace/m/${aceId}/tok.m3u8`,
+    commandPath: `/ace/cmd/${aceId}/tok`,
+    statPath: `/ace/stat/${aceId}/tok`,
+  };
+}
+
+describe("concurrencia H2 en sessions", () => {
+  it("un open() lento en canal B no bloquea touch() de canal A ni open() de canal C", async () => {
+    const clock = manualClock(1_000_000);
+    const slowOpenB = deferred<PlaybackHandle>();
+    const engine: Engine = {
+      async open(aceId) {
+        if (aceId === ace("b")) return slowOpenB.promise;
+        return makeHandle(aceId);
+      },
+      async stop() {},
+      async stat() {
+        return null;
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const sessions = createSessions({ engine, clock, maxSessions: 3, maxViewers: 5, ttlMs: 10_000 });
+    try {
+      const sessA = await sessions.open(ace("a"));
+      const pendingB = sessions.open(ace("b"));
+
+      await clock.advance(4_000);
+      const touchedA = sessions.touch(sessA.sessionId);
+      assert.ok(touchedA);
+      assert.equal(touchedA.expiresAt, 1_014_000);
+
+      const sessC = await sessions.open(ace("c"));
+      assert.ok(sessC.sessionId);
+      assert.equal(sessions.stats().activeSessions, 2);
+
+      slowOpenB.resolve(makeHandle(ace("b")));
+      const sessB = await pendingB;
+      assert.ok(sessB.sessionId);
+      assert.equal(sessions.stats().activeSessions, 3);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("open() concurrentes de canales distintos respetan MAX_P2P_SESSIONS", async () => {
+    const clock = manualClock(1_000_000);
+    const gates = new Map<string, ReturnType<typeof deferred<PlaybackHandle>>>();
+    const openedInEngine: string[] = [];
+    const engine: Engine = {
+      async open(aceId) {
+        openedInEngine.push(aceId);
+        const gate = deferred<PlaybackHandle>();
+        gates.set(aceId, gate);
+        return gate.promise;
+      },
+      async stop() {},
+      async stat() {
+        return null;
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const sessions = createSessions({ engine, clock, maxSessions: 2, maxViewers: 5, ttlMs: 10_000 });
+    try {
+      const pA = sessions.open(ace("a"));
+      const pB = sessions.open(ace("b"));
+      const pC = sessions.open(ace("c"));
+
+      await assert.rejects(
+        () => pC,
+        (error: unknown) => error instanceof HttpError && error.status === 503,
+      );
+      assert.deepEqual(openedInEngine, [ace("a"), ace("b")]);
+
+      gates.get(ace("a"))?.resolve(makeHandle(ace("a")));
+      gates.get(ace("b"))?.resolve(makeHandle(ace("b")));
+      const [resA, resB] = await Promise.all([pA, pB]);
+      assert.ok(resA.sessionId);
+      assert.ok(resB.sessionId);
+      assert.equal(sessions.stats().activeSessions, 2);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("open() concurrentes del mismo aceId hacen fan-out sin duplicar llamada al motor", async () => {
+    const clock = manualClock(1_000_000);
+    const gate = deferred<PlaybackHandle>();
+    let engineOpens = 0;
+    const engine: Engine = {
+      async open() {
+        engineOpens += 1;
+        return gate.promise;
+      },
+      async stop() {},
+      async stat() {
+        return null;
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const sessions = createSessions({ engine, clock, maxSessions: 2, maxViewers: 5, ttlMs: 10_000 });
+    try {
+      const p1 = sessions.open(ace("a"));
+      const p2 = sessions.open(ace("a"));
+      gate.resolve(makeHandle(ace("a")));
+      const [r1, r2] = await Promise.all([p1, p2]);
+      assert.equal(engineOpens, 1);
+      assert.equal(r1.sessionId, r2.sessionId);
+      assert.notEqual(r1.playbackId, r2.playbackId);
+      assert.equal(sessions.stats().sessions[0]?.viewers, 2);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("fallo de engine.stop() no secuestra el slot ni reañade el espectador", async () => {
+    const clock = manualClock(1_000_000);
+    const engine: Engine = {
+      async open(aceId) {
+        return makeHandle(aceId);
+      },
+      async stop() {
+        throw new HttpError(502, "El motor ha fallado al parar.");
+      },
+      async stat() {
+        return null;
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const sessions = createSessions({ engine, clock, maxSessions: 1, maxViewers: 5, ttlMs: 10_000 });
+    try {
+      const first = await sessions.open(ace("a"));
+      await sessions.release(first.sessionId, first.playbackId);
+      assert.equal(sessions.stats().activeSessions, 0);
+      assert.equal(sessions.touch(first.sessionId), null);
+
+      await assert.rejects(
+        () => sessions.release(first.sessionId, first.playbackId),
+        (error: unknown) => error instanceof HttpError && error.status === 404,
+      );
+
+      const next = await sessions.open(ace("b"));
+      assert.ok(next.sessionId);
+      assert.equal(sessions.stats().activeSessions, 1);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("dispose() para sesiones en paralelo y rechaza nuevos open() con 503", async () => {
+    const clock = manualClock(1_000_000);
+    const stopA = deferred<void>();
+    const stopB = deferred<void>();
+    const startedStops: string[] = [];
+    const engine: Engine = {
+      async open(aceId) {
+        return makeHandle(aceId);
+      },
+      async stop(handle) {
+        startedStops.push(handle.aceId);
+        if (handle.aceId === ace("a")) return stopA.promise;
+        return stopB.promise;
+      },
+      async stat() {
+        return null;
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const sessions = createSessions({ engine, clock, maxSessions: 3, maxViewers: 5, ttlMs: 10_000 });
+    await sessions.open(ace("a"));
+    await sessions.open(ace("b"));
+
+    const disposing = sessions.dispose();
+    assert.throws(
+      () => sessions.open(ace("c")),
+      (error: unknown) => error instanceof HttpError && error.status === 503,
+    );
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(startedStops.sort(), [ace("a"), ace("b")].sort());
+
+    stopA.resolve();
+    stopB.resolve();
+    await disposing;
+    assert.equal(sessions.stats().activeSessions, 0);
   });
 });

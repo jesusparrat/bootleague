@@ -12,10 +12,12 @@ import {
   type Sport,
 } from "./types.ts";
 
-export class CatalogError extends Error {
-  readonly code: "duplicate" | "invalid";
+export type CatalogErrorCode = "duplicate" | "invalid" | "not_found" | "last_source";
 
-  constructor(message: string, code: "duplicate" | "invalid" = "invalid") {
+export class CatalogError extends Error {
+  readonly code: CatalogErrorCode;
+
+  constructor(message: string, code: CatalogErrorCode = "invalid") {
     super(message);
     this.name = "CatalogError";
     this.code = code;

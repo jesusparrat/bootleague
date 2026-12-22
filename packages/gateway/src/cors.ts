@@ -6,9 +6,10 @@ export function applyCors(req: IncomingMessage, res: ServerResponse, origins: st
   const allowed = origin !== "" && origins.includes(origin);
   if (allowed) {
     res.setHeader("access-control-allow-origin", origin);
+    res.setHeader("access-control-allow-credentials", "true");
     res.setHeader("vary", "Origin");
     res.setHeader("access-control-allow-headers", "Authorization, Content-Type");
-    res.setHeader("access-control-allow-methods", "GET, POST, DELETE, OPTIONS");
+    res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
     res.setHeader("access-control-max-age", "600");
   }
   if (req.method === "OPTIONS") {
