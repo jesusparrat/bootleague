@@ -1,5 +1,6 @@
 package es.bootlyga.tv.gateway
 
+import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
@@ -10,7 +11,7 @@ import org.junit.Test
 
 class GatewayClientTest {
     @Test
-    fun parseaCatalogoConBearer() {
+    fun parseaCatalogoConBearer() = runBlocking {
         val server = MockWebServer()
         server.enqueue(
             MockResponse()
@@ -31,7 +32,7 @@ class GatewayClientTest {
     }
 
     @Test
-    fun abreSesionYEliminaEspectador() {
+    fun abreSesionYEliminaEspectador() = runBlocking {
         val server = MockWebServer()
         server.enqueue(
             MockResponse()
@@ -66,7 +67,7 @@ class GatewayClientTest {
     }
 
     @Test
-    fun propagaErrorDelGateway() {
+    fun propagaErrorDelGateway() = runBlocking {
         val server = MockWebServer()
         server.enqueue(
             MockResponse()
@@ -81,6 +82,98 @@ class GatewayClientTest {
         } catch (caught: GatewayException) {
             assertEquals(401, caught.statusCode)
             assertEquals("Clave no válida.", caught.message)
+        }
+        server.shutdown()
+    }
+
+    @Test
+    fun redeemPairingDevuelveToken() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"token":"token-desde-pairing"}"""),
+        )
+        server.start()
+        val base = server.url("/").toString().trimEnd('/')
+        val client = GatewayClient(base, "")
+        val token = client.redeemPairingCode("123456")
+        assertEquals("token-desde-pairing", token)
+        val request = server.takeRequest()
+        assertEquals("/v1/pairing/redeem", request.path)
+        assertEquals("POST", request.method)
+        assertEquals(null, request.getHeader("Authorization"))
+        assertTrue(request.body.readUtf8().contains("123456"))
+        server.shutdown()
+    }
+
+    @Test
+    fun redeemPairingRechazaCodigoCorto() = runBlocking {
+        val client = GatewayClient("http://127.0.0.1:8080", "")
+        try {
+            client.redeemPairingCode("12345")
+            fail("Se esperaba GatewayException")
+        } catch (caught: GatewayException) {
+            assertTrue(caught.message!!.contains("6 dígitos"))
+        }
+    }
+
+    @Test
+    fun redeemPairingPropaga400() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(400)
+                .setBody("""{"error":"invalid_code"}"""),
+        )
+        server.start()
+        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
+        try {
+            client.redeemPairingCode("000000")
+            fail("Se esperaba GatewayException")
+        } catch (caught: GatewayException) {
+            assertEquals(400, caught.statusCode)
+            assertEquals("invalid_code", caught.message)
+        }
+        server.shutdown()
+    }
+
+    @Test
+    fun redeemPairingPropaga401() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(401)
+                .setBody("""{"error":"pairing_invalid_or_expired"}"""),
+        )
+        server.start()
+        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
+        try {
+            client.redeemPairingCode("111111")
+            fail("Se esperaba GatewayException")
+        } catch (caught: GatewayException) {
+            assertEquals(401, caught.statusCode)
+            assertEquals("pairing_invalid_or_expired", caught.message)
+        }
+        server.shutdown()
+    }
+
+    @Test
+    fun redeemPairingPropaga429() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setBody("""{"error":"too_many_attempts"}"""),
+        )
+        server.start()
+        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
+        try {
+            client.redeemPairingCode("222222")
+            fail("Se esperaba GatewayException")
+        } catch (caught: GatewayException) {
+            assertEquals(429, caught.statusCode)
+            assertEquals("too_many_attempts", caught.message)
         }
         server.shutdown()
     }

@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -45,17 +46,19 @@ import es.bootlyga.tv.domain.SessionTelemetry
 import es.bootlyga.tv.domain.Source
 import es.bootlyga.tv.gateway.GatewayClient
 import es.bootlyga.tv.gateway.GatewayException
+import es.bootlyga.tv.playback.BootlygaLoadErrorHandlingPolicy
 import es.bootlyga.tv.playback.StatPoll
 import es.bootlyga.tv.playback.TelemetryFormat
 import es.bootlyga.tv.ui.theme.PaperDark
 import es.bootlyga.tv.ui.theme.SurfaceDark
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, UnstableApi::class)
 @Composable
 fun PlayerScreen(
     client: GatewayClient,
@@ -77,10 +80,11 @@ fun PlayerScreen(
     var pollPaused by remember { mutableStateOf(false) }
     var sessionId by remember { mutableStateOf<String?>(null) }
     var playbackId by remember { mutableStateOf<String?>(null) }
+    var sessionReleasedOnStop by remember { mutableStateOf(false) }
 
     val httpFactory = remember(client) {
         DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setDefaultRequestProperties(
                 mapOf("Authorization" to client.authorizationHeader()),
             )
@@ -92,12 +96,10 @@ fun PlayerScreen(
 
     DisposableEffect(exoPlayer, appViewModel) {
         val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY && exoPlayer.playWhenReady) {
-                    statusMessage = "Señal en marcha."
-                    val playback = currentActive
-                    appViewModel.reportSourceHealthBestEffort(playback.source.id, ok = true)
-                }
+            override fun onRenderedFirstFrame() {
+                statusMessage = "Señal en marcha."
+                val playback = currentActive
+                appViewModel.reportSourceHealthBestEffort(playback.source.id, ok = true)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -148,6 +150,7 @@ fun PlayerScreen(
         statusMessage = "El motor está buscando pares."
         telemetry = null
         stablePolls = 0
+        sessionReleasedOnStop = false
         val session = withContext(Dispatchers.IO) {
             client.openSession(source.acestreamId)
         }
@@ -155,33 +158,36 @@ fun PlayerScreen(
         playbackId = session.playbackId
         val manifest = client.resolveManifestUrl(session.manifestUrl)
         val mediaSource = HlsMediaSource.Factory(httpFactory)
+            .setLoadErrorHandlingPolicy(BootlygaLoadErrorHandlingPolicy())
             .createMediaSource(MediaItem.fromUri(manifest))
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
     }
 
+    suspend fun handleStartPlaybackError(source: Source, error: Exception) {
+        if (error is CancellationException) throw error
+        statusMessage = when (error) {
+            is GatewayException -> error.message ?: "No se ha abierto la sesión."
+            else -> "No se ha abierto la sesión."
+        }
+        handlePlaybackFailure(
+            appViewModel = appViewModel,
+            active = currentActive,
+            failedSourceId = source.id,
+            onSourceChanged = currentOnSourceChanged,
+            onStatus = { statusMessage = it },
+        )
+    }
+
     LaunchedEffect(active.source.id) {
         try {
             startPlayback(active.source)
         } catch (error: GatewayException) {
-            statusMessage = error.message ?: "No se ha abierto la sesión."
-            handlePlaybackFailure(
-                appViewModel = appViewModel,
-                active = currentActive,
-                failedSourceId = active.source.id,
-                onSourceChanged = currentOnSourceChanged,
-                onStatus = { statusMessage = it },
-            )
-        } catch (_: Exception) {
-            statusMessage = "No se ha abierto la sesión."
-            handlePlaybackFailure(
-                appViewModel = appViewModel,
-                active = currentActive,
-                failedSourceId = active.source.id,
-                onSourceChanged = currentOnSourceChanged,
-                onStatus = { statusMessage = it },
-            )
+            handleStartPlaybackError(active.source, error)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            handleStartPlaybackError(active.source, error)
         }
     }
 
@@ -219,8 +225,27 @@ fun PlayerScreen(
                     exoPlayer.pause()
                     exoPlayer.playWhenReady = false
                     releaseSessionFireAndForget()
+                    sessionReleasedOnStop = true
                 }
-                Lifecycle.Event.ON_START -> pollPaused = false
+                Lifecycle.Event.ON_START -> {
+                    pollPaused = false
+                    if (sessionReleasedOnStop && sessionId == null && playbackId == null) {
+                        sessionReleasedOnStop = false
+                        scope.launch {
+                            try {
+                                startPlayback(currentActive.source)
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                handleStartPlaybackError(currentActive.source, error)
+                            }
+                        }
+                    } else {
+                        sessionReleasedOnStop = false
+                        if (sessionId != null) {
+                            exoPlayer.playWhenReady = true
+                        }
+                    }
+                }
                 else -> Unit
             }
         }
