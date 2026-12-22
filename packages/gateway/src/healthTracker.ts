@@ -9,7 +9,7 @@ import type { CatalogStore } from "./catalogStore.ts";
 import type { Clock } from "./clock.ts";
 import { log } from "./log.ts";
 
-export const DEFAULT_HEALTH_DEBOUNCE_MS = 2_000;
+export const DEFAULT_HEALTH_DEBOUNCE_MS = 15_000;
 export const DEFAULT_FAILURE_COOLDOWN_MS = 30_000;
 export const DEFAULT_FAILURE_COOLDOWN_THRESHOLD = 2;
 
@@ -20,6 +20,7 @@ type PendingUpdate =
 type FailureState = {
   consecutive: number;
   cooldownUntil: number;
+  lastFailureAt: number;
 };
 
 export type HealthTrackerOptions = {
@@ -34,6 +35,8 @@ export type HealthTracker = {
   recordOpenOutcome(aceId: string, ok: boolean): void;
   reportSource(sourceId: string, ok: boolean, atIso?: string): Promise<ReportSourceHealthResponse>;
   readCatalog(): Promise<Catalog>;
+  pruneSources(catalog: Catalog): void;
+  failureStateCount(): number;
   flush(): Promise<void>;
   dispose(): Promise<void>;
 };
@@ -47,17 +50,36 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
   const failureStates = new Map<string, FailureState>();
   let timer: { cancel(): void } | null = null;
   let flushChain: Promise<void> = Promise.resolve();
+  let disposed = false;
+
+  function pruneFailureStates(now: number, liveAceIds?: Set<string>) {
+    for (const [key, state] of failureStates) {
+      const cooldownExpired = state.cooldownUntil > 0 && now >= state.cooldownUntil;
+      const stale = state.cooldownUntil === 0 && now - state.lastFailureAt >= failureCooldownMs;
+      const removed = liveAceIds !== undefined && !liveAceIds.has(key);
+      if (cooldownExpired || stale || removed) {
+        failureStates.delete(key);
+      }
+    }
+  }
+
+  function pruneSources(catalog: Catalog) {
+    const liveAceIds = new Set(catalog.sources.map((source) => source.acestreamId));
+    pruneFailureStates(opts.clock.now(), liveAceIds);
+  }
 
   function shouldRecord(key: string, ok: boolean, now: number): boolean {
+    pruneFailureStates(now);
     if (ok) {
       failureStates.delete(key);
       return true;
     }
-    const state = failureStates.get(key) ?? { consecutive: 0, cooldownUntil: 0 };
+    const state = failureStates.get(key) ?? { consecutive: 0, cooldownUntil: 0, lastFailureAt: now };
     if (state.consecutive >= failureCooldownThreshold && now < state.cooldownUntil) {
       return false;
     }
     state.consecutive += 1;
+    state.lastFailureAt = now;
     if (state.consecutive >= failureCooldownThreshold) {
       state.cooldownUntil = now + failureCooldownMs;
     }
@@ -66,7 +88,7 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
   }
 
   function scheduleFlush() {
-    if (timer) return;
+    if (timer || disposed) return;
     timer = opts.clock.schedule(() => flush(), debounceMs);
   }
 
@@ -97,15 +119,19 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
     const run = flushChain.then(async () => {
       try {
         const snapshot = await opts.catalog.read();
+        pruneSources(snapshot);
         if (!applyUpdates(snapshot, batch).changed) return;
         await opts.catalog.change((current) => {
           const applied = applyUpdates(current, batch);
           return { catalog: applied.catalog, value: undefined };
         });
       } catch (error) {
+        // Reencolar el lote delante de los nuevos eventos para no perder mediciones reales.
+        pending.unshift(...batch);
         log("warn", "no se pudo guardar salud de fuentes", {
           message: error instanceof Error ? error.message : "error",
         });
+        scheduleFlush();
       }
     });
     flushChain = run.then(() => undefined, () => undefined);
@@ -115,6 +141,7 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
   async function readCatalog(): Promise<Catalog> {
     await flushChain;
     const base = await opts.catalog.read();
+    pruneSources(base);
     if (pending.length === 0) return base;
     return applyUpdates(base, pending).catalog;
   }
@@ -158,9 +185,12 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
     },
 
     readCatalog,
+    pruneSources,
+    failureStateCount: () => failureStates.size,
     flush,
 
     async dispose() {
+      disposed = true;
       await flush();
     },
   };

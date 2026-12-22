@@ -56,7 +56,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
-    ttlMs: positive(env.SESSION_TTL_MS, 300_000),
+    ttlMs: positive(env.SESSION_TTL_MS, 120_000),
     hlsCookieTtlSec: positive(env.HLS_COOKIE_TTL_SEC, 14_400),
     secureCookie: parseSecureCookie(env.BOOTLYGA_SECURE_COOKIE),
     corsOrigins,
