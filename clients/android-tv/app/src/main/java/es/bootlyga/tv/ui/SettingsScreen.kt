@@ -102,16 +102,23 @@ fun SettingsScreen(
             }
         }
         ui.status?.let { Text(text = it) }
-        Button(onClick = onTest, enabled = !ui.busy) {
-            Text(if (ui.busy) "Probando…" else "Probar conexión")
-        }
-        if (ui.authMode == ConnectionAuthMode.Pairing) {
-            Button(onClick = onRedeemPairingAndSave, enabled = !ui.busy && ui.pairingCode.length == 6) {
-                Text(if (ui.busy) "Canjeando…" else "Canjear código y guardar")
+        when (ui.authMode) {
+            ConnectionAuthMode.Pairing -> {
+                Button(
+                    onClick = onRedeemPairingAndSave,
+                    enabled = !ui.busy && ui.pairingCode.length == 6,
+                ) {
+                    Text(if (ui.busy) "Canjeando…" else "Canjear código y guardar")
+                }
             }
-        }
-        Button(onClick = onSave, enabled = !ui.busy) {
-            Text("Guardar y continuar")
+            ConnectionAuthMode.Token -> {
+                Button(onClick = onTest, enabled = !ui.busy) {
+                    Text(if (ui.busy) "Probando…" else "Probar conexión")
+                }
+                Button(onClick = onSave, enabled = !ui.busy) {
+                    Text("Guardar y continuar")
+                }
+            }
         }
         if (onBack != null) {
             OutlinedButton(onClick = onBack) {

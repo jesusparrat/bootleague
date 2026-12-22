@@ -1,9 +1,10 @@
 package es.bootlyga.tv.gateway
 
-import java.net.InetAddress
 import java.net.URI
 
 object GatewayUrl {
+    private val IPV4_LITERAL = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+
     fun normalize(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) throw GatewayException("La URL del gateway está vacía.")
@@ -45,20 +46,39 @@ object GatewayUrl {
         if (h == "localhost") return true
         if (h.endsWith(".local")) return true
         if (h.endsWith(".ts.net")) return true
-        val numeric = host.trim().removePrefix("[").removeSuffix("]")
-        val address = runCatching { InetAddress.getByName(numeric) }.getOrNull() ?: return false
-        if (!address.isLoopbackAddress && !address.isSiteLocalAddress) {
-            val bytes = address.address
-            if (bytes.size == 4) {
-                val b0 = bytes[0].toInt() and 0xff
-                val b1 = bytes[1].toInt() and 0xff
-                if (b0 == 10) return true
-                if (b0 == 172 && b1 in 16..31) return true
-                if (b0 == 192 && b1 == 168) return true
-                if (b0 == 100 && b1 in 64..127) return true
-            }
-            return false
+        parseIpv4Octets(h)?.let { return isPrivateOrLoopbackIpv4(it) }
+        if (isPrivateOrLoopbackIpv6(h)) return true
+        return false
+    }
+
+    private fun parseIpv4Octets(host: String): List<Int>? {
+        val match = IPV4_LITERAL.matchEntire(host) ?: return null
+        val octets = match.groupValues.drop(1).map { part ->
+            val value = part.toIntOrNull() ?: return null
+            if (value !in 0..255) return null
+            value
         }
-        return true
+        return octets
+    }
+
+    private fun isPrivateOrLoopbackIpv4(octets: List<Int>): Boolean {
+        val a = octets[0]
+        val b = octets[1]
+        if (a == 127) return true
+        if (a == 10) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 192 && b == 168) return true
+        if (a == 100 && b in 64..127) return true
+        return false
+    }
+
+    private fun isPrivateOrLoopbackIpv6(host: String): Boolean {
+        val stripped = host.trim().removePrefix("[").removeSuffix("]").lowercase()
+        if (stripped == "::1") return true
+        val firstHextet = stripped.split(":").firstOrNull { it.isNotEmpty() } ?: return false
+        val value = firstHextet.toIntOrNull(16) ?: return false
+        if (value in 0xFC00..0xFDFF) return true
+        if (value in 0xFE80..0xFEBF) return true
+        return false
     }
 }

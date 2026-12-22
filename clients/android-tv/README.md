@@ -63,7 +63,7 @@ Además, `GatewayUrl.kt` **solo acepta `http://` en hosts locales o privados**: 
 
 También puedes pegar el token manualmente (misma clave que `BOOTLYGA_TOKEN` en el servidor). No va en la query.
 
-Pulsa **Probar conexión** (`GET /v1/catalog`) antes de guardar si quieres confirmar.
+Con **código de 6 dígitos**, usa solo **Canjear código y guardar** (el código es de un solo uso; no hay «Probar conexión» en ese modo). Con **token manual**, puedes **Probar conexión** (`GET /v1/catalog`) antes de **Guardar y continuar**.
 
 ## Uso con mando
 

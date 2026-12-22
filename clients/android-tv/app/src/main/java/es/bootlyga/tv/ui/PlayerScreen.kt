@@ -53,10 +53,12 @@ import es.bootlyga.tv.ui.theme.PaperDark
 import es.bootlyga.tv.ui.theme.SurfaceDark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 @OptIn(ExperimentalTvMaterial3Api::class, UnstableApi::class)
 @Composable
@@ -81,6 +83,7 @@ fun PlayerScreen(
     var sessionId by remember { mutableStateOf<String?>(null) }
     var playbackId by remember { mutableStateOf<String?>(null) }
     var sessionReleasedOnStop by remember { mutableStateOf(false) }
+    var startPlaybackJob by remember { mutableStateOf<Job?>(null) }
 
     val httpFactory = remember(client) {
         DefaultHttpDataSource.Factory()
@@ -181,6 +184,8 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(active.source.id) {
+        val job = coroutineContext[Job]!!
+        startPlaybackJob = job
         try {
             startPlayback(active.source)
         } catch (error: GatewayException) {
@@ -188,6 +193,10 @@ fun PlayerScreen(
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             handleStartPlaybackError(active.source, error)
+        } finally {
+            if (startPlaybackJob === job) {
+                startPlaybackJob = null
+            }
         }
     }
 
@@ -221,6 +230,8 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
+                    startPlaybackJob?.cancel()
+                    startPlaybackJob = null
                     pollPaused = true
                     exoPlayer.pause()
                     exoPlayer.playWhenReady = false
@@ -231,12 +242,20 @@ fun PlayerScreen(
                     pollPaused = false
                     if (sessionReleasedOnStop && sessionId == null && playbackId == null) {
                         sessionReleasedOnStop = false
-                        scope.launch {
+                        startPlaybackJob?.cancel()
+                        val source = currentActive.source
+                        startPlaybackJob = scope.launch {
                             try {
-                                startPlayback(currentActive.source)
+                                startPlayback(source)
+                            } catch (error: GatewayException) {
+                                handleStartPlaybackError(source, error)
                             } catch (error: Exception) {
                                 if (error is CancellationException) throw error
-                                handleStartPlaybackError(currentActive.source, error)
+                                handleStartPlaybackError(source, error)
+                            } finally {
+                                if (startPlaybackJob === coroutineContext[Job]) {
+                                    startPlaybackJob = null
+                                }
                             }
                         }
                     } else {

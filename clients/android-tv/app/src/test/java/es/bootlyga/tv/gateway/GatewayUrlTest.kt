@@ -41,6 +41,14 @@ class GatewayUrlTest {
     }
 
     @Test
+    fun rechazaDominioPublicoSinDns() {
+        assertEquals(false, GatewayUrl.isCleartextAllowedHost("example.com"))
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("http://example.com:8080")
+        }
+    }
+
+    @Test
     fun aceptaHttpsEnHostPublico() {
         assertEquals("https://example.com:8080", GatewayUrl.normalize("https://example.com:8080/"))
     }

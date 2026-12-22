@@ -71,7 +71,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
 
     private val _connection = MutableStateFlow(
-        ConnectionUi(gatewayUrl = prefs.readGatewayUrl(), token = prefs.readToken()),
+        ConnectionUi(
+            gatewayUrl = prefs.readGatewayUrl(),
+            token = prefs.readToken(),
+            authMode = if (prefs.isConfigured()) {
+                ConnectionAuthMode.Token
+            } else {
+                ConnectionAuthMode.Pairing
+            },
+        ),
     )
     val connection: StateFlow<ConnectionUi> = _connection.asStateFlow()
 
@@ -124,18 +132,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveConnection() {
         val ui = _connection.value
+        if (ui.authMode != ConnectionAuthMode.Token) return
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val tokenResult = withContext(Dispatchers.IO) {
-                runCatching { resolveTokenForSave(ui) }
+                runCatching {
+                    GatewayClient.validateToken(ui.token)
+                    ui.token.trim()
+                }
             }
             if (tokenResult.isFailure) {
                 _connection.value = ui.copy(
                     busy = false,
-                    status = when (ui.authMode) {
-                        ConnectionAuthMode.Pairing -> pairingFailureMessage(tokenResult.exceptionOrNull())
-                        ConnectionAuthMode.Token -> connectionFailureMessage(tokenResult.exceptionOrNull())
-                    },
+                    status = connectionFailureMessage(tokenResult.exceptionOrNull()),
                 )
                 return@launch
             }
@@ -171,13 +180,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testConnection() {
         val ui = _connection.value
+        if (ui.authMode != ConnectionAuthMode.Token) return
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val token = resolveTokenForSave(ui)
-                    GatewayClient.validateToken(token)
-                    val testClient = GatewayClient(ui.gatewayUrl, token)
+                    GatewayClient.validateToken(ui.token)
+                    val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
                     testClient.getCatalog()
                 }
             }
@@ -210,6 +219,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val token = tokenResult.getOrThrow()
+            val verify = withContext(Dispatchers.IO) {
+                runCatching {
+                    val normalized = GatewayUrl.normalize(ui.gatewayUrl)
+                    GatewayClient(normalized, token).getCatalog()
+                }
+            }
+            if (verify.isFailure) {
+                _connection.value = ui.copy(
+                    busy = false,
+                    status = connectionFailureMessage(verify.exceptionOrNull()),
+                )
+                return@launch
+            }
             val savedUi = ui.copy(token = token, authMode = ConnectionAuthMode.Token)
             applySavedConnection(savedUi, token)
         }
@@ -219,16 +241,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = GatewayUrl.normalize(ui.gatewayUrl)
         val client = GatewayClient(normalized, "")
         return client.redeemPairingCode(ui.pairingCode)
-    }
-
-    private suspend fun resolveTokenForSave(ui: ConnectionUi): String {
-        return when (ui.authMode) {
-            ConnectionAuthMode.Token -> {
-                GatewayClient.validateToken(ui.token)
-                ui.token.trim()
-            }
-            ConnectionAuthMode.Pairing -> redeemTokenForPairing(ui)
-        }
     }
 
     private fun applySavedConnection(ui: ConnectionUi, token: String) {
