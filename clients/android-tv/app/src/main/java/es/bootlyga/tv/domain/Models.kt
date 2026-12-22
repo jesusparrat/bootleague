@@ -89,3 +89,13 @@ data class ApiErrorBody(
 data class OpenSessionRequest(
     val aceId: String,
 )
+
+@Serializable
+data class PairingRedeemRequest(
+    val code: String,
+)
+
+@Serializable
+data class PairingRedeemResponse(
+    val token: String,
+)

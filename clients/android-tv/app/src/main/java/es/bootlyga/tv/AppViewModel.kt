@@ -13,6 +13,7 @@ import es.bootlyga.tv.domain.SourceOrdering
 import es.bootlyga.tv.connection.ConnectionInput
 import es.bootlyga.tv.gateway.GatewayClient
 import es.bootlyga.tv.gateway.GatewayException
+import es.bootlyga.tv.gateway.GatewayUrl
 import es.bootlyga.tv.prefs.ConnectionPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,9 +28,16 @@ enum class AppScreen {
     Player,
 }
 
+enum class ConnectionAuthMode {
+    Pairing,
+    Token,
+}
+
 data class ConnectionUi(
     val gatewayUrl: String = "",
     val token: String = "",
+    val pairingCode: String = "",
+    val authMode: ConnectionAuthMode = ConnectionAuthMode.Pairing,
     val status: String? = null,
     val busy: Boolean = false,
 )
@@ -63,7 +71,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
 
     private val _connection = MutableStateFlow(
-        ConnectionUi(gatewayUrl = prefs.readGatewayUrl(), token = prefs.readToken()),
+        ConnectionUi(
+            gatewayUrl = prefs.readGatewayUrl(),
+            token = prefs.readToken(),
+            authMode = if (prefs.isConfigured()) {
+                ConnectionAuthMode.Token
+            } else {
+                ConnectionAuthMode.Pairing
+            },
+        ),
     )
     val connection: StateFlow<ConnectionUi> = _connection.asStateFlow()
 
@@ -105,37 +121,72 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = _connection.value.copy(token = value, status = null)
     }
 
+    fun updatePairingCode(value: String) {
+        val digits = value.filter { it.isDigit() }.take(6)
+        _connection.value = _connection.value.copy(pairingCode = digits, status = null)
+    }
+
+    fun setConnectionAuthMode(mode: ConnectionAuthMode) {
+        _connection.value = _connection.value.copy(authMode = mode, status = null)
+    }
+
     fun saveConnection() {
         val ui = _connection.value
-        val validated = ConnectionInput.validate(ui.gatewayUrl, ui.token)
-        if (validated.isFailure) {
-            val message = when (val error = validated.exceptionOrNull()) {
-                is GatewayException -> error.message
-                else -> error?.message
-            } ?: "No se han podido validar los datos de conexión."
-            _connection.value = ui.copy(status = message)
-            return
+        if (ui.authMode != ConnectionAuthMode.Token) return
+        viewModelScope.launch {
+            _connection.value = ui.copy(busy = true, status = null)
+            val tokenResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    GatewayClient.validateToken(ui.token)
+                    ui.token.trim()
+                }
+            }
+            if (tokenResult.isFailure) {
+                _connection.value = ui.copy(
+                    busy = false,
+                    status = connectionFailureMessage(tokenResult.exceptionOrNull()),
+                )
+                return@launch
+            }
+            applySavedConnection(ui, tokenResult.getOrThrow())
         }
-        val saved = validated.getOrThrow()
-        prefs.save(saved.gatewayUrl, saved.token)
-        _connection.value = ui.copy(
-            gatewayUrl = saved.gatewayUrl,
-            token = saved.token,
-            status = "Guardado en este dispositivo.",
-        )
-        rebuildClient()
-        _screen.value = AppScreen.Home
-        reloadHome()
+    }
+
+    private fun connectionFailureMessage(error: Throwable?): String {
+        if (error is GatewayException) return error.message ?: "No se ha podido conectar."
+        return error?.message ?: "No se ha podido conectar."
+    }
+
+    private fun pairingFailureMessage(error: Throwable?): String {
+        if (error is GatewayException) {
+            return when (error.statusCode) {
+                401 -> "El código ha caducado o la sesión de emparejamiento no es válida."
+                429 -> "Demasiados intentos. Espera un momento antes de volver a probar."
+                400 -> pairingCodeErrorDetail(error.message)
+                else -> error.message ?: "No se ha podido canjear el código."
+            }
+        }
+        return error?.message ?: "No se ha podido canjear el código."
+    }
+
+    private fun pairingCodeErrorDetail(apiError: String?): String {
+        return when (apiError) {
+            "invalid_code" -> "Código incorrecto. Comprueba los 6 dígitos."
+            "pairing_invalid_or_expired" -> "El código ha caducado o la sesión de emparejamiento no es válida."
+            "too_many_attempts" -> "Demasiados intentos. Espera un momento antes de volver a probar."
+            else -> apiError ?: "Código incorrecto."
+        }
     }
 
     fun testConnection() {
         val ui = _connection.value
+        if (ui.authMode != ConnectionAuthMode.Token) return
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     GatewayClient.validateToken(ui.token)
-                    val testClient = GatewayClient(ui.gatewayUrl, ui.token)
+                    val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
                     testClient.getCatalog()
                 }
             }
@@ -143,12 +194,76 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 busy = false,
                 status = result.fold(
                     onSuccess = { catalog -> "Conexión correcta, ${catalog.channels.size} canales." },
-                    onFailure = { error ->
-                        if (error is GatewayException) error.message else "No se ha podido conectar."
-                    },
+                    onFailure = { error -> connectionFailureMessage(error) },
                 ),
             )
         }
+    }
+
+    fun redeemPairingAndSave() {
+        val ui = _connection.value
+        viewModelScope.launch {
+            _connection.value = ui.copy(busy = true, status = null)
+            val redeem = withContext(Dispatchers.IO) {
+                runCatching { redeemTokenForPairing(ui) }
+            }
+            val tokenResult = redeem.fold(
+                onSuccess = { token -> Result.success(token) },
+                onFailure = { error -> Result.failure(error) },
+            )
+            if (tokenResult.isFailure) {
+                _connection.value = ui.copy(
+                    busy = false,
+                    status = pairingFailureMessage(tokenResult.exceptionOrNull()),
+                )
+                return@launch
+            }
+            val token = tokenResult.getOrThrow()
+            val verify = withContext(Dispatchers.IO) {
+                runCatching {
+                    val normalized = GatewayUrl.normalize(ui.gatewayUrl)
+                    GatewayClient(normalized, token).getCatalog()
+                }
+            }
+            if (verify.isFailure) {
+                _connection.value = ui.copy(
+                    busy = false,
+                    status = connectionFailureMessage(verify.exceptionOrNull()),
+                )
+                return@launch
+            }
+            val savedUi = ui.copy(token = token, authMode = ConnectionAuthMode.Token)
+            applySavedConnection(savedUi, token)
+        }
+    }
+
+    private suspend fun redeemTokenForPairing(ui: ConnectionUi): String {
+        val normalized = GatewayUrl.normalize(ui.gatewayUrl)
+        val client = GatewayClient(normalized, "")
+        return client.redeemPairingCode(ui.pairingCode)
+    }
+
+    private fun applySavedConnection(ui: ConnectionUi, token: String) {
+        val validated = ConnectionInput.validate(ui.gatewayUrl, token)
+        if (validated.isFailure) {
+            val message = when (val error = validated.exceptionOrNull()) {
+                is GatewayException -> error.message
+                else -> error?.message
+            } ?: "No se han podido validar los datos de conexión."
+            _connection.value = ui.copy(busy = false, status = message)
+            return
+        }
+        val saved = validated.getOrThrow()
+        prefs.save(saved.gatewayUrl, saved.token)
+        _connection.value = ui.copy(
+            gatewayUrl = saved.gatewayUrl,
+            token = saved.token,
+            busy = false,
+            status = "Guardado en este dispositivo.",
+        )
+        rebuildClient()
+        _screen.value = AppScreen.Home
+        reloadHome()
     }
 
     fun selectHomeTab(tab: HomeTab) {

@@ -31,8 +31,11 @@ class MainActivity : ComponentActivity() {
                         ui = connection,
                         onGatewayChange = viewModel::updateGatewayUrl,
                         onTokenChange = viewModel::updateToken,
+                        onPairingCodeChange = viewModel::updatePairingCode,
+                        onAuthModeChange = viewModel::setConnectionAuthMode,
                         onTest = viewModel::testConnection,
                         onSave = viewModel::saveConnection,
+                        onRedeemPairingAndSave = viewModel::redeemPairingAndSave,
                         onBack = if (viewModel.hasSavedConnection()) viewModel::backFromSettings else null,
                     )
                     AppScreen.Home -> HomeScreen(
