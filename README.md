@@ -7,20 +7,20 @@ No hay listas de canales ni identificadores en este repositorio. No se redistrib
 ## Piezas
 
 ```
-navegador (PWA, hls.js)
+navegador (PWA, hls.js / HLS nativo en iPhone y Safari)
         |
-        | mismo origen, clave en Authorization
+        | mismo origen, clave en Authorization (y cookie HttpOnly en /v1/hls/)
         v
-gateway  ----proxy HLS, sesiones, parada---->  motor
-                                                (mock en CI, imagen oficial en casa)
+gateway  ----proxy HLS confinado, sesiones, salud, agenda---->  motor
+                                                                (mock en CI, imagen oficial en casa)
 ```
 
 | Ruta | Qué es |
 |---|---|
-| `packages/domain` | Catálogo, hora de Madrid, parser m3u, foco de mando. Lo compartirán Tauri y Android TV. |
-| `packages/gateway` | API, proxy, auth, CORS, salud. |
-| `packages/mock-engine` | Motor HTTP de mentira, con barras de color, para pruebas y para la pila por defecto. |
-| `apps/web` | PWA. |
+| `packages/domain` | Catálogo, tipos HTTP compartidos, mutaciones puras, hora de Madrid, parser m3u, emparejamiento de agenda y foco de mando. Lo compartirán Tauri y Android TV. |
+| `packages/gateway` | API HTTP, proxy HLS confinado por sesión, auth, CORS, CRUD de canales/fuentes, salud real con debounce/cooldown, agenda y copia `.bak`. |
+| `packages/mock-engine` | Motor HTTP de mentira, con barras de color y fallos inyectables opt-in, para pruebas, soak y la pila por defecto. |
+| `apps/web` | PWA modular con recuperación `hls.js`, watchdog nativo iOS, failover automático, editor de canales/fuentes y pestaña de Agenda. |
 | `clients/desktop` | Hueco para Tauri y libmpv. |
 | `clients/android-tv` | Hueco para el mando en el televisor. |
 | `compose.yaml` | Gateway y motor simulado. El puerto del gateway solo escucha en `127.0.0.1`. El motor no publica puertos. |
@@ -32,7 +32,7 @@ El simulador es la pila por defecto porque el binario oficial es de código cerr
 
 ```bash
 cp .env.example .env
-# cambia BOOTLYGA_TOKEN. El valor de ejemplo se rechaza.
+# cambia BOOTLYGA_TOKEN. El valor de ejemplo se rechaza en producción.
 docker compose up --build
 ```
 
@@ -49,7 +49,9 @@ npm run dev:web
 
 La web de desarrollo está en `http://127.0.0.1:5173` y el proxy de Vite apunta al gateway.
 
-## Motor real
+## Motor real en PC e iPhone (LAN y Tailscale)
+
+Arranca la pila real con el motor Acestream en Docker:
 
 ```bash
 docker compose -f compose.yaml -f compose.engine.yaml up --build
@@ -59,37 +61,67 @@ docker compose -f compose.yaml -f compose.engine.yaml up --build
 
 La imagen es linux/amd64. Un mini PC N100 entra. ARM no.
 
-## Fuera de casa
+### Cómo probar en PC e iPhone
 
-Tailscale en el PC, sin Funnel y sin abrir puertos al router. Desde el móvil, en la tailnet, se abre `http://<ip-o-nombre-tailscale>:8080` solo si publicas el puerto en esa interfaz. Por defecto Compose ata el gateway a localhost. Para la tailnet, cambia el bind a la IP de Tailscale o usa `tailscale serve --bg 8080`, que queda dentro de la red de Tailscale.
-
-No uses `tailscale funnel`.
+- **En el propio PC:** abre `http://127.0.0.1:8080` en Chrome, Edge, Firefox o Safari. En `compose.yaml`, `BOOTLYGA_SECURE_COOKIE` viene en `auto` (detecta HTTP local sin `Secure` y HTTPS con `Secure`).
+- **En iPhone y otros dispositivos por Tailscale (recomendado):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Accede desde el iPhone a `https://<nombre-maquina>.<tailnet>.ts.net` (HTTPS dentro de la tailnet). `tailscale serve` envía `X-Forwarded-Proto: https`, lo que activa el flag `Secure` en la cookie `bootlyga_hls` automáticamente (puedes forzar `BOOTLYGA_SECURE_COOKIE=true` en `.env`). No uses `tailscale funnel`.
+- **En iPhone por LAN sin HTTPS:** si publicas el puerto en la IP local del PC en un override local (sin commitear), mantén `BOOTLYGA_SECURE_COOKIE=auto` (o `false` solo en LAN privada) para que Safari envíe la cookie `HttpOnly` sobre HTTP local.
 
 Los puertos P2P del motor (8621) no se publican. El motor sale a buscar pares. Publicarlos en la LAN puede ayudar más adelante. No es el ajuste de esta versión.
 
 ## Clave y CORS
 
-La clave va en `Authorization: Bearer`. Si llega en la query (`token`, `access_token`, `api_key`) la respuesta es 400, aunque la cabecera sea correcta. Así no acaba en historiales ni en registros de un proxy.
+La clave va en `Authorization: Bearer`. Si llega en la query (`token`, `access_token`, `api_key`, `apikey`) la respuesta es `400`, aunque la cabecera sea correcta. Así no acaba en historiales ni en registros de un proxy.
 
-La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite además una cookie `HttpOnly` firmada (`bootlyga_hls`, `SameSite=Lax`, `Path=/v1/hls/`) que solo autoriza lecturas `GET /v1/hls/...` y nunca los endpoints de catálogo, estadísticas o gestión. El flag `Secure` se controla con `BOOTLYGA_SECURE_COOKIE=auto|true|false` (`auto` por defecto, detectando HTTPS y `X-Forwarded-Proto: https` de `tailscale serve`). La clave nunca viaja en la URL.
+La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite una cookie `HttpOnly` firmada (`bootlyga_hls`, `SameSite=Lax`, `Path=/v1/hls/`), y `GET /v1/sessions/:sessionId/stat` la renueva de forma deslizante para soportar emisiones de más de 4 horas. La cookie solo autoriza lecturas `GET /v1/hls/:sessionId/...` sobre rutas reescritas pertenecientes a esa sesión activa (conjuntos LRU acotados por sesión) y nunca abre endpoints de catálogo, estadísticas, agenda o gestión.
 
-CORS no lleva `*`. Si `BOOTLYGA_CORS_ORIGINS` está vacío, no se envía `Access-Control-Allow-Origin`. La PWA se sirve desde el propio gateway y no lo necesita. Un `*` en la variable impide arrancar.
+CORS no lleva `*`. Si `BOOTLYGA_CORS_ORIGINS` está vacío, no se envía `Access-Control-Allow-Origin`. Cuando un origen está permitido explícitamente, se incluye `Access-Control-Allow-Credentials: true`. Un `*` en la variable impide arrancar.
 
-## Sesiones
+## Sesiones y resiliencia
 
-Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/...`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión. El último que suelta el canal, o el silencio durante `SESSION_TTL_MS` (5 minutos), llama a `command_url?method=stop`.
+Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/:sessionId/index.m3u8`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión por fan-out. El último espectador que suelta el canal, o el silencio durante `SESSION_TTL_MS` (5 minutos), llama a `command_url?method=stop`.
 
-Límites: 5 sesiones y 10 espectadores por sesión.
+Límites por defecto: 5 sesiones P2P simultáneas (`MAX_P2P_SESSIONS`) y 10 espectadores por sesión (`MAX_VIEWERS_PER_SESSION`). Las sesiones usan locks por `aceId` y `touch()` síncrono sin lock global para que un arranque lento no corte la reproducción de otros canales.
 
-Si el manifiesto todavía no trae `#EXTM3U`, el gateway responde 503 con `Retry-After` y hls.js reintenta. Es la espera a los pares, sin devolver un flujo a medias.
+Si el manifiesto o un segmento todavía no están listos (o el motor supera el timeout de lectura), el gateway responde `503` con `Retry-After: 1`. En la PWA, `hls.js` aplica recuperación acotada ante errores fatales de red y media (con reseteo tras 60 s de reproducción estable), el modo nativo de iOS incluye precalentamiento y watchdog con recarga única, y si una fuente falla definitivamente el reproductor conmuta automáticamente a la siguiente fuente disponible del canal.
 
-## Catálogo
+## API del gateway
 
-`data/catalog.json` (no se versiona) guarda canales, fuentes y una lista de eventos vacía. El ejemplo está en `data/catalog.example.json`.
+Salvo `/health*` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootlyga_hls`).
 
-Un evento, cuando exista la agenda, lleva `startsAt` en UTC. Si la fuente no trae hora, `timeKnown` es falso y `startsAt` es una fecha `YYYY-MM-DD`: no se inventa la medianoche. La pantalla usará `Europe/Madrid`.
+| Método y ruta | Función |
+|---|---|
+| `GET /health/live`, `/health`, `/health/ready` | Estado del proceso y del motor (sin exponer `aceId` ni estadísticas). |
+| `GET /v1/stats` | Sesiones activas, espectadores y TTL restante. |
+| `POST /v1/sessions` | Abre o reutiliza sesión para `aceId` (`201`) y emite la cookie `bootlyga_hls`. |
+| `GET /v1/sessions/:sessionId/stat` | Telemetría real del motor (`status`, `peers`, `progress`, `speedDown`) y renovación deslizante de la cookie HLS. |
+| `DELETE /v1/sessions/:sessionId/viewers/:playbackId` | Libera un espectador (sin body); si era el último, para la sesión en el motor. |
+| `DELETE /v1/sessions/:sessionId` | Parada forzada inmediata de toda la sesión. |
+| `DELETE /v1/hls/auth` | Revoca la cookie `bootlyga_hls` (`Max-Age=0`). |
+| `GET /v1/hls/:sessionId/index.m3u8` | Proxy y reescritura del manifiesto hacia rutas internas del gateway. |
+| `GET /v1/hls/:sessionId/media?path=...` | Proxy de sub-playlists y segmentos (con soporte `Range`/`206`), confinado a las rutas reescritas de esa sesión (`403` en cualquier otra ruta). |
+| `GET /v1/catalog` | Devuelve el catálogo completo (`channels`, `sources`, `events`). |
+| `POST /v1/channels` | Crea un canal y su fuente (`201`). |
+| `PATCH /v1/channels/:channelId` | Edita nombre, grupo, emisora, alias y deportes del canal. |
+| `DELETE /v1/channels/:channelId` | Borra un canal y sus fuentes conservando los eventos. |
+| `POST /v1/channels/:channelId/sources` | Añade una fuente adicional a un canal (`201`). |
+| `PUT /v1/channels/:channelId/sources/order` | Reordena atómicamente las prioridades de las fuentes de un canal. |
+| `PATCH /v1/sources/:sourceId` | Edita etiqueta, calidad o prioridad de una fuente. |
+| `DELETE /v1/sources/:sourceId` | Borra una fuente individual (`409` si es la última fuente del canal). |
+| `POST /v1/sources/:sourceId/health` | Registra salud real (`ok: boolean`) con persistencia agrupada por debounce y cooldown ante fallos encadenados. |
+| `POST /v1/import/m3u` | Importa un texto m3u aceptando solo `acestream://` con 40 hexadecimales. |
+| `GET /v1/events` | Lista eventos de la agenda con filtros opcionales `from`, `to` y `sport`. |
+| `POST /v1/events` | Crea un evento en la agenda (`201`). |
+| `POST /v1/events/import` | Sustituye de forma idempotente los eventos de una `source` sin tocar canales ni fuentes. |
+| `DELETE /v1/events/:eventId` | Borra un evento de la agenda. |
 
-También se puede pegar un m3u propio. Solo entran líneas `acestream://` con 40 hexadecimales. El resto se cuenta como omitido.
+## Catálogo, salud real y agenda
+
+`data/catalog.json` (no se versiona) guarda canales, fuentes y eventos. El ejemplo está en `data/catalog.example.json`. Antes de sobrescribir un catálogo válido se guarda una copia atómica `catalog.json.bak`, y si el archivo principal aparece corrupto al arrancar se recupera automáticamente desde `.bak`.
+
+Cada fuente guarda su salud observada (`checks`, `ok`, `lastOkAt`), alimentada tanto al abrir sesión en el motor como por reportes de reproducción de la PWA, sin inventar porcentajes. Desde la interfaz se pueden editar canales, añadir/reordenar/borrar fuentes, importar listas m3u y gestionar la pestaña de Agenda.
+
+Los eventos de agenda guardan `startsAt` en UTC (o fecha `YYYY-MM-DD` con `timeKnown: false` cuando la hora está por confirmar) y se muestran siempre en `Europe/Madrid`. La vista de Agenda empareja cada evento con los canales del usuario por emisora y deporte para lanzar el directo en un clic.
 
 ## Comprobaciones
 
@@ -97,9 +129,13 @@ También se puede pegar un m3u propio. Solo entran líneas `acestream://` con 40
 make check
 ```
 
-Encadena typecheck, lint, tests, build, integración (`scripts/smoke.mjs`) y extremo a extremo con Playwright (reproducción y accesibilidad con axe). La pila de integración sube con Docker Compose; si el motor no alcanza al gateway en la red del contenedor, el script prueba la misma ruta en el host.
+Encadena `typecheck`, `lint`, tests unitarios e integración (`npm test`), `build`, integración HTTP (`scripts/smoke.mjs`) y extremo a extremo con Playwright (reproducción, CRUD de canales/fuentes, Agenda y accesibilidad con axe en claro, oscuro y móvil 390 px). La pila de integración sube con Docker Compose; si Docker no alcanza la red del contenedor, el script prueba la misma ruta en el host.
 
-Los tests de `packages/gateway/test/load.test.ts` cubren el issue de carga de iptv-player: cinco cambios de canal seguidos, dos espectadores en el mismo canal, tres canales a la vez y la caducidad por inactividad. Corren contra el simulador.
+Comprobaciones adicionales:
+
+- Tests unitarios de la PWA: `npm test -w @bootlyga/web`
+- Tests de carga y concurrencia en proceso: `packages/gateway/test/load.test.ts`
+- Job `resilience` en CI (`.github/workflows/ci.yml`): ejecuta los tests de fallos de `packages/mock-engine`, el soak contra el motor simulado (`node --import tsx scripts/soak.mjs`) y la validación de `docker compose -f compose.yaml -f compose.engine.yaml config`.
 
 ## Decisiones
 
