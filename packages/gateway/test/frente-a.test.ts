@@ -292,7 +292,7 @@ describe("salud real de fuentes con debounce y cooldown", () => {
       },
       async stop() {},
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");

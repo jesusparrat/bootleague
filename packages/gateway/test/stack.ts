@@ -65,7 +65,13 @@ export async function openSession(base: string, aceId: string) {
     headers: headers({ "content-type": "application/json" }),
     body: JSON.stringify({ aceId }),
   });
-  const body = await response.json() as { sessionId: string; playbackId: string; manifestUrl: string; error?: string };
+  const body = await response.json() as {
+    sessionId: string;
+    playbackId: string;
+    manifestUrl: string;
+    error?: string;
+    code?: string;
+  };
   return { response, body };
 }
 
