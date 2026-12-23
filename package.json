@@ -21,6 +21,7 @@
     "dev:gateway": "tsx packages/gateway/src/index.ts",
     "dev:web": "npm run dev -w @bootlyga/web",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:live": "node scripts/smoke-live.mjs",
     "stack": "docker compose up --build"
   },
   "devDependencies": {
