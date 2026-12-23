@@ -29,11 +29,15 @@ Object.defineProperty(globalThis, "document", {
 });
 
 const {
+  applyPalette,
   applyStoredTheme,
   DARK_BG,
   LIGHT_BG,
+  normalizePalette,
   normalizeTheme,
+  resolvedPalette,
   resolvedTheme,
+  THEME_PALETTES,
   themeColor,
   themeLabel,
   toggleStoredTheme,
@@ -61,29 +65,42 @@ describe("tema oscuro por defecto", () => {
     htmlEl.dataset = {};
     applyStoredTheme();
     assert.equal(htmlEl.dataset.theme, "dark");
+    assert.equal(htmlEl.dataset.palette, "noche-britanica");
     assert.equal(resolvedTheme(), "dark");
     assert.equal(themeButton.textContent, "Pasar a claro");
     assert.equal(themeMeta.content, DARK_BG);
   });
 
-  it("toggleStoredTheme alterna a claro, persiste y vuelve a oscuro", () => {
+  it("toggleStoredTheme alterna a claro, persiste y vuelve al último oscuro elegido", () => {
     store.clear();
     htmlEl.dataset = {};
     applyStoredTheme();
 
+    assert.equal(THEME_PALETTES.length, 6);
+    assert.equal(normalizePalette("desconocido"), "noche-britanica");
+
+    applyPalette("foco-estadio");
+    assert.equal(resolvedPalette(), "foco-estadio");
+    assert.equal(resolvedTheme(), "dark");
+    assert.equal(themeMeta.content, "#0D0E10");
+
     toggleStoredTheme();
     assert.equal(htmlEl.dataset.theme, "light");
+    assert.equal(htmlEl.dataset.palette, "dia-de-grada");
     assert.equal(store.get("bootlyga.theme"), "light");
+    assert.equal(store.get("bootlyga.palette"), "dia-de-grada");
     assert.equal(themeButton.textContent, "Pasar a oscuro");
     assert.equal(themeMeta.content, LIGHT_BG);
 
     applyStoredTheme();
     assert.equal(resolvedTheme(), "light");
+    assert.equal(resolvedPalette(), "dia-de-grada");
 
     toggleStoredTheme();
     assert.equal(htmlEl.dataset.theme, "dark");
+    assert.equal(htmlEl.dataset.palette, "foco-estadio");
     assert.equal(store.get("bootlyga.theme"), "dark");
     assert.equal(themeButton.textContent, "Pasar a claro");
-    assert.equal(themeMeta.content, DARK_BG);
+    assert.equal(themeMeta.content, "#0D0E10");
   });
 });

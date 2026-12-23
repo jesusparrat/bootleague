@@ -1,12 +1,14 @@
-import type { AgendaEvent, Catalog, Channel, Source, Sport } from "@bootlyga/domain";
+import type { AgendaEvent, Catalog, Channel, Section, Source, Sport } from "@bootlyga/domain";
 import type { Api } from "./api.ts";
 import type { Player, PlayerState } from "./player.ts";
 
 export type DeskTab = "channels" | "agenda";
+export type SectionFilter = "all" | Section;
 
 export type AppState = {
   catalog: Catalog;
   query: string;
+  section: SectionFilter;
   group: string;
   activeDeskTab: DeskTab;
   editingChannelId: string | null;
@@ -33,6 +35,7 @@ export function createAppState(): AppState {
   return {
     catalog: { version: 1, channels: [], sources: [], events: [] },
     query: "",
+    section: "all",
     group: "Todos",
     activeDeskTab: "channels",
     editingChannelId: null,

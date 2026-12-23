@@ -58,6 +58,36 @@ export function formatSourceChipLabel(
   ].filter(Boolean).join(" · ");
 }
 
+export type SignalSegment = "ok" | "fail" | "unchecked";
+
+/**
+ * Calcula 8 segmentos honestos: solo ilumina checks reales (1/1 pinta 1 segmento, no 8/8).
+ */
+export function signalBarSegments(health: SourceHealth): SignalSegment[] {
+  const checks = Math.max(0, Math.floor(health.checks));
+  const ok = Math.max(0, Math.min(Math.floor(health.ok), checks));
+  const out: SignalSegment[] = [];
+  if (checks <= 8) {
+    for (let i = 0; i < 8; i += 1) {
+      if (i < ok) out.push("ok");
+      else if (i < checks) out.push("fail");
+      else out.push("unchecked");
+    }
+    return out;
+  }
+  const okCount = Math.round((ok / checks) * 8);
+  for (let i = 0; i < 8; i += 1) {
+    out.push(i < okCount ? "ok" : "fail");
+  }
+  return out;
+}
+
+/** Formatea un índice 1-based como dial numérico de dos dígitos (01, 02...). */
+export function formatDial(index: number): string {
+  const value = Math.max(1, Math.floor(index) + 1);
+  return String(value).padStart(2, "0");
+}
+
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^(\d{2}):(\d{2})$/;
 

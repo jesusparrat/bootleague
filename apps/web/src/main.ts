@@ -28,7 +28,7 @@ import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
-import { applyStoredTheme, toggleStoredTheme } from "./theme.ts";
+import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 
 const state = createAppState();
 
@@ -121,6 +121,7 @@ function syncAgendaTab() {
 }
 
 applyStoredTheme();
+renderThemeSwatches();
 startClock();
 startEngineBadgeRefresh();
 syncFullscreenButton();

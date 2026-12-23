@@ -1,6 +1,6 @@
-import { groupCounts } from "@bootlyga/domain";
-import { formatSourceHealth } from "./agenda-helpers.ts";
-import type { AppState } from "./app-state.ts";
+import { channelSection, groupCounts, sourceHealthTier, type Section } from "@bootlyga/domain";
+import { formatDial, formatSourceHealth, signalBarSegments } from "./agenda-helpers.ts";
+import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 
@@ -10,16 +10,74 @@ export type ChannelListActions = {
   onRemoveChannel(id: string): void;
 };
 
+const SECTION_LABELS: Record<Section, string> = {
+  sports: "Deportes",
+  tdt: "TDT",
+  fast: "FAST",
+  other: "Otros",
+};
+
+function renderSectionBar(state: AppState, actions: ChannelListActions): void {
+  const existing = document.querySelector<HTMLElement>("#sections-bar");
+  const counts = new Map<Section, number>();
+  for (const channel of state.catalog.channels) {
+    const sec = channelSection(channel);
+    counts.set(sec, (counts.get(sec) ?? 0) + 1);
+  }
+  const showBar = counts.size > 1;
+  let bar = existing;
+  if (!showBar) {
+    if (bar) bar.hidden = true;
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "sections-bar";
+    bar.className = "sections-bar";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Secciones");
+    dom.groups.before(bar);
+  }
+  bar.hidden = false;
+  bar.replaceChildren();
+  const options: { id: SectionFilter; label: string; count: number }[] = [
+    { id: "all", label: "Todo", count: state.catalog.channels.length },
+  ];
+  for (const sec of ["sports", "tdt", "fast", "other"] as const) {
+    const n = counts.get(sec) ?? 0;
+    if (n > 0) options.push({ id: sec, label: SECTION_LABELS[sec], count: n });
+  }
+  for (const option of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "section-tab";
+    btn.setAttribute("aria-pressed", state.section === option.id ? "true" : "false");
+    btn.textContent = `${option.label} ${option.count}`;
+    btn.addEventListener("click", () => {
+      state.section = option.id;
+      state.group = "Todos";
+      renderList(state, actions);
+    });
+    bar.append(btn);
+  }
+}
+
 export function renderList(state: AppState, actions: ChannelListActions): void {
   const visible = visibleChannels(state);
-  const names = groupCounts(state.catalog.channels);
+  const scopedChannels = state.section === "all"
+    ? state.catalog.channels
+    : state.catalog.channels.filter((ch) => channelSection(ch) === state.section);
+  const names = groupCounts(scopedChannels);
+
   if (state.activeDeskTab === "channels") {
     dom.deskTitle.textContent = "Canales";
     dom.channelCount.textContent = `${visible.length} de ${state.catalog.channels.length}`;
   }
 
+  renderSectionBar(state, actions);
+
   dom.groups.replaceChildren();
-  const all = chip("Todos", state.catalog.channels.length, state.group === "Todos");
+  const all = chip("Todos", scopedChannels.length, state.group === "Todos");
   all.addEventListener("click", () => {
     state.group = "Todos";
     renderList(state, actions);
@@ -42,31 +100,85 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     : "Ningún canal coincide con la búsqueda.";
   dom.catalogError.hidden = true;
 
-  for (const item of visible) {
+  visible.forEach((item, index) => {
     const row = document.createElement("li");
     row.className = item.channel.id === state.activeChannelId ? "channel is-on" : "channel";
 
     const play = document.createElement("button");
     play.type = "button";
     play.className = "channel-play";
+
+    const dial = document.createElement("span");
+    dial.className = "channel-dial";
+    dial.textContent = formatDial(index);
+
+    const textWrap = document.createElement("span");
+    textWrap.className = "channel-text";
+    const nameRow = document.createElement("span");
+    nameRow.className = "channel-name-row";
+
+    if (item.channel.logoUrl) {
+      const logo = document.createElement("img");
+      logo.className = "channel-logo";
+      logo.src = item.channel.logoUrl;
+      logo.alt = "";
+      logo.loading = "lazy";
+      logo.referrerPolicy = "no-referrer";
+      logo.addEventListener("error", () => logo.remove(), { once: true });
+      nameRow.append(logo);
+    }
+
     const name = document.createElement("span");
     name.className = "channel-name";
     name.textContent = item.channel.name;
+    nameRow.append(name);
+
     const meta = document.createElement("span");
     meta.className = "channel-meta";
     const sourceLabel = item.sources.length > 1 ? `${item.sources.length} fuentes` : null;
-    const healthLabel = formatSourceHealth(item.primary.health, true) || null;
-    meta.textContent = [item.primary.quality, item.channel.group, sourceLabel, healthLabel]
-      .filter(Boolean)
-      .join(" · ");
-    play.append(name, meta);
+    const hlsLabel = item.primary.kind === "hls" ? "HLS" : null;
+    const metaText = [item.channel.group, sourceLabel, hlsLabel].filter(Boolean).join(" · ");
+    meta.textContent = metaText;
+
+    textWrap.append(nameRow, meta);
+
+    const right = document.createElement("span");
+    right.className = "channel-signal";
+    const tier = sourceHealthTier(item.primary);
+
+    const topRight = document.createElement("span");
+    topRight.className = "channel-signal-top";
+    if (item.primary.quality) {
+      const qual = document.createElement("span");
+      qual.className = "quality-pill";
+      qual.textContent = item.primary.quality;
+      topRight.append(qual);
+    }
+    const bar = document.createElement("span");
+    bar.className = "signal-bars";
+    bar.dataset.tier = tier;
+    bar.setAttribute("aria-hidden", "true");
+    for (const seg of signalBarSegments(item.primary.health)) {
+      const i = document.createElement("i");
+      i.dataset.state = seg;
+      bar.append(i);
+    }
+    topRight.append(bar);
+
+    const healthText = document.createElement("span");
+    healthText.className = "channel-health-num";
+    healthText.dataset.tier = tier;
+    healthText.textContent = formatSourceHealth(item.primary.health, false);
+    right.append(topRight, healthText);
+
+    play.append(dial, textWrap, right);
     play.addEventListener("click", () => {
       actions.onPlayChannel(item.channel.id, item.primary.id);
     });
 
     row.append(play);
     dom.channels.append(row);
-  }
+  });
 
   renderManageChannels(state, actions);
 }

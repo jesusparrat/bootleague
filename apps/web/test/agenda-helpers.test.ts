@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  formatDial,
   formatSourceChipLabel,
   formatSourceHealth,
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,
   parseCsvList,
+  signalBarSegments,
   sourceHealthTierLabel,
   sportLabel,
 } from "../src/agenda-helpers.ts";
@@ -87,5 +89,27 @@ describe("helpers de agenda y salud", () => {
       ),
       "Fuente 3 · Fallback · Backup · 0/2 ok",
     );
+  });
+
+  it("calcula barras de señal honestas y diales de dos dígitos", () => {
+    assert.deepEqual(
+      signalBarSegments({ checks: 0, ok: 0, lastOkAt: null }),
+      ["unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked"],
+    );
+    assert.deepEqual(
+      signalBarSegments({ checks: 1, ok: 1, lastOkAt: "2026-12-23T12:00:00.000Z" }),
+      ["ok", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked"],
+    );
+    assert.deepEqual(
+      signalBarSegments({ checks: 2, ok: 0, lastOkAt: null }),
+      ["fail", "fail", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked", "unchecked"],
+    );
+    assert.deepEqual(
+      signalBarSegments({ checks: 10, ok: 5, lastOkAt: "2026-12-23T12:00:00.000Z" }),
+      ["ok", "ok", "ok", "ok", "fail", "fail", "fail", "fail"],
+    );
+    assert.equal(formatDial(0), "01");
+    assert.equal(formatDial(8), "09");
+    assert.equal(formatDial(9), "10");
   });
 });

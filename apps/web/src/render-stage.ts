@@ -1,5 +1,5 @@
-import { sourceHealthTier, type SourceHealth } from "@bootlyga/domain";
-import { formatSourceChipLabel } from "./agenda-helpers.ts";
+import { sourceHealthTier, type Source, type SourceHealth } from "@bootlyga/domain";
+import { formatSourceHealth, sourceHealthTierLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
@@ -8,6 +8,16 @@ import { formatTelemetry } from "./format-telemetry.ts";
 export type StageActions = {
   onPickSource(channelId: string, sourceId: string): void;
 };
+
+function updateStagePeers(text: string | null): void {
+  if (text) {
+    dom.stagePeers.textContent = text;
+    dom.stagePeers.hidden = false;
+  } else {
+    dom.stagePeers.textContent = "";
+    dom.stagePeers.hidden = true;
+  }
+}
 
 export function renderStage(state: AppState, actions: StageActions): void {
   const selection = activeSelection(state);
@@ -18,9 +28,11 @@ export function renderStage(state: AppState, actions: StageActions): void {
   dom.stopButton.disabled = !selection || phase === "idle";
   dom.stageOverlay.dataset.phase = phase;
   dom.stageOverlay.hidden = phase === "playing";
+  dom.stageKicker.dataset.phase = phase;
 
   if (!selection) {
     dom.stageKicker.textContent = hasChannels ? "En espera" : "Sin canales";
+    updateStagePeers(null);
     dom.stageTitle.textContent = hasChannels ? "Elige un canal" : "Añade tus canales";
     dom.stageStatus.textContent = "";
 
@@ -40,6 +52,9 @@ export function renderStage(state: AppState, actions: StageActions): void {
   const { channel, source, sources } = selection;
   const sourceIndex = sources.findIndex((item) => item.id === source.id);
   const sourceTag = sources.length > 1 ? `Fuente ${sourceIndex + 1} de ${sources.length}` : "Fuente única";
+  const peersText = state.playerState.telemetry && state.playerState.telemetry.peers !== null
+    ? `${state.playerState.telemetry.peers} ${state.playerState.telemetry.peers === 1 ? "par" : "pares"}`
+    : null;
 
   dom.stageTitle.textContent = channel.name;
   dom.overlaySettings.hidden = true;
@@ -47,6 +62,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
 
   if (phase === "connecting") {
     dom.stageKicker.textContent = "Buscando pares";
+    updateStagePeers(peersText);
     const statusText = telemetryLine ? `${sourceTag} · ${telemetryLine}` : `${sourceTag} · ${state.playerState.message}`;
     dom.stageStatus.textContent = statusText;
     dom.overlayKicker.textContent = "Buscando pares";
@@ -56,6 +72,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "ready") {
     dom.stageKicker.textContent = "Señal lista";
+    updateStagePeers(null);
     dom.stageStatus.textContent = telemetryLine
       ? `${sourceTag} · ${telemetryLine}`
       : `${sourceTag} · ${state.playerState.message || "Pulsa para reproducir."}`;
@@ -67,6 +84,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "playing") {
     dom.stageKicker.textContent = "En directo";
+    updateStagePeers(peersText);
     dom.stageStatus.textContent = telemetryLine
       ? `${sourceTag} · ${telemetryLine}`
       : `${sourceTag} · ${state.playerState.message || "Señal en marcha."}`;
@@ -74,6 +92,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = true;
   } else if (phase === "error") {
     dom.stageKicker.textContent = "Error";
+    updateStagePeers(null);
     dom.stageStatus.textContent = telemetryLine ? `${state.playerState.message} (${telemetryLine})` : state.playerState.message;
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
@@ -82,6 +101,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else {
     dom.stageKicker.textContent = "En espera";
+    updateStagePeers(null);
     dom.stageStatus.textContent = "";
     dom.overlayKicker.textContent = "En espera";
     dom.overlayTitle.textContent = channel.name;
@@ -97,7 +117,7 @@ function renderSources(
   selection: {
     channel: { id: string };
     source: { id: string };
-    sources: { id: string; quality: string | null; label: string | null; health: SourceHealth }[];
+    sources: (Pick<Source, "id" | "quality" | "label" | "kind" | "origin"> & { health: SourceHealth })[];
   } | null,
   actions: StageActions,
 ): void {
@@ -112,9 +132,52 @@ function renderSources(
     button.type = "button";
     button.className = "source-chip";
     const selected = source.id === selection.source.id;
+    const tier = sourceHealthTier(source);
     button.setAttribute("aria-pressed", selected ? "true" : "false");
-    button.dataset.healthTier = sourceHealthTier(source);
-    button.textContent = formatSourceChipLabel(source, index);
+    button.dataset.healthTier = tier;
+
+    const top = document.createElement("span");
+    top.className = "source-chip-top";
+    const title = document.createElement("span");
+    title.className = "source-chip-name";
+    title.textContent = source.label || `Fuente ${index + 1}`;
+    const dot = document.createElement("span");
+    dot.className = "health-dot";
+    dot.dataset.tier = tier;
+    dot.setAttribute("aria-hidden", "true");
+    top.append(title, dot);
+
+    const meta = document.createElement("span");
+    meta.className = "source-chip-meta";
+    const tierSpan = document.createElement("span");
+    tierSpan.textContent = sourceHealthTierLabel(tier);
+    meta.append(tierSpan);
+
+    if (source.quality) {
+      const qual = document.createElement("span");
+      qual.className = "quality-pill";
+      qual.textContent = source.quality;
+      meta.append(qual);
+    }
+    if (source.kind === "hls") {
+      const hlsTag = document.createElement("span");
+      hlsTag.className = "origin-pill";
+      hlsTag.textContent = "HLS";
+      meta.append(hlsTag);
+    } else if (source.origin) {
+      const orig = document.createElement("span");
+      orig.className = "origin-pill";
+      orig.textContent = source.origin;
+      meta.append(orig);
+    }
+    const healthText = formatSourceHealth(source.health, true);
+    if (healthText) {
+      const healthSpan = document.createElement("span");
+      healthSpan.textContent = healthText;
+      meta.append(healthSpan);
+    }
+
+    button.append(top, meta);
     button.addEventListener("click", () => {
       actions.onPickSource(selection.channel.id, source.id);
     });
