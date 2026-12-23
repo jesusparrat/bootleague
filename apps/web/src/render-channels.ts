@@ -1,5 +1,5 @@
 import { groupCounts } from "@bootlyga/domain";
-import { channelMonogram, formatChannelListMeta } from "./agenda-helpers.ts";
+import { formatSourceHealth } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
@@ -49,24 +49,17 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     const play = document.createElement("button");
     play.type = "button";
     play.className = "channel-play";
-
-    const monogram = document.createElement("span");
-    monogram.className = "channel-monogram";
-    monogram.dataset.section = item.channel.sports.length > 0 ? "sports" : "neutral";
-    monogram.setAttribute("aria-hidden", "true");
-    monogram.textContent = channelMonogram(item.channel.name);
-
-    const textWrap = document.createElement("span");
-    textWrap.className = "channel-text";
     const name = document.createElement("span");
     name.className = "channel-name";
     name.textContent = item.channel.name;
     const meta = document.createElement("span");
     meta.className = "channel-meta";
-    meta.textContent = formatChannelListMeta(item.channel.group, item.sources);
-    textWrap.append(name, meta);
-
-    play.append(monogram, textWrap);
+    const sourceLabel = item.sources.length > 1 ? `${item.sources.length} fuentes` : null;
+    const healthLabel = formatSourceHealth(item.primary.health, true) || null;
+    meta.textContent = [item.primary.quality, item.channel.group, sourceLabel, healthLabel]
+      .filter(Boolean)
+      .join(" · ");
+    play.append(name, meta);
     play.addEventListener("click", () => {
       actions.onPlayChannel(item.channel.id, item.primary.id);
     });
