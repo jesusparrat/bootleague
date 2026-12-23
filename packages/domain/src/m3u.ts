@@ -1,14 +1,23 @@
 import { suggestGroup } from "./group.ts";
 import { normalizeAceId } from "./ids.ts";
 import { detectQuality } from "./quality.ts";
-import type { Quality } from "./types.ts";
+import type { Quality, SourceKind } from "./types.ts";
+import { isHlsPlaylistUrl, isVodUrl, normalizeHlsUrl } from "./urls.ts";
 
 export type ParsedEntry = {
   name: string;
   group: string;
+  /** Cadena vacía cuando kind === "hls". */
   aceId: string;
+  kind?: SourceKind;
+  hlsUrl?: string;
   quality: Quality | null;
   aliases: string[];
+};
+
+export type ParseM3uOptions = {
+  /** Si es true, admite además canales HLS en directo (.m3u8 http/https sin credenciales). */
+  allowHls?: boolean;
 };
 
 export type ParseResult = {
@@ -23,11 +32,12 @@ type Pending = {
   tvgId: string;
 };
 
-export function parseM3u(text: string): ParseResult {
+export function parseM3u(text: string, options: ParseM3uOptions = {}): ParseResult {
   if (!text.includes("#EXTM3U")) {
     throw new Error("La lista no parece un m3u: falta #EXTM3U.");
   }
 
+  const allowHls = options.allowHls === true;
   const entries: ParsedEntry[] = [];
   let skipped = 0;
   let pending: Pending | null = null;
@@ -45,20 +55,38 @@ export function parseM3u(text: string): ParseResult {
       continue;
     }
     const aceId = normalizeAceId(line);
-    if (!aceId) {
-      skipped += 1;
+    if (aceId) {
+      const aliases = [pending.name];
+      if (pending.tvgId && pending.tvgId !== pending.name) aliases.push(pending.tvgId);
+      entries.push({
+        name: pending.name || `Canal ${aceId.slice(0, 6)}`,
+        group: suggestGroup(pending.name, pending.group),
+        aceId,
+        quality: pending.quality,
+        aliases,
+      });
       pending = null;
       continue;
     }
-    const aliases = [pending.name];
-    if (pending.tvgId && pending.tvgId !== pending.name) aliases.push(pending.tvgId);
-    entries.push({
-      name: pending.name || `Canal ${aceId.slice(0, 6)}`,
-      group: suggestGroup(pending.name, pending.group),
-      aceId,
-      quality: pending.quality,
-      aliases,
-    });
+    if (allowHls) {
+      const hlsUrl = normalizeHlsUrl(line);
+      if (hlsUrl && !isVodUrl(hlsUrl) && isHlsPlaylistUrl(hlsUrl)) {
+        const aliases = [pending.name];
+        if (pending.tvgId && pending.tvgId !== pending.name) aliases.push(pending.tvgId);
+        entries.push({
+          name: pending.name || "Canal HLS",
+          group: suggestGroup(pending.name, pending.group),
+          aceId: "",
+          kind: "hls",
+          hlsUrl,
+          quality: pending.quality,
+          aliases,
+        });
+        pending = null;
+        continue;
+      }
+    }
+    skipped += 1;
     pending = null;
   }
 

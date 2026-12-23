@@ -50,7 +50,12 @@ export {
   updateSource,
   type ChannelInput,
 } from "./mutate.ts";
-export { parseM3u, type ParsedEntry, type ParseResult } from "./m3u.ts";
+export {
+  parseM3u,
+  type ParsedEntry,
+  type ParseM3uOptions,
+  type ParseResult,
+} from "./m3u.ts";
 export {
   matchChannelsForEvent,
   sortSourcesForPlayback,
@@ -61,14 +66,25 @@ export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
 export { formatMadrid, formatMadridClock, madridParts, type MadridParts } from "./time.ts";
 export {
+  channelSection,
   emptyCatalog,
   QUALITIES,
+  SECTIONS,
+  SOURCE_KINDS,
   SPORTS,
   type AgendaEvent,
   type Catalog,
   type Channel,
   type Quality,
+  type Section,
   type Source,
   type SourceHealth,
+  type SourceKind,
   type Sport,
 } from "./types.ts";
+export {
+  isHlsPlaylistUrl,
+  isVodUrl,
+  normalizeHlsUrl,
+  normalizeHttpsUrl,
+} from "./urls.ts";

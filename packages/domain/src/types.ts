@@ -4,6 +4,12 @@ export type Sport = (typeof SPORTS)[number];
 export const QUALITIES = ["SD", "HD", "FHD", "4K"] as const;
 export type Quality = (typeof QUALITIES)[number];
 
+export const SECTIONS = ["sports", "tdt", "fast", "other"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+export const SOURCE_KINDS = ["acestream", "hls"] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
+
 export type SourceHealth = {
   checks: number;
   ok: number;
@@ -14,7 +20,11 @@ export type SourceHealth = {
 export type Source = {
   id: string;
   channelId: string;
+  /** Cadena vacía permitida solo cuando kind === "hls". */
   acestreamId: string;
+  kind?: SourceKind;
+  hlsUrl?: string | null;
+  origin?: string | null;
   quality: Quality | null;
   label: string | null;
   priority: number;
@@ -28,7 +38,18 @@ export type Channel = {
   group: string;
   broadcaster: string | null;
   sports: Sport[];
+  section?: Section;
+  logoUrl?: string | null;
 };
+
+/**
+ * Devuelve la sección efectiva de un canal sin auto-clasificar canales no deportivos como TDT.
+ */
+export function channelSection(channel: Pick<Channel, "section" | "sports">): Section {
+  if (channel.section) return channel.section;
+  if (channel.sports.length > 0) return "sports";
+  return "other";
+}
 
 /**
  * Evento de la agenda. Se guarda la hora en UTC.

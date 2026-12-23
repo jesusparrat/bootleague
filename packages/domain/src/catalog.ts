@@ -2,15 +2,20 @@ import { normalizeAceId } from "./ids.ts";
 import {
   emptyCatalog,
   QUALITIES,
+  SECTIONS,
+  SOURCE_KINDS,
   SPORTS,
   type AgendaEvent,
   type Catalog,
   type Channel,
   type Quality,
+  type Section,
   type Source,
   type SourceHealth,
+  type SourceKind,
   type Sport,
 } from "./types.ts";
+import { normalizeHlsUrl, normalizeHttpsUrl } from "./urls.ts";
 
 export type CatalogErrorCode = "duplicate" | "invalid" | "not_found" | "last_source";
 
@@ -50,7 +55,7 @@ export function sameCatalog(value: unknown): Catalog {
 
 function parseChannel(value: unknown): Channel {
   const record = asRecord(value, "canal");
-  return {
+  const channel: Channel = {
     id: asId(record.id, "canal"),
     name: asText(record.name, "nombre", 1, 80),
     aliases: asStringArray(record.aliases, "aliases"),
@@ -58,13 +63,44 @@ function parseChannel(value: unknown): Channel {
     broadcaster: asNullableText(record.broadcaster, "emisora", 60),
     sports: asSports(record.sports),
   };
+  if (record.section !== undefined) {
+    channel.section = asSection(record.section);
+  }
+  if (record.logoUrl !== undefined) {
+    channel.logoUrl = asNullableHttpsUrl(record.logoUrl);
+  }
+  return channel;
 }
 
 function parseSource(value: unknown): Source {
   const record = asRecord(value, "fuente");
-  const aceId = typeof record.acestreamId === "string" ? normalizeAceId(record.acestreamId) : null;
-  if (!aceId) throw new CatalogError("Identificador Acestream no válido.");
-  return {
+  const hasKind = record.kind !== undefined;
+  const kind: SourceKind = hasKind ? asSourceKind(record.kind) : "acestream";
+
+  let aceId = "";
+  let hlsUrl: string | null | undefined;
+
+  if (kind === "hls") {
+    const rawHls = typeof record.hlsUrl === "string" ? normalizeHlsUrl(record.hlsUrl) : null;
+    if (!rawHls) {
+      throw new CatalogError("hlsUrl no es una URL http/https válida sin credenciales.");
+    }
+    hlsUrl = rawHls;
+    if (record.acestreamId != null && record.acestreamId !== "") {
+      const normalized = typeof record.acestreamId === "string" ? normalizeAceId(record.acestreamId) : null;
+      if (!normalized) throw new CatalogError("Identificador Acestream no válido.");
+      aceId = normalized;
+    }
+  } else {
+    const normalized = typeof record.acestreamId === "string" ? normalizeAceId(record.acestreamId) : null;
+    if (!normalized) throw new CatalogError("Identificador Acestream no válido.");
+    aceId = normalized;
+    if (record.hlsUrl !== undefined) {
+      hlsUrl = asNullableHlsUrl(record.hlsUrl);
+    }
+  }
+
+  const source: Source = {
     id: asId(record.id, "fuente"),
     channelId: asId(record.channelId, "canal de la fuente"),
     acestreamId: aceId,
@@ -73,6 +109,12 @@ function parseSource(value: unknown): Source {
     priority: asInt(record.priority, 0),
     health: asHealth(record.health),
   };
+  if (hasKind) source.kind = kind;
+  if (hlsUrl !== undefined) source.hlsUrl = hlsUrl;
+  if (record.origin !== undefined) {
+    source.origin = asNullableText(record.origin, "origen", 40);
+  }
+  return source;
 }
 
 function parseEvent(value: unknown): AgendaEvent {
@@ -187,4 +229,34 @@ function asInt(value: unknown, min: number): number {
     throw new CatalogError("Se esperaba un entero.");
   }
   return value;
+}
+
+function asSection(value: unknown): Section {
+  if (typeof value === "string" && (SECTIONS as readonly string[]).includes(value)) {
+    return value as Section;
+  }
+  throw new CatalogError("sección no válida.");
+}
+
+function asSourceKind(value: unknown): SourceKind {
+  if (typeof value === "string" && (SOURCE_KINDS as readonly string[]).includes(value)) {
+    return value as SourceKind;
+  }
+  throw new CatalogError("kind no válido.");
+}
+
+function asNullableHttpsUrl(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") throw new CatalogError("logoUrl tiene que ser texto.");
+  const normalized = normalizeHttpsUrl(value);
+  if (!normalized) throw new CatalogError("logoUrl tiene que ser una URL https válida sin credenciales.");
+  return normalized;
+}
+
+function asNullableHlsUrl(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") throw new CatalogError("hlsUrl tiene que ser texto.");
+  const normalized = normalizeHlsUrl(value);
+  if (!normalized) throw new CatalogError("hlsUrl no es una URL http/https válida sin credenciales.");
+  return normalized;
 }
