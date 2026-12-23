@@ -27,7 +27,7 @@ import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
 import { applyCors } from "./cors.ts";
 import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
-import { HttpError } from "./errors.ts";
+import { HttpError, type UpstreamReason } from "./errors.ts";
 import { createHealthTracker, type HealthTracker, type HealthTrackerOptions } from "./healthTracker.ts";
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
@@ -100,10 +100,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           res.destroy();
           return;
         }
+        const payload = error.code
+          ? { error: error.message, code: error.code }
+          : { error: error.message };
         sendJson(
           res,
           error.status,
-          { error: error.message },
+          payload,
           error.status === 413 ? { connection: "close" } : undefined,
         );
         return;
@@ -411,9 +414,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!isUuid(sessionStat[1])) throw new HttpError(404, "No hay esa sesión.");
       const session = sessions.get(sessionStat[1]);
       if (!session) throw new HttpError(404, "No hay esa sesión.");
-      const stat = await engine.stat(session.handle);
+      const statResult = await engine.stat(session.handle);
       maybeRenewHlsCookie(req, res);
-      sendJson(res, 200, { available: stat !== null, stat });
+      sendJson(res, 200, {
+        available: statResult.ok,
+        stat: statResult.ok ? statResult.telemetry : null,
+        statError: statResult.ok ? null : statResult.reason,
+      });
       return true;
     }
 
@@ -462,25 +469,21 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       });
     } catch (error) {
       if (gone.aborted) return;
-      if (error instanceof HttpError && error.status === 504) {
-        sendRetryLater(res);
-        return;
-      }
-      throw error;
+      if (!isTransientUpstreamFailure(error)) throw error;
+      sendRetryLater(res, upstreamFetchRetryReason(error));
+      return;
     }
     let text: string;
     try {
       text = await upstream.text();
     } catch (error) {
       if (gone.aborted) return;
-      if (error instanceof HttpError && error.status === 504) {
-        sendRetryLater(res);
-        return;
-      }
-      throw error;
+      if (!isTransientUpstreamFailure(error)) throw error;
+      sendRetryLater(res, upstreamFetchRetryReason(error));
+      return;
     }
     if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
-      sendRetryLater(res);
+      sendRetryLater(res, manifestRetryReason(upstream.status, text));
       return;
     }
     const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
@@ -511,11 +514,9 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       });
     } catch (error) {
       if (gone.aborted) return;
-      if (error instanceof HttpError && error.status === 504) {
-        sendRetryLater(res);
-        return;
-      }
-      throw error;
+      if (!isTransientUpstreamFailure(error)) throw error;
+      sendRetryLater(res, upstreamFetchRetryReason(error));
+      return;
     }
     const type = upstream.contentType ?? "";
     if (normalizedPath.includes(".m3u8") || /mpegurl/i.test(type)) {
@@ -524,14 +525,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         text = await upstream.text();
       } catch (error) {
         if (gone.aborted) return;
-        if (error instanceof HttpError && error.status === 504) {
-          sendRetryLater(res);
-          return;
-        }
-        throw error;
+        if (!isTransientUpstreamFailure(error)) throw error;
+        sendRetryLater(res, upstreamFetchRetryReason(error));
+        return;
       }
       if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
-        sendRetryLater(res);
+        sendRetryLater(res, manifestRetryReason(upstream.status, text));
         return;
       }
       const rewritten = rewritePlaylist(text, session.sessionId, normalizedPath, aceOrigin);
@@ -577,13 +576,32 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   });
 }
 
-function sendRetryLater(res: ServerResponse) {
+function sendRetryLater(res: ServerResponse, reason: UpstreamReason) {
   res.writeHead(503, {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "retry-after": "1",
+    "x-bootlyga-upstream-reason": reason,
   });
   res.end("buscando pares");
+}
+
+function isTransientUpstreamFailure(error: unknown): boolean {
+  if (error instanceof HttpError) return error.status === 504;
+  return true;
+}
+
+function upstreamFetchRetryReason(error: unknown): UpstreamReason {
+  if (error instanceof HttpError && error.status === 504) return "engine_timeout";
+  return "upstream_error";
+}
+
+function manifestRetryReason(status: number, text: string): UpstreamReason {
+  if (status !== 200) return "engine_http_error";
+  const trimmed = text.trim();
+  if (trimmed.length === 0) return "manifest_not_ready";
+  if (text.includes("#EXT")) return "manifest_invalid";
+  return "manifest_not_ready";
 }
 
 function security(res: ServerResponse) {

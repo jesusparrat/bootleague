@@ -51,6 +51,10 @@ describe("auth y cors", () => {
       const allowed = await fetch(`${stack.base}/health`, { headers: { origin: "https://salon.casa" } });
       assert.equal(allowed.headers.get("access-control-allow-origin"), "https://salon.casa");
       assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
+      assert.equal(
+        allowed.headers.get("access-control-expose-headers"),
+        "X-Bootlyga-Upstream-Reason",
+      );
       const denied = await fetch(`${stack.base}/health`, { headers: { origin: "https://otro.example" } });
       assert.equal(denied.headers.get("access-control-allow-origin"), null);
       assert.equal(denied.headers.get("access-control-allow-credentials"), null);
@@ -207,8 +211,13 @@ describe("proxy", () => {
 
       const ok = await fetch(`${stack.base}/v1/sessions/${opened.body.sessionId}/stat`, { headers: headers() });
       assert.equal(ok.status, 200);
-      const body = await ok.json() as { available: boolean; stat: { status: string; peers: number } | null };
+      const body = await ok.json() as {
+        available: boolean;
+        stat: { status: string; peers: number } | null;
+        statError: string | null;
+      };
       assert.equal(body.available, true);
+      assert.equal(body.statError, null);
       assert.equal(body.stat?.status, "dl");
       assert.equal(body.stat?.peers, 1);
 
@@ -389,7 +398,10 @@ describe("proxy", () => {
       },
       async stop() {},
       async stat() {
-        return { status: "dl", peers: 3, progress: 100, speedDown: 500 };
+        return {
+          ok: true,
+          telemetry: { status: "dl", peers: 3, progress: 100, speedDown: 500 },
+        };
       },
       async fetch(mediaPath) {
         if (mediaPath === "/ace/c/sessA/timeout.ts") {
@@ -571,7 +583,7 @@ describe("proxy", () => {
       },
       async stop() {},
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch(mediaPath) {
         if (mediaPath === "/ace/m/slow/index.m3u8") {
@@ -625,6 +637,7 @@ describe("proxy", () => {
       const segRes = await fetch(`${base}${segLine}`, { headers: headers() });
       assert.equal(segRes.status, 503);
       assert.equal(segRes.headers.get("retry-after"), "1");
+      assert.equal(segRes.headers.get("x-bootlyga-upstream-reason"), "engine_timeout");
 
       const huge = JSON.stringify({ text: "x".repeat(1_050_000) });
       const tooLarge = await fetch(`${base}/v1/import/m3u`, {

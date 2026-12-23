@@ -137,7 +137,7 @@ export function createSessions(opts: {
         const existing = byAce.get(id);
         if (existing && existing.state === "active") {
           if (existing.viewers.size >= opts.maxViewers) {
-            throw new HttpError(429, "Demasiados espectadores en este canal.");
+            throw new HttpError(429, "Demasiados espectadores en este canal.", "viewers_capacity");
           }
           const playbackId = randomUUID();
           existing.viewers.add(playbackId);
@@ -146,7 +146,7 @@ export function createSessions(opts: {
           return view(existing, playbackId);
         }
         if (byAce.size + opening.size >= opts.maxSessions) {
-          throw new HttpError(503, "Demasiados canales a la vez.");
+          throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
         }
         opening.add(id);
         let handle: PlaybackHandle;
