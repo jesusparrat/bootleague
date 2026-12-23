@@ -25,6 +25,8 @@ import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
 import { clearToken, loadToken, saveToken } from "./session.ts";
+import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
+import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
 import { applyStoredTheme, toggleStoredTheme } from "./theme.ts";
 
@@ -353,6 +355,11 @@ dom.overlayRetry.addEventListener("click", () => {
 dom.overlayNextSource.addEventListener("click", () => {
   const next = nextSourceForActive(state);
   if (next) void playSource(state, ui, next.channel, next.source, { manual: true });
+});
+
+renderDiagnosticsPanel(dom.diagnosticsPanel, getIncidents());
+subscribeIncidents((incidents) => {
+  renderDiagnosticsPanel(dom.diagnosticsPanel, incidents);
 });
 
 bindFocusNavigation(() => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open || state.activeDeskTab !== "channels");

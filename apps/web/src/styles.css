@@ -746,6 +746,43 @@ textarea {
   background: var(--surface);
 }
 
+.diagnostics-incidents {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.diagnostics-incident {
+  display: grid;
+  gap: 4px;
+}
+
+.diagnostics-incident-time {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.diagnostics-incident-label {
+  font-weight: 600;
+}
+
+.diagnostics-incident-detail {
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.diagnostics-clear {
+  margin-top: 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 16px;
+}
+
 .settings-actions {
   display: flex;
   flex-wrap: wrap;

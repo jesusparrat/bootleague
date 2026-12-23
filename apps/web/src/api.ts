@@ -28,7 +28,7 @@ export type { SessionResponse, SessionStatResponse, SessionTelemetry };
 export type StatError = "no_stat_url" | "timeout" | "http_error" | "engine_error";
 
 /** `/stat` con el campo opcional `statError` que añade el gateway (puede faltar). */
-export type SessionStatResult = SessionStatResponse & { statError?: StatError };
+export type SessionStatResult = SessionStatResponse & { statError?: StatError | null };
 
 export class ApiError extends Error {
   constructor(
