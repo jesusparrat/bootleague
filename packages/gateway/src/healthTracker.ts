@@ -148,14 +148,15 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
 
   return {
     recordOpenOutcome(aceId, ok) {
+      if (ok) return;
       const normalized = normalizeAceId(aceId);
       if (!normalized) return;
       const now = opts.clock.now();
-      if (!shouldRecord(normalized, ok, now)) return;
+      if (!shouldRecord(normalized, false, now)) return;
       pending.push({
         kind: "ace",
         aceId: normalized,
-        ok,
+        ok: false,
         atIso: new Date(now).toISOString(),
       });
       scheduleFlush();
