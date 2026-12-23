@@ -1,0 +1,430 @@
+/**
+ * Humo ligero contra un despliegue vivo de Bootlyga (una sesión a la vez).
+ * No persiste IDs Acestream ni tokens en disco.
+ */
+import { pathToFileURL } from "node:url";
+
+const ACE_HEX = /[a-fA-F0-9]{40}/g;
+
+export function parseArgs(argv) {
+  const out = {
+    baseUrl: process.env.BOOTLYGA_URL ?? "http://127.0.0.1:8080",
+    token: process.env.BOOTLYGA_TOKEN ?? "",
+    limit: 3,
+    channels: null,
+    minOk: 1,
+    timeoutMs: 12_000,
+    attempts: 2,
+  };
+  for (let i = 2; i < argv.length; i += 1) {
+    const flag = argv[i];
+    const next = () => {
+      if (i + 1 >= argv.length) throw new Error(`Falta valor para ${flag}`);
+      i += 1;
+      return argv[i];
+    };
+    switch (flag) {
+      case "--base-url":
+        out.baseUrl = next().replace(/\/$/, "");
+        break;
+      case "--token":
+        out.token = next();
+        break;
+      case "--limit":
+        out.limit = parsePositiveInt(next(), "limit");
+        break;
+      case "--channels":
+        out.channels = next()
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        break;
+      case "--min-ok":
+        out.minOk = parsePositiveInt(next(), "min-ok");
+        break;
+      case "--timeout-ms":
+        out.timeoutMs = parsePositiveInt(next(), "timeout-ms");
+        break;
+      case "--attempts":
+        out.attempts = parsePositiveInt(next(), "attempts");
+        break;
+      case "--help":
+      case "-h":
+        printHelp();
+        process.exit(0);
+        break;
+      default:
+        throw new Error(`Flag desconocido: ${flag}`);
+    }
+  }
+  return out;
+}
+
+function parsePositiveInt(raw, label) {
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n) || n < 1) throw new Error(`${label} debe ser un entero positivo`);
+  return n;
+}
+
+export function maskSecrets(input) {
+  const text = typeof input === "string" ? input : String(input);
+  return text
+    .replace(ACE_HEX, "<aceId>")
+    .replace(/token=[^\s&"']+/gi, "token=<masked>")
+    .replace(/Bearer\s+\S+/gi, "Bearer <masked>");
+}
+
+function log(...parts) {
+  const line = parts.map((p) => maskSecrets(typeof p === "string" ? p : JSON.stringify(p))).join(" ");
+  console.log(line);
+}
+
+function logErr(...parts) {
+  const line = parts.map((p) => maskSecrets(typeof p === "string" ? p : JSON.stringify(p))).join(" ");
+  console.error(line);
+}
+
+/**
+ * @param {{ channels: { id: string; name: string }[]; sources: { id: string; channelId: string; acestreamId: string; label: string | null; priority: number }[] }} catalog
+ * @param {{ limit: number; channelFilters: string[] | null }} opts
+ */
+export function pickTargets(catalog, opts) {
+  const channelById = new Map(catalog.channels.map((c) => [c.id, c]));
+  const sourcesByChannel = new Map();
+  for (const source of catalog.sources) {
+    if (!channelById.has(source.channelId) || !source.acestreamId) continue;
+    const list = sourcesByChannel.get(source.channelId) ?? [];
+    list.push(source);
+    sourcesByChannel.set(source.channelId, list);
+  }
+
+  const filters = opts.channelFilters?.map((f) => f.toLowerCase()) ?? null;
+  const orderedChannels = catalog.channels.filter((ch) => (sourcesByChannel.get(ch.id)?.length ?? 0) > 0);
+
+  const rank = (ch) => {
+    if (!filters?.length) return 0;
+    const name = ch.name.toLowerCase();
+    return filters.some((f) => name.includes(f)) ? 0 : 1;
+  };
+
+  const sorted = [...orderedChannels].sort((a, b) => {
+    const dr = rank(a) - rank(b);
+    if (dr !== 0) return dr;
+    return 0;
+  });
+
+  const targets = [];
+  for (const channel of sorted) {
+    const sources = [...(sourcesByChannel.get(channel.id) ?? [])].sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.id.localeCompare(b.id);
+    });
+    if (!sources.length) continue;
+    targets.push({ channel, source: sources[0] });
+    if (targets.length >= opts.limit) break;
+  }
+  return targets;
+}
+
+/**
+ * @param {string} playlist
+ * @param {string} manifestUrl absolute or path-only manifest URL
+ */
+export function firstSegmentUrl(playlist, manifestUrl) {
+  const base = manifestUrl.startsWith("http") ? manifestUrl : `http://local${manifestUrl}`;
+  const lines = playlist.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    return new URL(trimmed, base).toString().replace(/^http:\/\/local/, "");
+  }
+  return null;
+}
+
+/** @param {Uint8Array} bytes */
+export function hasTsSyncByte(bytes) {
+  return bytes.length > 0 && bytes[0] === 0x47;
+}
+
+function authHeaders(token) {
+  const h = { "content-type": "application/json" };
+  if (token) h.authorization = `Bearer ${token}`;
+  return h;
+}
+
+function sessionPostHeaders(baseUrl, token) {
+  const h = authHeaders(token);
+  if (baseUrl.startsWith("https://")) h["x-forwarded-proto"] = "https";
+  return h;
+}
+
+function parseHlsCookie(setCookie, baseUrl) {
+  const issues = [];
+  if (!setCookie.includes("bootlyga_hls=")) issues.push("sin bootlyga_hls");
+  if (!/;\s*HttpOnly/i.test(setCookie) && !setCookie.includes("HttpOnly")) issues.push("sin HttpOnly");
+  if (baseUrl.startsWith("https://") && !/;\s*Secure/i.test(setCookie) && !setCookie.includes("Secure")) {
+    issues.push("sin Secure");
+  }
+  const pair = setCookie.split(";")[0]?.trim() ?? "";
+  return { pair, issues };
+}
+
+async function fetchWithTimeout(url, init, timeoutMs) {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+async function readHealth(baseUrl, timeoutMs) {
+  const res = await fetchWithTimeout(`${baseUrl}/health`, {}, timeoutMs);
+  const body = await res.json().catch(() => ({}));
+  if (res.status !== 200) throw new Error(`/health respondió ${res.status}`);
+  const engine = body.engine ?? {};
+  const version = engine.version ?? engine.build ?? "(sin versión)";
+  const status = body.status ?? "?";
+  log(`health: ${status}, motor: ${version}`);
+  return body;
+}
+
+async function readCatalog(baseUrl, token, timeoutMs) {
+  const res = await fetchWithTimeout(`${baseUrl}/v1/catalog`, { headers: authHeaders(token) }, timeoutMs);
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`GET /v1/catalog ${res.status}: ${maskSecrets(t)}`);
+  }
+  return res.json();
+}
+
+async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCookie, timeoutMs, attempts) {
+  let last = {
+    manifestStatus: null,
+    reason: "",
+    ms: 0,
+    statError: null,
+    playlist: "",
+    ok: false,
+  };
+  const manifestUrl = manifestPath.startsWith("http") ? manifestPath : `${baseUrl}${manifestPath}`;
+  const cookieHeader = hlsCookie ? { cookie: hlsCookie } : {};
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const started = Date.now();
+    let manifestStatus = null;
+    let reason = "";
+    let playlist = "";
+    try {
+      const manRes = await fetchWithTimeout(manifestUrl, { headers: cookieHeader }, timeoutMs);
+      manifestStatus = manRes.status;
+      reason = manRes.headers.get("x-bootlyga-upstream-reason") ?? "";
+      if (manRes.status === 503 && attempt < attempts) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      if (manRes.ok) playlist = await manRes.text();
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err);
+    }
+
+    let statError = null;
+    try {
+      const statRes = await fetchWithTimeout(
+        `${baseUrl}/v1/sessions/${sessionId}/stat`,
+        { headers: authHeaders(token) },
+        timeoutMs,
+      );
+      if (statRes.ok) {
+        const statBody = await statRes.json();
+        statError = statBody.statError ?? null;
+      }
+    } catch {
+      statError = "stat_fetch_failed";
+    }
+
+    const ms = Date.now() - started;
+    const ok =
+      manifestStatus === 200
+      && playlist.includes("#EXTM3U")
+      && firstSegmentUrl(playlist, manifestUrl) !== null;
+
+    last = { manifestStatus, reason, ms, statError, playlist, ok };
+    if (ok || attempt === attempts) break;
+    if (manifestStatus === 503) await new Promise((r) => setTimeout(r, 2000));
+  }
+  return last;
+}
+
+async function probeSegment(segmentUrl, hlsCookie, timeoutMs) {
+  const res = await fetchWithTimeout(segmentUrl, { headers: { cookie: hlsCookie } }, timeoutMs);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return {
+    status: res.status,
+    bytes: buf.byteLength,
+    tsOk: hasTsSyncByte(buf),
+  };
+}
+
+async function releaseSession(baseUrl, token, sessionId, playbackId, timeoutMs) {
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/sessions/${sessionId}/viewers/${playbackId}`,
+      { method: "DELETE", headers: authHeaders(token) },
+      timeoutMs,
+    );
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+function printHelp() {
+  log(`Uso: node scripts/smoke-live.mjs [opciones]
+  --base-url <url>     (BOOTLYGA_URL o http://127.0.0.1:8080)
+  --token <token>      (BOOTLYGA_TOKEN)
+  --limit <n>          fuentes a probar (3)
+  --channels <a,b>     filtro parcial por nombre de canal
+  --min-ok <n>         mínimo de aciertos (1)
+  --timeout-ms <ms>    (12000)
+  --attempts <n>       reintentos de manifiesto (2)`);
+}
+
+function pad(s, w) {
+  const t = String(s ?? "");
+  return t.length >= w ? t.slice(0, w) : t + " ".repeat(w - t.length);
+}
+
+async function main() {
+  const args = parseArgs(process.argv);
+  let deleteFailures = 0;
+  let okCount = 0;
+  const rows = [];
+
+  try {
+    await readHealth(args.baseUrl, args.timeoutMs);
+    const catalog = await readCatalog(args.baseUrl, args.token, args.timeoutMs);
+    const targets = pickTargets(catalog, {
+      limit: args.limit,
+      channelFilters: args.channels,
+    });
+    if (!targets.length) {
+      logErr("No hay fuentes en el catálogo para probar.");
+      process.exit(1);
+    }
+    log(`Probando ${targets.length} fuente(s), secuencial…`);
+
+    for (const { channel, source } of targets) {
+      const label = source.label ?? "-";
+      const row = {
+        canal: channel.name,
+        label,
+        resultado: "FAIL",
+        manifest: "-",
+        reason: "",
+        ms: 0,
+        statError: "-",
+        seg: "-",
+        del: "-",
+      };
+      let sessionId = null;
+      let playbackId = null;
+      let hlsCookie = "";
+
+      try {
+        const opened = await fetchWithTimeout(
+          `${args.baseUrl}/v1/sessions`,
+          {
+            method: "POST",
+            headers: sessionPostHeaders(args.baseUrl, args.token),
+            body: JSON.stringify({ aceId: source.acestreamId }),
+          },
+          args.timeoutMs,
+        );
+        if (opened.status !== 201) {
+          const errText = await opened.text();
+          row.reason = `session ${opened.status}`;
+          logErr(maskSecrets(errText));
+          rows.push(row);
+          continue;
+        }
+        const setCookie = opened.headers.get("set-cookie") ?? "";
+        const parsed = parseHlsCookie(setCookie, args.baseUrl);
+        hlsCookie = parsed.pair;
+        if (parsed.issues.length) {
+          row.reason = parsed.issues.join(", ");
+          rows.push(row);
+          continue;
+        }
+        const session = await opened.json();
+        sessionId = session.sessionId;
+        playbackId = session.playbackId;
+        const manifestPath = session.manifestUrl;
+
+        const probe = await tryManifestAndStat(
+          args.baseUrl,
+          args.token,
+          sessionId,
+          manifestPath,
+          hlsCookie,
+          args.timeoutMs,
+          args.attempts,
+        );
+        row.manifest = probe.manifestStatus ?? "-";
+        row.reason = probe.reason || "-";
+        row.ms = probe.ms;
+        row.statError = probe.statError ?? "-";
+
+        let segSummary = "-";
+        if (probe.ok) {
+          const segUrl = firstSegmentUrl(probe.playlist, `${args.baseUrl}${manifestPath}`);
+          const absoluteSeg = segUrl.startsWith("http") ? segUrl : `${args.baseUrl}${segUrl}`;
+          const seg = await probeSegment(absoluteSeg, hlsCookie, args.timeoutMs);
+          segSummary = `${seg.status}/${seg.bytes}/${seg.tsOk ? "0x47" : "no"}`;
+          if (seg.status === 200 && seg.tsOk) {
+            row.resultado = "OK";
+            okCount += 1;
+          } else {
+            row.reason = row.reason === "-" ? "segmento inválido" : row.reason;
+          }
+        }
+        row.seg = segSummary;
+      } catch (err) {
+        row.reason = err instanceof Error ? err.message : String(err);
+        logErr(row.reason);
+      } finally {
+        if (sessionId && playbackId) {
+          const delStatus = await releaseSession(
+            args.baseUrl,
+            args.token,
+            sessionId,
+            playbackId,
+            args.timeoutMs,
+          );
+          row.del = delStatus || "err";
+          if (delStatus < 200 || delStatus >= 300) deleteFailures += 1;
+        }
+      }
+      rows.push(row);
+    }
+  } catch (err) {
+    logErr(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
+
+  log("");
+  log(
+    `${pad("canal", 22)} ${pad("label", 14)} ${pad("ok", 4)} ${pad("m3u8", 5)} ${pad("reason", 18)} ${pad("ms", 6)} ${pad("statErr", 12)} ${pad("segmento", 16)} ${pad("del", 4)}`,
+  );
+  for (const r of rows) {
+    log(
+      `${pad(r.canal, 22)} ${pad(r.label, 14)} ${pad(r.resultado, 4)} ${pad(r.manifest, 5)} ${pad(r.reason, 18)} ${pad(r.ms, 6)} ${pad(r.statError, 12)} ${pad(r.seg, 16)} ${pad(r.del, 4)}`,
+    );
+  }
+  log(`\nok=${okCount} minOk=${args.minOk} deleteFailures=${deleteFailures}`);
+
+  const success = okCount >= args.minOk && deleteFailures === 0;
+  process.exit(success ? 0 : 1);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((err) => {
+    logErr(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}
