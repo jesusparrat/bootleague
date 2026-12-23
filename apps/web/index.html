@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
-    <meta name="theme-color" content="#F4F4F2" />
+    <meta name="theme-color" content="#0E0F11" />
     <meta name="description" content="Reproductor de directos en casa. Los canales los añade quien lo usa." />
     <title>Bootlyga</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -20,14 +20,8 @@
           <span class="mark-name">Bootlyga</span>
         </p>
       </div>
-      <div class="mast-tools">
-        <p id="engine" class="engine">Comprobando el motor</p>
-        <div class="mast-actions">
-          <button type="button" id="pair-open" class="btn-outline" hidden>Vincular dispositivo</button>
-          <button type="button" id="settings-open" class="btn-outline" hidden>Ajustes</button>
-          <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
-          <button type="button" id="theme" class="btn-outline">Pasar a oscuro</button>
-        </div>
+      <div class="mast-actions">
+        <button type="button" id="settings-open" class="btn-outline" hidden>Ajustes</button>
       </div>
     </header>
 
@@ -266,10 +260,29 @@
           </form>
         </section>
 
+        <section class="manage-channels-section" aria-labelledby="manage-channels-title">
+          <h3 id="manage-channels-title">Gestionar canales</h3>
+          <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
+          <ul id="manage-channels-list" class="manage-channels-list"></ul>
+        </section>
+
+        <section class="diagnostics-section" aria-labelledby="diagnostics-title">
+          <h3 id="diagnostics-title">Diagnóstico</h3>
+          <p id="engine" class="engine">Comprobando el motor</p>
+          <div id="diagnostics-panel" class="diagnostics-panel">
+            <p class="form-note">Sin incidentes recientes.</p>
+          </div>
+        </section>
+
         <section class="session-section" aria-labelledby="session-title">
-          <h3 id="session-title">Sesión</h3>
+          <h3 id="session-title">Sesión y apariencia</h3>
           <p class="session-note">La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta.</p>
-          <button type="button" id="logout" class="btn-outline">Cerrar sesión</button>
+          <div class="settings-actions">
+            <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
+            <button type="button" id="pair-open" class="btn-outline" hidden>Vincular dispositivo</button>
+            <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
+            <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
+          </div>
         </section>
       </div>
     </dialog>

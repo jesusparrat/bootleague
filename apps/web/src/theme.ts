@@ -1,28 +1,42 @@
 import { THEME_KEY } from "./constants.ts";
 import { dom } from "./dom.ts";
 
+export type Theme = "light" | "dark";
+
+export const DARK_BG = "#0E0F11";
+export const LIGHT_BG = "#F4F4F2";
+
+export function normalizeTheme(stored: string | null | undefined): Theme {
+  return stored === "light" || stored === "dark" ? stored : "dark";
+}
+
+export function themeLabel(theme: Theme): string {
+  return theme === "dark" ? "Pasar a claro" : "Pasar a oscuro";
+}
+
+export function themeColor(theme: Theme): string {
+  return theme === "dark" ? DARK_BG : LIGHT_BG;
+}
+
 export function applyStoredTheme(): void {
-  const storedTheme = localStorage.getItem(THEME_KEY);
-  if (storedTheme === "light" || storedTheme === "dark") document.documentElement.dataset.theme = storedTheme;
+  const initial = normalizeTheme(localStorage.getItem(THEME_KEY));
+  document.documentElement.dataset.theme = initial;
   syncThemeButton();
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncThemeButton);
 }
 
 export function toggleStoredTheme(): void {
-  const next = resolvedTheme() === "dark" ? "light" : "dark";
+  const next: Theme = resolvedTheme() === "dark" ? "light" : "dark";
   localStorage.setItem(THEME_KEY, next);
   document.documentElement.dataset.theme = next;
   syncThemeButton();
 }
 
-export function resolvedTheme(): "light" | "dark" {
-  const explicit = document.documentElement.dataset.theme;
-  if (explicit === "light" || explicit === "dark") return explicit;
-  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+export function resolvedTheme(): Theme {
+  return normalizeTheme(document.documentElement.dataset.theme);
 }
 
 export function syncThemeButton(): void {
-  const dark = resolvedTheme() === "dark";
-  dom.themeButton.textContent = dark ? "Pasar a claro" : "Pasar a oscuro";
-  if (dom.themeColor) dom.themeColor.content = dark ? "#0E0F11" : "#F4F4F2";
+  const current = resolvedTheme();
+  dom.themeButton.textContent = themeLabel(current);
+  if (dom.themeColor) dom.themeColor.content = themeColor(current);
 }

@@ -100,7 +100,10 @@ test("accesibilidad en acceso, reproductor, ajustes, claro/oscuro y móvil 390 p
   expect(settingsA11y.violations).toEqual([]);
   await page.locator("#settings-close").click();
 
+  await page.locator("#settings-open").click();
+  await expect(page.locator("#settings-dialog")).toBeVisible();
   await page.locator("#theme").click();
+  await page.locator("#settings-close").click();
   const darkA11y = await new AxeBuilder({ page }).include("main").analyze();
   expect(darkA11y.violations).toEqual([]);
 

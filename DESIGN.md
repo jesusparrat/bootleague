@@ -23,13 +23,13 @@ Los mismos que ensemblitz. Contraste ya medido allí.
 
 El amarillo es relleno: la casilla central de la marca y el fondo del enlace "saltar al vídeo" cuando recibe el foco. No es texto sobre papel. No hay verde ni rojo para el estado del motor: lo dice la frase.
 
-Claro por defecto. `prefers-color-scheme` se respeta hasta que la persona pulsa el botón, que fija claro u oscuro. Los partidos caen de noche y el papel claro también se lee de día.
+Oscuro por defecto (`#0E0F11`, coherente con Android TV) aunque el sistema esté en claro. El botón "Pasar a claro" dentro de Ajustes fija el papel claro (`#F4F4F2`) y la elección se guarda en el dispositivo. En modo oscuro no se aplican sombras sólidas pesadas; en claro se conserva la sombra editorial dura de 6 px.
 
 ## Tipo
 
 | Voz | Fuente | Dónde |
 |---|---|---|
-| Nombre, títulos, canales | Archivo variable, eje de anchura | Condensada en el nombre y en el canal. Cuerpo a anchura normal. |
+| Nombre, títulos, canales | Archivo variable, eje de anchura | Anchura natural (100%) y peso firme, sin cortes de palabra en títulos estrechos. |
 | Motor, hora pequeña, calidad, avisos | IBM Plex Mono | Cifras y estados, no titulares. |
 | Reloj de Madrid | Doto, 44 px | Solo la hora. Lleva `aria-label` con la misma hora. |
 
@@ -39,11 +39,13 @@ Sin versalitas y sin tracking ancho. El nombre usa `clamp` entre 28 y 44 px, no 
 
 Contenedor de 1240 px. A partir de 960 px la página es una columna y el vídeo queda arriba, porque en el móvil se mira antes de elegir.
 
-La división ancha favorece el escenario (aprox. 65/35): el reproductor ocupa el protagonista a la izquierda y la lista de canales forma un carril scrollable a la derecha. El marco del vídeo y el diálogo de acceso o ajustes son los únicos objetos con sombra, 6 px de desplazamiento, color tinta, sin desenfoque. El interior del marco es negro porque ahí va la imagen, no como tema de la interfaz.
+La cabecera se mantiene en una sola fila limpia en móvil y escritorio: la marca a la izquierda y Ajustes a la derecha. El estado del motor, el diagnóstico, el cambio de tema, vincular dispositivo, salir y la gestión de canales (editar/quitar, altas e importación m3u) viven dentro de Ajustes.
 
-Debajo del marco van la barra de estado real del motor, el botón de pantalla completa, el botón de parar y el selector de fuentes del canal cuando hay más de una. Las altas de canales, la importación de listas m3u (texto o archivo) y el cambio de clave viven dentro del diálogo de Ajustes para no estorbar la reproducción.
+La división ancha favorece el escenario (aprox. 65/35): el reproductor ocupa el protagonista a la izquierda y la lista de canales forma un carril scrollable a la derecha. El marco del vídeo recorta su contenido (`overflow: hidden`) y la superposición hace scroll interno seguro para que los controles de 44 px no se desborden en 16:9. En modo claro el marco y los diálogos llevan sombra dura de 6 px; en oscuro se omite para no recargar el contraste. El interior del marco es negro porque ahí va la imagen.
 
-Las filas de canal se separan con un filete punteado de 1 px. Es el único patrón. El canal en reproducción invierte tinta y papel para leerse desde el sofá.
+Debajo del marco van la barra de estado real del motor, el botón de pantalla completa, el botón de parar y el selector de fuentes del canal cuando hay más de una.
+
+Las filas de canal se separan con un filete punteado de 1 px y solo muestran la acción de reproducir, sin botones CRUD por fila. El canal en reproducción invierte tinta y papel para leerse desde el sofá.
 
 Los grupos y las fuentes son botones rectangulares de radio 2 px. El activo invierte la tinta. No son píldoras.
 

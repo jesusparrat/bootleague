@@ -53,9 +53,12 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await add.locator('select[name="quality"]').selectOption("HD");
     await add.getByRole("button", { name: "Añadir canal" }).click();
     await expect(page.locator("#add-error")).toContainText("Canal añadido");
-    await page.locator("#settings-close").click();
 
-    await page.getByRole("button", { name: "Editar DAZN Motor" }).click();
+    // Las filas visibles de canal no muestran botones CRUD.
+    await expect(page.locator("#channels .channel-edit")).toHaveCount(0);
+    await expect(page.locator("#channels .channel-remove")).toHaveCount(0);
+
+    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN Motor" }).click();
     await expect(page.locator("#channel-dialog")).toBeVisible();
 
     // Intento de borrar la única fuente -> 409 visible en UI.
@@ -99,6 +102,8 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
 
     await page.locator("#channel-dialog-close").click();
     await expect(page.locator("#channel-dialog")).toBeHidden();
+    await page.locator("#settings-close").click();
+    await expect(page.locator("#settings-dialog")).toBeHidden();
     await expect(page.locator(".channel-play", { hasText: "DAZN F1" })).toBeVisible();
   });
 
@@ -117,14 +122,14 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await add.locator('select[name="quality"]').selectOption("FHD");
     await add.getByRole("button", { name: "Añadir canal" }).click();
     await expect(page.locator("#add-error")).toContainText("Canal añadido");
-    await page.locator("#settings-close").click();
 
-    await page.getByRole("button", { name: "Editar DAZN F1 Directo" }).click();
+    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN F1 Directo" }).click();
     await page.locator('#edit-channel-form input[name="broadcaster"]').fill("DAZN");
     await page.locator('#edit-channel-form input[name="sports"][value="f1"]').check();
     await page.locator("#edit-channel-form").getByRole("button", { name: "Guardar canal" }).click();
     await expect(page.locator("#edit-channel-status")).toContainText("Canal actualizado");
     await page.locator("#channel-dialog-close").click();
+    await page.locator("#settings-close").click();
 
     // Cambiar a pestaña Agenda y crear evento.
     // Sin eventos la pestaña Agenda no se muestra: se llega desde "Añadir evento".
@@ -186,13 +191,15 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.locator("#agenda-filter-clear").click();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
 
-    // Chequeos de accesibilidad axe en la nueva vista de Agenda: claro, oscuro y móvil 390 px.
-    const agendaLightA11y = await new AxeBuilder({ page }).include("main").analyze();
-    expect(agendaLightA11y.violations).toEqual([]);
-
-    await page.locator("#theme").click();
+    // Chequeos de accesibilidad axe en la vista de Agenda: oscuro (por defecto), claro y móvil 390 px.
     const agendaDarkA11y = await new AxeBuilder({ page }).include("main").analyze();
     expect(agendaDarkA11y.violations).toEqual([]);
+
+    await page.locator("#settings-open").click();
+    await page.locator("#theme").click();
+    await page.locator("#settings-close").click();
+    const agendaLightA11y = await new AxeBuilder({ page }).include("main").analyze();
+    expect(agendaLightA11y.violations).toEqual([]);
 
     await page.setViewportSize({ width: 390, height: 844 });
     const agendaMobileA11y = await new AxeBuilder({ page }).include("main").analyze();

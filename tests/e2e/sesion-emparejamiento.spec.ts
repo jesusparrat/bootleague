@@ -41,13 +41,17 @@ async function expectNoOverflow(page: Page) {
   expect(overflow).toBe(false);
 }
 
-async function sweepAxe(page: Page) {
-  const light = await new AxeBuilder({ page }).analyze();
-  expect(light.violations).toEqual([]);
-
-  await page.locator("#theme").click();
+async function sweepAxe(page: Page, canToggleTheme = true) {
   const dark = await new AxeBuilder({ page }).analyze();
   expect(dark.violations).toEqual([]);
+
+  if (canToggleTheme) {
+    await page.locator("#settings-open").click();
+    await page.locator("#theme").click();
+    await page.locator("#settings-close").click();
+    const light = await new AxeBuilder({ page }).analyze();
+    expect(light.violations).toEqual([]);
+  }
 
   await page.setViewportSize({ width: 390, height: 844 });
   const mobile = await new AxeBuilder({ page }).analyze();
@@ -55,7 +59,11 @@ async function sweepAxe(page: Page) {
   await expectNoOverflow(page);
 
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.locator("#theme").click();
+  if (canToggleTheme) {
+    await page.locator("#settings-open").click();
+    await page.locator("#theme").click();
+    await page.locator("#settings-close").click();
+  }
 }
 
 test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
@@ -74,6 +82,7 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await expect(page.locator("#gate-panel")).toBeHidden();
 
     const clearAuth = page.waitForRequest((req) => req.url().endsWith("/v1/hls/auth") && req.method() === "DELETE");
+    await page.locator("#settings-open").click();
     await page.getByRole("button", { name: "Salir" }).click();
     await clearAuth;
     await expect(page.locator("#gate")).toBeVisible();
@@ -134,6 +143,8 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await openGate(page);
     await enter(page);
 
+    await page.locator("#settings-open").click();
+    await expect(page.locator("#diagnostics-panel")).toContainText("Sin incidentes recientes.");
     await page.getByRole("button", { name: "Vincular dispositivo" }).click();
     await expect(page.locator("#pair-dialog")).toBeVisible();
     await expect(page.locator("#pair-code")).toHaveText("123456");
@@ -148,6 +159,7 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
 
     await page.locator("#pair-close").click();
     await expect(page.locator("#pair-dialog")).toBeHidden();
+    await page.locator("#settings-close").click();
   });
 
   test("canjear un código de 6 dígitos entra y muestra errores 400, 401 y 429", async ({ page }) => {
@@ -182,12 +194,26 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
   });
 
-  test("axe limpio y sin desbordamiento en la pantalla de acceso y en la app", async ({ page }) => {
+  test("arranca en oscuro por defecto, cabecera en 1 fila y axe limpio", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
     await openGate(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
     await page.getByText("Tengo un código de 6 dígitos").click();
-    await sweepAxe(page);
+    await sweepAxe(page, false);
 
     await enter(page);
-    await sweepAxe(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const headerFitsOneRow = await page.evaluate(() => {
+      const mark = document.querySelector(".mark")?.getBoundingClientRect();
+      const settings = document.querySelector("#settings-open")?.getBoundingClientRect();
+      if (!mark || !settings) return false;
+      const markMid = mark.top + mark.height / 2;
+      const settingsMid = settings.top + settings.height / 2;
+      return Math.abs(markMid - settingsMid) < 16;
+    });
+    expect(headerFitsOneRow).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await sweepAxe(page, true);
   });
 });
