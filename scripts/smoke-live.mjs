@@ -70,6 +70,7 @@ export function maskSecrets(input) {
   const text = typeof input === "string" ? input : String(input);
   return text
     .replace(ACE_HEX, "<aceId>")
+    .replace(/bootlyga_hls=[^\s;]*/gi, "bootlyga_hls=<masked>")
     .replace(/token=[^\s&"']+/gi, "token=<masked>")
     .replace(/Bearer\s+\S+/gi, "Bearer <masked>");
 }
@@ -146,6 +147,38 @@ export function hasTsSyncByte(bytes) {
   return bytes.length > 0 && bytes[0] === 0x47;
 }
 
+/** Contrato de `view()` en sessions.ts: manifestUrl derivado de sessionId. */
+export function validatePublicSession(session) {
+  const sessionId = session?.sessionId;
+  const playbackId = session?.playbackId;
+  const manifestUrl = session?.manifestUrl;
+  if (typeof sessionId !== "string" || typeof playbackId !== "string" || typeof manifestUrl !== "string") {
+    return { ok: false, reason: "respuesta 201 incompleta", sessionId: null, playbackId: null, manifestPath: null };
+  }
+  const expected = `/v1/hls/${sessionId}/index.m3u8`;
+  if (manifestUrl !== expected) {
+    return {
+      ok: false,
+      reason: "manifestUrl no coincide con sessionId",
+      sessionId,
+      playbackId,
+      manifestPath: manifestUrl,
+    };
+  }
+  return { ok: true, sessionId, playbackId, manifestPath: manifestUrl };
+}
+
+export function describeStatLine(statBody) {
+  if (!statBody || typeof statBody !== "object") return "-";
+  const parts = [];
+  if (statBody.statError) parts.push(String(statBody.statError));
+  if (statBody.stat && typeof statBody.stat === "object") {
+    const { status, peers, progress, speedDown } = statBody.stat;
+    parts.push(`status=${status} peers=${peers} progress=${progress} speedDown=${speedDown}`);
+  }
+  return parts.length ? parts.join(" ") : "-";
+}
+
 function authHeaders(token) {
   const h = { "content-type": "application/json" };
   if (token) h.authorization = `Bearer ${token}`;
@@ -169,8 +202,8 @@ function parseHlsCookie(setCookie, baseUrl) {
   return { pair, issues };
 }
 
-async function fetchWithTimeout(url, init, timeoutMs) {
-  return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+async function fetchWithTimeout(url, init, timeoutMs, fetchImpl = fetch) {
+  return fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
 async function readHealth(baseUrl, timeoutMs) {
@@ -198,7 +231,7 @@ async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCo
     manifestStatus: null,
     reason: "",
     ms: 0,
-    statError: null,
+    statLine: "-",
     playlist: "",
     ok: false,
   };
@@ -223,7 +256,7 @@ async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCo
       reason = err instanceof Error ? err.message : String(err);
     }
 
-    let statError = null;
+    let statLine = "-";
     try {
       const statRes = await fetchWithTimeout(
         `${baseUrl}/v1/sessions/${sessionId}/stat`,
@@ -232,10 +265,12 @@ async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCo
       );
       if (statRes.ok) {
         const statBody = await statRes.json();
-        statError = statBody.statError ?? null;
+        statLine = describeStatLine(statBody);
+      } else {
+        statLine = `http_${statRes.status}`;
       }
     } catch {
-      statError = "stat_fetch_failed";
+      statLine = "stat_fetch_failed";
     }
 
     const ms = Date.now() - started;
@@ -244,7 +279,7 @@ async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCo
       && playlist.includes("#EXTM3U")
       && firstSegmentUrl(playlist, manifestUrl) !== null;
 
-    last = { manifestStatus, reason, ms, statError, playlist, ok };
+    last = { manifestStatus, reason, ms, statLine, playlist, ok };
     if (ok || attempt === attempts) break;
     if (manifestStatus === 503) await new Promise((r) => setTimeout(r, 2000));
   }
@@ -261,17 +296,54 @@ async function probeSegment(segmentUrl, hlsCookie, timeoutMs) {
   };
 }
 
-async function releaseSession(baseUrl, token, sessionId, playbackId, timeoutMs) {
+async function releaseSession(baseUrl, token, sessionId, playbackId, timeoutMs, fetchImpl = fetch) {
   try {
     const res = await fetchWithTimeout(
       `${baseUrl}/v1/sessions/${sessionId}/viewers/${playbackId}`,
       { method: "DELETE", headers: authHeaders(token) },
       timeoutMs,
+      fetchImpl,
     );
     return res.status;
   } catch {
     return 0;
   }
+}
+
+async function clearHlsAuth(baseUrl, token, timeoutMs, fetchImpl = fetch) {
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/hls/auth`,
+      { method: "DELETE", headers: authHeaders(token) },
+      timeoutMs,
+      fetchImpl,
+    );
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+/** Cierra sesión P2P y limpia cookie HLS (`DELETE /v1/hls/auth`). */
+export async function teardownSmokePlayback(
+  { baseUrl, token, sessionId, playbackId, hlsCookie, timeoutMs },
+  fetchImpl = fetch,
+) {
+  let deleteFailures = 0;
+  let delViewer = null;
+  let delHls = null;
+  if (sessionId && playbackId) {
+    delViewer = await releaseSession(baseUrl, token, sessionId, playbackId, timeoutMs, fetchImpl);
+    if (delViewer < 200 || delViewer >= 300) deleteFailures += 1;
+  }
+  if ((sessionId && playbackId) || hlsCookie) {
+    delHls = await clearHlsAuth(baseUrl, token, timeoutMs, fetchImpl);
+    if (delHls < 200 || delHls >= 300) deleteFailures += 1;
+  }
+  const delLabel = delViewer == null
+    ? (delHls == null ? "-" : `hls:${delHls}`)
+    : (delHls == null ? String(delViewer) : `${delViewer}/hls:${delHls}`);
+  return { delViewer, delHls, delLabel, deleteFailures };
 }
 
 function printHelp() {
@@ -343,6 +415,15 @@ async function main() {
           rows.push(row);
           continue;
         }
+        const session = await opened.json();
+        sessionId = session.sessionId;
+        playbackId = session.playbackId;
+        const shaped = validatePublicSession(session);
+        if (!shaped.ok) {
+          row.reason = shaped.reason;
+          rows.push(row);
+          continue;
+        }
         const setCookie = opened.headers.get("set-cookie") ?? "";
         const parsed = parseHlsCookie(setCookie, args.baseUrl);
         hlsCookie = parsed.pair;
@@ -351,10 +432,7 @@ async function main() {
           rows.push(row);
           continue;
         }
-        const session = await opened.json();
-        sessionId = session.sessionId;
-        playbackId = session.playbackId;
-        const manifestPath = session.manifestUrl;
+        const manifestPath = shaped.manifestPath;
 
         const probe = await tryManifestAndStat(
           args.baseUrl,
@@ -368,7 +446,7 @@ async function main() {
         row.manifest = probe.manifestStatus ?? "-";
         row.reason = probe.reason || "-";
         row.ms = probe.ms;
-        row.statError = probe.statError ?? "-";
+        row.statError = probe.statLine ?? "-";
 
         let segSummary = "-";
         if (probe.ok) {
@@ -388,17 +466,16 @@ async function main() {
         row.reason = err instanceof Error ? err.message : String(err);
         logErr(row.reason);
       } finally {
-        if (sessionId && playbackId) {
-          const delStatus = await releaseSession(
-            args.baseUrl,
-            args.token,
-            sessionId,
-            playbackId,
-            args.timeoutMs,
-          );
-          row.del = delStatus || "err";
-          if (delStatus < 200 || delStatus >= 300) deleteFailures += 1;
-        }
+        const tear = await teardownSmokePlayback({
+          baseUrl: args.baseUrl,
+          token: args.token,
+          sessionId,
+          playbackId,
+          hlsCookie,
+          timeoutMs: args.timeoutMs,
+        });
+        if (tear.delLabel !== "-") row.del = tear.delLabel;
+        deleteFailures += tear.deleteFailures;
       }
       rows.push(row);
     }
