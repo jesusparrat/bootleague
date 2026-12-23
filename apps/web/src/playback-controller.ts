@@ -62,6 +62,16 @@ export async function playSource(
   state.activeChannelId = channel.id;
   state.activeSourceId = source.id;
   state.attemptedSourceIds.add(source.id);
+  if (source.kind === "hls" && !source.acestreamId) {
+    state.playerState = {
+      phase: "error",
+      message: "Las fuentes HLS directas aún no tienen reproducción conectada en este gateway.",
+      telemetry: null,
+    };
+    ui.renderList();
+    ui.renderStage();
+    return;
+  }
   state.playerState = { phase: "connecting", message: "El motor está buscando pares.", telemetry: null };
   ui.renderList();
   ui.renderStage();

@@ -28,6 +28,7 @@ export const dom = {
   gateError: must<HTMLElement>("#gate-error"),
   app: must<HTMLElement>("#app"),
   stageKicker: must<HTMLElement>("#stage-kicker"),
+  stagePeers: must<HTMLElement>("#stage-peers"),
   stageTitle: must<HTMLElement>("#stage-title"),
   stageFrame: must<HTMLElement>("#stage-frame"),
   stageOverlay: must<HTMLElement>("#stage-overlay"),
