@@ -48,3 +48,26 @@ describe("waitForPlayableManifest", () => {
     assert.equal(await waitForPlayableManifest("/m", "t", abort.signal, { retryMs: 10 }), false);
   });
 });
+
+describe("diagnóstico del calentamiento", () => {
+  it("anota la razón del upstream cuando el manifiesto no llega", async () => {
+    const { clearIncidents, getIncidents } = await import("../src/diagnostics.ts");
+    clearIncidents();
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("", { status: 503, headers: { "X-Bootlyga-Upstream-Reason": "manifest_not_ready" } })) as typeof fetch;
+    try {
+      const ok = await waitForPlayableManifest("/m", "t", new AbortController().signal, {
+        retryMs: 5,
+        maxAttempts: 2,
+      });
+      assert.equal(ok, false);
+    } finally {
+      globalThis.fetch = original;
+    }
+    const [incident] = getIncidents();
+    assert.equal(incident?.source, "manifest");
+    assert.equal(incident?.upstreamReason, "manifest_not_ready");
+    assert.equal(incident?.cause, "engine_error");
+  });
+});

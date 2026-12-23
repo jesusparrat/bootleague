@@ -1,3 +1,5 @@
+import { recordIncident } from "./diagnostics.ts";
+
 export const MANIFEST_DEADLINE_MS = 35_000;
 
 export type ManifestWaitOptions = {
@@ -55,27 +57,43 @@ export async function waitForPlayableManifest(
   if (signal.aborted) deadline.abort();
   const inner = deadline.signal;
 
+  let lastStatus: number | undefined;
+  let lastReason: string | undefined;
+  const fail = (): false => {
+    if (!signal.aborted) {
+      recordIncident({
+        source: "manifest",
+        status: lastStatus,
+        upstreamReason: lastReason,
+        detail: "El manifiesto no ha tenido segmentos a tiempo.",
+      });
+    }
+    return false;
+  };
+
   try {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      if (inner.aborted) return false;
+      if (inner.aborted) return fail();
       try {
         const response = await fetch(manifestUrl, {
           headers: { authorization: `Bearer ${token}` },
           credentials: "same-origin",
           signal: inner,
         });
+        lastStatus = response.status;
+        lastReason = response.headers?.get?.("x-bootlyga-upstream-reason") ?? lastReason;
         if (response.status === 200) {
           const text = await response.text();
           if (hasPlayableSegment(text)) return true;
         } else if (response.status !== 503 && response.status !== 504) {
-          return false;
+          return fail();
         }
       } catch {
-        if (inner.aborted) return false;
+        if (inner.aborted) return fail();
       }
       await sleep(retryMs, inner);
     }
-    return false;
+    return fail();
   } finally {
     clearTimeout(timer);
     signal.removeEventListener("abort", onOuterAbort);
