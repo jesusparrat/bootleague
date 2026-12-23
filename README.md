@@ -58,7 +58,7 @@ Para comprobar salud, catálogo y reproducción HLS real (una sesión a la vez, 
 BOOTLYGA_TOKEN=tu-clave npm run smoke:live -- --base-url https://tu-maquina.tailnet.ts.net
 ```
 
-Opcional: `--channels DAZN,F1` para priorizar nombres de canal, `--limit 3` y `--min-ok 1`.
+Opcional: `--channels DAZN,F1` para priorizar nombres de canal, `--limit 3`, `--min-ok 1`, `--all-sources` (incluye todas las fuentes por canal ordenadas por prioridad hasta `--limit`), `--report-health` (envía el resultado real a `POST /v1/sources/:id/health`) y `--json` (imprime un único JSON estructurado por stdout sin secretos).
 
 ## Motor real en PC, iPhone y TV (Tailscale Serve y LAN)
 
