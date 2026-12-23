@@ -513,6 +513,22 @@ textarea {
   background: var(--ink);
 }
 
+.source-chip[data-health-tier="untested"]:not([aria-pressed="true"]) {
+  border-style: dashed;
+  border-color: var(--ink-2);
+}
+
+.source-chip[data-health-tier="flaky"]:not([aria-pressed="true"]) {
+  border-color: var(--ink-2);
+  color: var(--ink-2);
+}
+
+.source-chip[data-health-tier="failing"]:not([aria-pressed="true"]) {
+  border-style: dotted;
+  border-color: var(--ink-3);
+  color: var(--ink-2);
+}
+
 .desk {
   min-width: 0;
   border-left: 1px solid var(--rule);

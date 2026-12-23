@@ -51,7 +51,12 @@ export {
   type ChannelInput,
 } from "./mutate.ts";
 export { parseM3u, type ParsedEntry, type ParseResult } from "./m3u.ts";
-export { matchChannelsForEvent, sortSourcesForPlayback } from "./playback.ts";
+export {
+  matchChannelsForEvent,
+  sortSourcesForPlayback,
+  sourceHealthTier,
+  type SourceHealthTier,
+} from "./playback.ts";
 export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
 export { formatMadrid, formatMadridClock, madridParts, type MadridParts } from "./time.ts";
