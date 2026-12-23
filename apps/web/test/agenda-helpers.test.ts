@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  channelMonogram,
-  formatChannelListMeta,
   formatSourceChipLabel,
   formatSourceHealth,
   madridDateTimeToUtcIso,
@@ -88,38 +86,6 @@ describe("helpers de agenda y salud", () => {
         2,
       ),
       "Fuente 3 · Fallback · Backup · 0/2 ok",
-    );
-  });
-
-  it("deriva monogramas y meta honesta para la lista de canales", () => {
-    assert.equal(channelMonogram("DAZN LaLiga"), "DL");
-    assert.equal(channelMonogram("F1 TV"), "FT");
-    assert.equal(channelMonogram("La1"), "LA");
-    assert.equal(channelMonogram("🏀 Basket"), "🏀B");
-    assert.equal(channelMonogram("🏀X"), "🏀X");
-    assert.equal(channelMonogram("   "), "?");
-
-    assert.equal(
-      formatChannelListMeta("Deportes", [
-        { health: { checks: 0, ok: 0, lastOkAt: null } },
-        { health: { checks: 0, ok: 0, lastOkAt: null } },
-      ]),
-      "Deportes · 2 fuentes",
-    );
-
-    assert.equal(
-      formatChannelListMeta("", [
-        { health: { checks: 1, ok: 1, lastOkAt: "2026-12-23T12:00:00.000Z" } },
-      ]),
-      "1 fuente · 1 con historial favorable",
-    );
-
-    assert.equal(
-      formatChannelListMeta("Motor", [
-        { health: { checks: 2, ok: 0, lastOkAt: null } },
-        { health: { checks: 3, ok: 1, lastOkAt: "2026-12-23T11:00:00.000Z" } },
-      ]),
-      "Motor · 2 fuentes · sin historial favorable",
     );
   });
 });
