@@ -83,7 +83,9 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     maxSessions: config.maxSessions,
     maxViewers: config.maxViewers,
     ttlMs: config.ttlMs,
-    onOpenResult: (aceId, ok) => health.recordOpenOutcome(aceId, ok),
+    onOpenResult: (aceId, ok) => {
+      if (!ok) health.recordOpenOutcome(aceId, false);
+    },
   });
   const hlsCookies = createHlsCookieSigner(config.token);
   let probeAt = Number.NEGATIVE_INFINITY;

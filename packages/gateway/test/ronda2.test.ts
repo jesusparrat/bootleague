@@ -183,6 +183,12 @@ describe("estabilidad de healthTracker, config y límites", () => {
       assert.equal(afterRetry.sources[0]?.health.ok, 1);
       assert.equal(afterRetry.sources[0]?.health.lastOkAt, "2026-12-22T20:00:01.000Z");
 
+      // recordOpenOutcome con ok: true no debe inflar salud ni checks.
+      tracker.recordOpenOutcome(ace("a"), true);
+      const afterOpenOk = await tracker.readCatalog();
+      assert.equal(afterOpenOk.sources[0]?.health.checks, 1);
+      assert.equal(afterOpenOk.sources[0]?.health.ok, 1);
+
       // Limpieza de failureStates al expirar cooldown y al borrar fuentes.
       tracker.recordOpenOutcome(ace("b"), false);
       tracker.recordOpenOutcome(ace("b"), false);

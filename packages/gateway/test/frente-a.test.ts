@@ -335,6 +335,9 @@ describe("salud real de fuentes con debounce y cooldown", () => {
 
       const openA = await openSession(base, ace("a"));
       assert.equal(openA.response.status, 201);
+      const afterOpenA = await (await fetch(`${base}/v1/catalog`, { headers: headers() })).json() as Catalog;
+      assert.equal(afterOpenA.sources.find((s) => s.id === chA.source.id)?.health.checks, 0);
+      assert.equal(afterOpenA.sources.find((s) => s.id === chA.source.id)?.health.ok, 0);
 
       const openBFail1 = await openSession(base, ace("b"));
       assert.equal(openBFail1.response.status, 503);
