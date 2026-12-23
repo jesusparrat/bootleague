@@ -117,10 +117,11 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     const nameRow = document.createElement("span");
     nameRow.className = "channel-name-row";
 
-    if (item.channel.logoUrl) {
+    const safeLogo = safeLogoUrl(item.channel.logoUrl);
+    if (safeLogo) {
       const logo = document.createElement("img");
       logo.className = "channel-logo";
-      logo.src = item.channel.logoUrl;
+      logo.src = safeLogo;
       logo.alt = "";
       logo.loading = "lazy";
       logo.referrerPolicy = "no-referrer";
@@ -240,4 +241,15 @@ function chip(name: string, count: number, pressed: boolean): HTMLButtonElement 
   button.setAttribute("aria-pressed", pressed ? "true" : "false");
   button.textContent = `${name} ${count}`;
   return button;
+}
+
+function safeLogoUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
 }
