@@ -26,10 +26,16 @@ export type SessionTelemetry = {
   speedDown: number | null;
 };
 
+export type StatErrorReason = "no_stat_url" | "timeout" | "http_error" | "engine_error";
+
+export type StatResult =
+  | { ok: true; telemetry: SessionTelemetry }
+  | { ok: false; reason: StatErrorReason };
+
 export type Engine = {
   open(aceId: string): Promise<PlaybackHandle>;
   stop(handle: PlaybackHandle): Promise<void>;
-  stat(handle: PlaybackHandle): Promise<SessionTelemetry | null>;
+  stat(handle: PlaybackHandle): Promise<StatResult>;
   fetch(path: string, opts: { signal?: AbortSignal; range?: string | null }): Promise<EngineResponse>;
   probe(): Promise<{ ok: boolean; version: string | null }>;
 };
@@ -105,21 +111,32 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
     },
 
     async stat(handle) {
-      if (!handle.statPath) return null;
+      if (!handle.statPath) return { ok: false, reason: "no_stat_url" };
+      const timeout = AbortSignal.timeout(3_000);
       try {
-        const response = await fetch(localUrl(handle.statPath), { signal: AbortSignal.timeout(3_000) });
-        if (!response.ok) return null;
-        const payload = (await response.json()) as { error?: unknown; response?: Record<string, unknown> };
-        if (payload.error || !payload.response) return null;
+        const response = await fetch(localUrl(handle.statPath), { signal: timeout });
+        if (!response.ok) return { ok: false, reason: "http_error" };
+        let payload: { error?: unknown; response?: Record<string, unknown> };
+        try {
+          payload = (await response.json()) as { error?: unknown; response?: Record<string, unknown> };
+        } catch {
+          return { ok: false, reason: "engine_error" };
+        }
+        if (payload.error || !payload.response) return { ok: false, reason: "engine_error" };
         const body = payload.response;
         return {
-          status: asString(body.status),
-          peers: asFiniteNumber(body.peers),
-          progress: asFiniteNumber(body.progress),
-          speedDown: asFiniteNumber(body.speed_down),
+          ok: true,
+          telemetry: {
+            status: asString(body.status),
+            peers: asFiniteNumber(body.peers),
+            progress: asFiniteNumber(body.progress),
+            speedDown: asFiniteNumber(body.speed_down),
+          },
         };
-      } catch {
-        return null;
+      } catch (error) {
+        if (timeout.aborted) return { ok: false, reason: "timeout" };
+        if (error instanceof Error && error.name === "AbortError") return { ok: false, reason: "timeout" };
+        return { ok: false, reason: "engine_error" };
       }
     },
 

@@ -82,6 +82,7 @@ describe("iptv-player#1", () => {
       assert.equal(stack.mock.snapshot().active.length, 3);
       const denied = await openSession(stack.base, ace("d"));
       assert.equal(denied.response.status, 503);
+      assert.equal((denied.body as { code?: string }).code, "p2p_capacity");
       assert.equal(stack.mock.snapshot().opens.length, 3);
     } finally {
       await stack.close();
@@ -121,6 +122,7 @@ describe("iptv-player#1", () => {
       const first = await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       assert.equal(first.status, 503);
       assert.equal(first.headers.get("retry-after"), "1");
+      assert.equal(first.headers.get("x-bootlyga-upstream-reason"), "manifest_not_ready");
       await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       const third = await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       assert.equal(third.status, 200);
@@ -168,7 +170,7 @@ describe("concurrencia H2 en sessions", () => {
       },
       async stop() {},
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");
@@ -213,7 +215,7 @@ describe("concurrencia H2 en sessions", () => {
       },
       async stop() {},
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");
@@ -256,7 +258,7 @@ describe("concurrencia H2 en sessions", () => {
       },
       async stop() {},
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");
@@ -290,7 +292,7 @@ describe("concurrencia H2 en sessions", () => {
         throw new HttpError(502, "El motor ha fallado al parar.");
       },
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");
@@ -334,7 +336,7 @@ describe("concurrencia H2 en sessions", () => {
         return stopB.promise;
       },
       async stat() {
-        return null;
+        return { ok: false, reason: "no_stat_url" };
       },
       async fetch() {
         throw new Error("no usado");
