@@ -12,11 +12,13 @@ import {
   decideNativeStall,
   decideNativeStartup,
   NATIVE_WATCHDOG_TICK_MS,
+  recordNativeTimeout,
   resetNativeWatchdog,
   type NativeWatchdogSnapshot,
 } from "./native-watchdog.ts";
 import { waitForPlayableManifest } from "./manifest-wait.ts";
-import { statPollIntervalMs } from "./stat-poll.ts";
+import { statPollIntervalMs, readStatError } from "./stat-poll.ts";
+import { createPeersTracker, readUpstreamReason, recordIncident } from "./diagnostics.ts";
 import type HlsJs from "hls.js";
 
 export type PlayerPhase = "idle" | "connecting" | "ready" | "playing" | "error";
@@ -66,6 +68,18 @@ export function createPlayer(
   let nativeReloadUsed = false;
   let nativeStartupTimer: number | null = null;
   let nativeStartupAt = 0;
+  const peersTracker = createPeersTracker();
+  let lastStatError: string | undefined;
+
+  function bufferAheadSec(): number {
+    const { buffered, currentTime } = video;
+    for (let i = 0; i < buffered.length; i += 1) {
+      if (currentTime >= buffered.start(i) - 0.1 && currentTime <= buffered.end(i)) {
+        return Math.max(0, buffered.end(i) - currentTime);
+      }
+    }
+    return 0;
+  }
 
   function emit(next: Partial<PlayerState>) {
     if (next.phase !== undefined) phase = next.phase;
@@ -116,6 +130,7 @@ export function createPlayer(
       if (document.hidden) return;
       if (decideNativeStartup(nativeStartupAt, Date.now()) === "wait") return;
       stopNativeStartup();
+      recordNativeTimeout("startup");
       void invokeFatal(
         mine,
         "El directo no ha arrancado a tiempo. Prueba otra fuente o vuelve a intentarlo.",
@@ -130,14 +145,36 @@ export function createPlayer(
     const poll = () => {
       void api.sessionStat(sessionId).then((result) => {
         if (mine !== generation) return;
-        emit({ telemetry: result.available ? result.stat : null });
+        const nextTelemetry = result.available ? result.stat : null;
+        emit({ telemetry: nextTelemetry });
+        const statError = readStatError(result.statError);
+        if (statError && statError !== lastStatError) {
+          recordIncident({ source: "stat", statError, detail: "El motor no ha dado estadísticas." });
+        }
+        lastStatError = statError;
+        if (peersTracker.observe(nextTelemetry, Date.now())) {
+          recordIncident({
+            source: "stat",
+            cause: "no_peers",
+            detail: "Sin pares en varias lecturas seguidas.",
+          });
+        }
         if (phase === "playing") {
           stableStatPolls += 1;
           if (!video.paused) {
             markHlsPlaying(hlsRecovery, Date.now());
           }
         }
-      }).catch(() => {
+      }).catch((error: unknown) => {
+        if (error instanceof ApiError && mine === generation) {
+          recordIncident({
+            source: "stat",
+            status: error.status,
+            code: error.code,
+            upstreamReason: error.upstreamReason,
+            detail: "Falla la consulta de estadísticas.",
+          });
+        }
         // Si la consulta puntual falla, mantenemos el último estado conocido.
       }).finally(() => {
         if (mine !== generation || pollingPaused) return;
@@ -202,6 +239,7 @@ export function createPlayer(
         void video.play().catch(() => undefined);
         return;
       }
+      recordNativeTimeout("stall");
       void invokeFatal(
         mine,
         "El directo se ha quedado parado. Prueba otra fuente o vuelve a intentarlo.",
@@ -277,6 +315,7 @@ export function createPlayer(
       });
       return;
     }
+    recordNativeTimeout("video_error");
     void invokeFatal(
       mine,
       "El reproductor no ha podido abrir el directo. Prueba otra fuente o vuelve a intentarlo.",
@@ -345,6 +384,8 @@ export function createPlayer(
       const mine = ++generation;
       stableStatPolls = 0;
       hlsRecovery = createHlsRecoveryCounters();
+      peersTracker.reset();
+      lastStatError = undefined;
       await releaseCurrent(true);
       if (mine !== generation) return;
       emit({ phase: "connecting", message: "El motor está buscando pares.", telemetry: null });
@@ -354,6 +395,13 @@ export function createPlayer(
         session = await api.open(aceId);
       } catch (error) {
         if (mine !== generation) return;
+        recordIncident({
+          source: "api",
+          status: error instanceof ApiError ? error.status : undefined,
+          code: error instanceof ApiError ? error.code : undefined,
+          upstreamReason: error instanceof ApiError ? error.upstreamReason : undefined,
+          detail: "No se ha podido abrir la sesión.",
+        });
         if (callbacks.onFatal) {
           callbacks.onFatal();
           return;
@@ -441,7 +489,32 @@ export function createPlayer(
 
           player.on(Hls.Events.ERROR, (_event, data) => {
             if (mine !== generation || !data.fatal) return;
-            const decision = decideHlsFatalError(data, hlsRecovery, Date.now());
+            const details = data as {
+              type: string;
+              details?: string;
+              fatal: boolean;
+              response?: { code?: number };
+              networkDetails?: unknown;
+            };
+            recordIncident({
+              source: "hls",
+              hlsType: details.type,
+              hlsDetails: details.details,
+              fatal: details.fatal,
+              status: details.response?.code || undefined,
+              upstreamReason: readUpstreamReason(details.networkDetails),
+              detail: "Error de hls.js.",
+            });
+            const decision = decideHlsFatalError(data, hlsRecovery, Date.now(), bufferAheadSec());
+            if (decision.action === "micro-cut") {
+              stopNetworkRetry();
+              networkRetryTimer = window.setTimeout(() => {
+                networkRetryTimer = null;
+                if (mine !== generation) return;
+                player.startLoad();
+              }, decision.delayMs);
+              return;
+            }
             if (decision.action === "retry-network") {
               stopNetworkRetry();
               networkRetryTimer = window.setTimeout(() => {

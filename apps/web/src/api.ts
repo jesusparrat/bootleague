@@ -25,8 +25,18 @@ import type {
 
 export type { SessionResponse, SessionStatResponse, SessionTelemetry };
 
+export type StatError = "no_stat_url" | "timeout" | "http_error" | "engine_error";
+
+/** `/stat` con el campo opcional `statError` que añade el gateway (puede faltar). */
+export type SessionStatResult = SessionStatResponse & { statError?: StatError };
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly upstreamReason?: string,
+  ) {
     super(message);
     this.name = "ApiError";
   }
@@ -94,8 +104,20 @@ export function createApi(token: string) {
     if (init?.body) headers.set("content-type", "application/json");
     const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
     const text = await response.text();
-    const data = text ? JSON.parse(text) as { error?: string } : {};
-    if (!response.ok) throw new ApiError(data.error ?? "La petición ha fallado.", response.status);
+    let data: { error?: string; code?: string } = {};
+    try {
+      data = text ? JSON.parse(text) as typeof data : {};
+    } catch {
+      if (response.ok) throw new ApiError("Respuesta no válida del gateway.", response.status);
+    }
+    if (!response.ok) {
+      throw new ApiError(
+        data.error ?? "La petición ha fallado.",
+        response.status,
+        typeof data.code === "string" ? data.code : undefined,
+        response.headers.get("x-bootlyga-upstream-reason") ?? undefined,
+      );
+    }
     return data as T;
   }
 
@@ -151,7 +173,7 @@ export function createApi(token: string) {
     clearHlsAuth: () =>
       send<{ ok: boolean }>("/v1/hls/auth", { method: "DELETE" }),
     sessionStat: (sessionId: string) =>
-      send<SessionStatResponse>(`/v1/sessions/${sessionId}/stat`),
+      send<SessionStatResult>(`/v1/sessions/${sessionId}/stat`),
     release: (sessionId: string, playbackId: string) =>
       send<{ ok: boolean }>(`/v1/sessions/${sessionId}/viewers/${playbackId}`, {
         method: "DELETE",

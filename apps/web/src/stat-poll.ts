@@ -11,3 +11,10 @@ export function statPollIntervalMs(phase: PlayerPhase, stablePolls: number): num
   }
   return STAT_POLL_FAST_MS;
 }
+
+/** Convierte un `statError` desconocido o ausente en `undefined` (lectura tolerante). */
+export function readStatError(value: unknown): "no_stat_url" | "timeout" | "http_error" | "engine_error" | undefined {
+  return value === "no_stat_url" || value === "timeout" || value === "http_error" || value === "engine_error"
+    ? value
+    : undefined;
+}

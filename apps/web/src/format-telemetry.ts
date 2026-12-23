@@ -13,8 +13,8 @@ export function formatTelemetry(telemetry: SessionTelemetry | null): string {
   if (telemetry.peers !== null) {
     parts.push(`${telemetry.peers} ${telemetry.peers === 1 ? "par" : "pares"}`);
   }
-  if (telemetry.speedDown !== null && telemetry.speedDown > 0) {
-    parts.push(`${Math.round(telemetry.speedDown)} KB/s`);
+  if (telemetry.speedDown !== null) {
+    parts.push(`${Math.max(0, Math.round(telemetry.speedDown))} KB/s`);
   }
   return parts.join(" · ");
 }

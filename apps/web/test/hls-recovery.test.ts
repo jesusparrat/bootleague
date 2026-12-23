@@ -67,3 +67,25 @@ describe("recuperación hls.js", () => {
     assert.equal(counters.mediaRetries, 1);
   });
 });
+describe("micro-cortes con colchón", () => {
+  it("un corte de red con colchón no cambia de fuente ni gasta reintentos", () => {
+    const counters = createHlsRecoveryCounters();
+    const decision = decideHlsFatalError({ type: "networkError", fatal: true }, counters, 1_000, 8);
+    assert.equal(decision.action, "micro-cut");
+    assert.equal(counters.networkRetries, 0);
+  });
+
+  it("sin colchón se usa el camino normal", () => {
+    const counters = createHlsRecoveryCounters();
+    const decision = decideHlsFatalError({ type: "networkError", fatal: true }, counters, 1_000, 0.5);
+    assert.equal(decision.action, "retry-network");
+  });
+
+  it("el presupuesto global se agota y vuelve el camino normal", () => {
+    const counters = createHlsRecoveryCounters();
+    for (let i = 0; i < 4; i += 1) {
+      assert.equal(decideHlsFatalError({ type: "networkError", fatal: true }, counters, 1_000 + i, 8).action, "micro-cut");
+    }
+    assert.equal(decideHlsFatalError({ type: "networkError", fatal: true }, counters, 1_010, 8).action, "retry-network");
+  });
+});
