@@ -50,6 +50,16 @@ npm run dev:web
 
 La web de desarrollo está en `http://127.0.0.1:5173` y el proxy de Vite apunta al gateway.
 
+## Humo contra un despliegue vivo
+
+Para comprobar salud, catálogo y reproducción HLS real (una sesión a la vez, sin guardar IDs en el repo):
+
+```bash
+BOOTLYGA_TOKEN=tu-clave npm run smoke:live -- --base-url https://tu-maquina.tailnet.ts.net
+```
+
+Opcional: `--channels DAZN,F1` para priorizar nombres de canal, `--limit 3` y `--min-ok 1`.
+
 ## Motor real en PC, iPhone y TV (Tailscale Serve y LAN)
 
 Arranca la pila real con el motor Acestream en Docker:
