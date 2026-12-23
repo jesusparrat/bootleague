@@ -341,7 +341,12 @@ dom.fullscreenButton.addEventListener("click", () => {
   void toggleFullscreen();
 });
 
+dom.fullscreenExit.addEventListener("click", () => {
+  void toggleFullscreen();
+});
+
 document.addEventListener("fullscreenchange", syncFullscreenButton);
+document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
 
 dom.overlayPlay.addEventListener("click", () => {
   void state.player?.resume();
@@ -442,10 +447,20 @@ async function stopPlayback() {
   ui.renderStage();
 }
 
+function activeFullscreenElement(): Element | null {
+  const doc = document as Document & { webkitFullscreenElement?: Element | null };
+  return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
 async function toggleFullscreen() {
   try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
+    if (activeFullscreenElement()) {
+      const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
+      if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else {
+        await doc.webkitExitFullscreen?.();
+      }
       return;
     }
     if (dom.stageFrame.requestFullscreen) {
@@ -460,9 +475,10 @@ async function toggleFullscreen() {
 }
 
 function syncFullscreenButton() {
-  const active = Boolean(document.fullscreenElement);
+  const active = Boolean(activeFullscreenElement());
   dom.fullscreenButton.textContent = active ? "Salir de pantalla completa" : "Pantalla completa";
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
+  dom.fullscreenExit.hidden = !active;
 }
 
 async function removeChannel(id: string) {

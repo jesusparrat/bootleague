@@ -376,6 +376,30 @@ textarea {
   object-fit: contain;
 }
 
+.fullscreen-exit {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 4;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid rgba(242, 242, 239, 0.72);
+  border-radius: 2px;
+  background: rgba(14, 15, 17, 0.78);
+  color: #f2f2ef;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.fullscreen-exit:hover {
+  background: rgba(14, 15, 17, 0.94);
+  border-color: #f2f2ef;
+}
+
+.fullscreen-exit:focus-visible {
+  outline-color: #f2f2ef;
+}
+
 .stage-overlay {
   position: absolute;
   inset: 0;

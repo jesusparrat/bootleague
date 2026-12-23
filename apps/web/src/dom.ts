@@ -42,6 +42,7 @@ export const dom = {
   clock: must<HTMLElement>("#clock"),
   video: must<HTMLVideoElement>("#video"),
   fullscreenButton: must<HTMLButtonElement>("#fullscreen"),
+  fullscreenExit: must<HTMLButtonElement>("#fullscreen-exit"),
   stopButton: must<HTMLButtonElement>("#stop"),
   sourcesWrap: must<HTMLElement>("#sources-wrap"),
   sourcesContainer: must<HTMLElement>("#sources"),

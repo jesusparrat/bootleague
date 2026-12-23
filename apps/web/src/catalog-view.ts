@@ -1,4 +1,4 @@
-import { matchesQuery, type Catalog, type Channel, type Source } from "@bootlyga/domain";
+import { matchesQuery, normalize, type Catalog, type Channel, type Source } from "@bootlyga/domain";
 import type { ActiveSelection, AppState } from "./app-state.ts";
 import { sourcesForChannel } from "./failover.ts";
 
@@ -23,7 +23,8 @@ export function visibleChannels(state: AppState): { channel: Channel; primary: S
     return primary ? [{ channel, primary, sources }] : [];
   }).filter((item) => matchesQuery(item.channel, state.query));
   if (state.group === "Todos") return rows;
-  return rows.filter((item) => item.channel.group === state.group);
+  const targetGroup = normalize(state.group);
+  return rows.filter((item) => normalize(item.channel.group) === targetGroup);
 }
 
 export function nextSourceForActive(state: AppState): { channel: Channel; source: Source } | null {

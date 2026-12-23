@@ -115,6 +115,22 @@ describe("canales", () => {
     assert.equal(matchesQuery(added.channel, "formula"), true);
     assert.deepEqual(groupCounts(added.catalog.channels), [{ name: "Fórmula 1", count: 1 }]);
   });
+
+  it("unifica grupos duplicados por mayúsculas y acentos prefiriendo etiqueta no todo mayúsculas", () => {
+    const counts = groupCounts([
+      { group: "DEPORTES" },
+      { group: "DEPORTES" },
+      { group: "Deportes" },
+      { group: "Fútbol" },
+      { group: "Fútbol" },
+      { group: "Futbol" },
+      { group: "FUTBOL" },
+    ]);
+    assert.deepEqual(counts, [
+      { name: "Deportes", count: 3 },
+      { name: "Fútbol", count: 4 },
+    ]);
+  });
 });
 
 describe("mando", () => {
