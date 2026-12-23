@@ -1,10 +1,29 @@
 import { channelKey, normalize } from "./text.ts";
 import type { AgendaEvent, Channel, Source } from "./types.ts";
 
+export type SourceHealthTier = "reliable" | "untested" | "flaky" | "failing";
+
+const TIER_RANK: Record<SourceHealthTier, number> = {
+  reliable: 0,
+  untested: 1,
+  flaky: 2,
+  failing: 3,
+};
+
 /**
- * Ordena las fuentes de un canal para reproducción y failover.
- * Mantiene priority ascendente, relegando fuentes con historial de solo fallos
- * y dejando al final las fuentes ya fallidas en la sesión actual.
+ * Clasifica el historial de salud de una fuente en uno de cuatro niveles:
+ * fiable (>=50 % ok), sin probar (0 checks), dudosa (<50 % ok) o suele fallar (0 ok).
+ */
+export function sourceHealthTier(source: Pick<Source, "health">): SourceHealthTier {
+  const { ok, checks } = source.health;
+  if (checks <= 0) return "untested";
+  if (ok <= 0) return "failing";
+  return ok / checks >= 0.5 ? "reliable" : "flaky";
+}
+
+/**
+ * Ordena las fuentes de un canal para reproducción y failover en 5 niveles deterministas:
+ * 0 fiable, 1 sin probar, 2 dudosa, 3 suele fallar y 4 fallida en la sesión actual.
  */
 export function sortSourcesForPlayback(
   sources: readonly Source[],
@@ -12,17 +31,47 @@ export function sortSourcesForPlayback(
 ): Source[] {
   const failed = failedIds ? new Set(failedIds) : null;
   return [...sources].sort((a, b) => {
-    const rankDiff = sourceRank(a, failed) - sourceRank(b, failed);
-    if (rankDiff !== 0) return rankDiff;
+    const rankA = sourceRank(a, failed);
+    const rankB = sourceRank(b, failed);
+    if (rankA !== rankB) return rankA - rankB;
+
+    if (rankA === 0 || rankA === 2) {
+      const lastDiff = compareLastOkAtDesc(a.health.lastOkAt, b.health.lastOkAt);
+      if (lastDiff !== 0) return lastDiff;
+      const ratioDiff = healthRatio(b) - healthRatio(a);
+      if (ratioDiff !== 0) return ratioDiff;
+    } else if (rankA === 3) {
+      const checksDiff = a.health.checks - b.health.checks;
+      if (checksDiff !== 0) return checksDiff;
+    }
+
     if (a.priority !== b.priority) return a.priority - b.priority;
     return a.id.localeCompare(b.id);
   });
 }
 
 function sourceRank(source: Source, failed: Set<string> | null): number {
-  if (failed?.has(source.id)) return 2;
-  if (source.health.checks > 0 && source.health.ok === 0) return 1;
-  return 0;
+  if (failed?.has(source.id)) return 4;
+  return TIER_RANK[sourceHealthTier(source)];
+}
+
+function healthRatio(source: Source): number {
+  return source.health.checks > 0 ? source.health.ok / source.health.checks : 0;
+}
+
+function compareLastOkAtDesc(a: string | null, b: string | null): number {
+  const aTime = parseTimestamp(a);
+  const bTime = parseTimestamp(b);
+  if (aTime === bTime) return 0;
+  if (aTime === null) return 1;
+  if (bTime === null) return -1;
+  return bTime - aTime;
+}
+
+function parseTimestamp(value: string | null): number | null {
+  if (!value) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
 }
 
 /**

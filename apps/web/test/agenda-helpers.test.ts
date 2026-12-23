@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  formatSourceChipLabel,
   formatSourceHealth,
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,
   parseCsvList,
+  sourceHealthTierLabel,
   sportLabel,
 } from "../src/agenda-helpers.ts";
 
@@ -42,5 +44,48 @@ describe("helpers de agenda y salud", () => {
 
     assert.throws(() => parseAgendaImportPayload("{roto", "manual"));
     assert.throws(() => parseAgendaImportPayload("[]", "   "));
+  });
+
+  it("formatea la etiqueta y el contenido compacto del chip de fuente", () => {
+    assert.equal(sourceHealthTierLabel("reliable"), "Fiable");
+    assert.equal(sourceHealthTierLabel("untested"), "Sin probar");
+    assert.equal(sourceHealthTierLabel("flaky"), "Dudosa");
+    assert.equal(sourceHealthTierLabel("failing"), "Fallback");
+
+    assert.equal(
+      formatSourceChipLabel(
+        {
+          quality: "FHD",
+          label: "Principal",
+          health: { checks: 4, ok: 3, lastOkAt: "2026-12-23T10:00:00.000Z" },
+        },
+        0,
+      ),
+      "Fuente 1 · Fiable · FHD · Principal · 3/4 ok",
+    );
+
+    assert.equal(
+      formatSourceChipLabel(
+        {
+          quality: "HD",
+          label: null,
+          health: { checks: 0, ok: 0, lastOkAt: null },
+        },
+        1,
+      ),
+      "Fuente 2 · Sin probar · HD",
+    );
+
+    assert.equal(
+      formatSourceChipLabel(
+        {
+          quality: null,
+          label: "Backup",
+          health: { checks: 2, ok: 0, lastOkAt: null },
+        },
+        2,
+      ),
+      "Fuente 3 · Fallback · Backup · 0/2 ok",
+    );
   });
 });

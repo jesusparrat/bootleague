@@ -1,5 +1,5 @@
-import type { SourceHealth } from "@bootlyga/domain";
-import { formatSourceHealth } from "./agenda-helpers.ts";
+import { sourceHealthTier, type SourceHealth } from "@bootlyga/domain";
+import { formatSourceChipLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
@@ -113,14 +113,8 @@ function renderSources(
     button.className = "source-chip";
     const selected = source.id === selection.source.id;
     button.setAttribute("aria-pressed", selected ? "true" : "false");
-    const healthText = formatSourceHealth(source.health, true) || null;
-    const label = [
-      `Fuente ${index + 1}`,
-      source.quality,
-      source.label,
-      healthText,
-    ].filter(Boolean).join(" · ");
-    button.textContent = label;
+    button.dataset.healthTier = sourceHealthTier(source);
+    button.textContent = formatSourceChipLabel(source, index);
     button.addEventListener("click", () => {
       actions.onPickSource(selection.channel.id, source.id);
     });

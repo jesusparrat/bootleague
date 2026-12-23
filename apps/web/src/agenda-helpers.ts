@@ -1,4 +1,11 @@
-import type { EventInput, ImportEventsRequest, SourceHealth, Sport } from "@bootlyga/domain";
+import {
+  sourceHealthTier,
+  type EventInput,
+  type ImportEventsRequest,
+  type SourceHealth,
+  type SourceHealthTier,
+  type Sport,
+} from "@bootlyga/domain";
 
 export const SPORT_LABELS: Record<Sport, string> = {
   nfl: "NFL",
@@ -14,6 +21,17 @@ export function sportLabel(sport: Sport): string {
   return SPORT_LABELS[sport] ?? sport;
 }
 
+export const HEALTH_TIER_LABELS: Record<SourceHealthTier, string> = {
+  reliable: "Fiable",
+  untested: "Sin probar",
+  flaky: "Dudosa",
+  failing: "Fallback",
+};
+
+export function sourceHealthTierLabel(tier: SourceHealthTier): string {
+  return HEALTH_TIER_LABELS[tier];
+}
+
 /**
  * Formato discreto de salud real basada únicamente en checks y ok observados.
  * Cuando compact es true y aún no hay pruebas, devuelve cadena vacía.
@@ -23,6 +41,21 @@ export function formatSourceHealth(health: SourceHealth, compact = false): strin
     return compact ? "" : "sin pruebas";
   }
   return `${health.ok}/${health.checks} ok`;
+}
+
+export function formatSourceChipLabel(
+  source: { quality: string | null; label: string | null; health: SourceHealth },
+  index: number,
+): string {
+  const tier = sourceHealthTier(source);
+  const healthText = formatSourceHealth(source.health, true) || null;
+  return [
+    `Fuente ${index + 1}`,
+    sourceHealthTierLabel(tier),
+    source.quality,
+    source.label,
+    healthText,
+  ].filter(Boolean).join(" · ");
 }
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
