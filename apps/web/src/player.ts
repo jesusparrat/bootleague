@@ -73,10 +73,14 @@ export function createPlayer(
 
   function bufferAheadSec(): number {
     const { buffered, currentTime } = video;
-    for (let i = 0; i < buffered.length; i += 1) {
-      if (currentTime >= buffered.start(i) - 0.1 && currentTime <= buffered.end(i)) {
-        return Math.max(0, buffered.end(i) - currentTime);
+    try {
+      for (let i = 0; i < buffered.length; i += 1) {
+        if (currentTime >= buffered.start(i) - 0.1 && currentTime <= buffered.end(i)) {
+          return Math.max(0, buffered.end(i) - currentTime);
+        }
       }
+    } catch {
+      return 0;
     }
     return 0;
   }
