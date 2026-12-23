@@ -45,8 +45,12 @@ export function renderStage(state: AppState, actions: StageActions): void {
   dom.overlaySettings.hidden = true;
   dom.overlayPlay.hidden = true;
 
+  const peersText = state.playerState.telemetry && state.playerState.telemetry.peers !== null
+    ? `${state.playerState.telemetry.peers} ${state.playerState.telemetry.peers === 1 ? "par" : "pares"}`
+    : null;
+
   if (phase === "connecting") {
-    dom.stageKicker.textContent = "Buscando pares";
+    dom.stageKicker.textContent = peersText ? `Buscando pares · ${peersText}` : "Buscando pares";
     const statusText = telemetryLine ? `${sourceTag} · ${telemetryLine}` : `${sourceTag} · ${state.playerState.message}`;
     dom.stageStatus.textContent = statusText;
     dom.overlayKicker.textContent = "Buscando pares";
@@ -66,7 +70,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "playing") {
-    dom.stageKicker.textContent = "En directo";
+    dom.stageKicker.textContent = peersText ? `En directo · ${peersText}` : "En directo";
     dom.stageStatus.textContent = telemetryLine
       ? `${sourceTag} · ${telemetryLine}`
       : `${sourceTag} · ${state.playerState.message || "Señal en marcha."}`;

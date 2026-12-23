@@ -58,6 +58,41 @@ export function formatSourceChipLabel(
   ].filter(Boolean).join(" · ");
 }
 
+/**
+ * Deriva un monograma corto (1-2 caracteres) del nombre de un canal para su avatar.
+ */
+export function channelMonogram(name: string): string {
+  const words = name
+    .trim()
+    .split(/[\s\-_/·]+/)
+    .filter(Boolean);
+  if (words.length === 0) return "?";
+  if (words.length >= 2) {
+    const first = words[0]?.[0] ?? "";
+    const second = words[1]?.[0] ?? "";
+    return `${first}${second}`.toUpperCase();
+  }
+  return (words[0] ?? "?").slice(0, 2).toUpperCase();
+}
+
+/**
+ * Línea secundaria honesta para la lista de canales: nunca vende un 1/1 como garantía.
+ */
+export function formatChannelListMeta(
+  group: string,
+  sources: readonly { health: SourceHealth }[],
+): string {
+  const count = sources.length;
+  const sourceLabel = count === 1 ? "1 fuente" : `${count} fuentes`;
+  const hasHistory = sources.some((source) => source.health.checks > 0);
+  let historyLabel: string | null = null;
+  if (hasHistory) {
+    const favorable = sources.filter((source) => sourceHealthTier(source) === "reliable").length;
+    historyLabel = favorable > 0 ? `${favorable} con historial favorable` : "sin historial favorable";
+  }
+  return [group || null, sourceLabel, historyLabel].filter(Boolean).join(" · ");
+}
+
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_RE = /^(\d{2}):(\d{2})$/;
 
