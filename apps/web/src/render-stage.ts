@@ -9,6 +9,29 @@ export type StageActions = {
   onPickSource(channelId: string, sourceId: string): void;
 };
 
+let stagePeersEl: HTMLParagraphElement | null = null;
+
+function ensureStagePeersEl(): HTMLParagraphElement {
+  if (!stagePeersEl) {
+    stagePeersEl = document.createElement("p");
+    stagePeersEl.className = "stage-peers";
+    stagePeersEl.hidden = true;
+    dom.stageKicker.after(stagePeersEl);
+  }
+  return stagePeersEl;
+}
+
+function updateStagePeers(text: string | null): void {
+  const el = ensureStagePeersEl();
+  if (text) {
+    el.textContent = text;
+    el.hidden = false;
+  } else {
+    el.textContent = "";
+    el.hidden = true;
+  }
+}
+
 export function renderStage(state: AppState, actions: StageActions): void {
   const selection = activeSelection(state);
   const hasChannels = state.catalog.channels.length > 0;
@@ -21,6 +44,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
 
   if (!selection) {
     dom.stageKicker.textContent = hasChannels ? "En espera" : "Sin canales";
+    updateStagePeers(null);
     dom.stageTitle.textContent = hasChannels ? "Elige un canal" : "Añade tus canales";
     dom.stageStatus.textContent = "";
 
@@ -50,7 +74,8 @@ export function renderStage(state: AppState, actions: StageActions): void {
     : null;
 
   if (phase === "connecting") {
-    dom.stageKicker.textContent = peersText ? `Buscando pares · ${peersText}` : "Buscando pares";
+    dom.stageKicker.textContent = "Buscando pares";
+    updateStagePeers(peersText);
     const statusText = telemetryLine ? `${sourceTag} · ${telemetryLine}` : `${sourceTag} · ${state.playerState.message}`;
     dom.stageStatus.textContent = statusText;
     dom.overlayKicker.textContent = "Buscando pares";
@@ -60,6 +85,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "ready") {
     dom.stageKicker.textContent = "Señal lista";
+    updateStagePeers(null);
     dom.stageStatus.textContent = telemetryLine
       ? `${sourceTag} · ${telemetryLine}`
       : `${sourceTag} · ${state.playerState.message || "Pulsa para reproducir."}`;
@@ -70,7 +96,8 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "playing") {
-    dom.stageKicker.textContent = peersText ? `En directo · ${peersText}` : "En directo";
+    dom.stageKicker.textContent = "En directo";
+    updateStagePeers(peersText);
     dom.stageStatus.textContent = telemetryLine
       ? `${sourceTag} · ${telemetryLine}`
       : `${sourceTag} · ${state.playerState.message || "Señal en marcha."}`;
@@ -78,6 +105,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = true;
   } else if (phase === "error") {
     dom.stageKicker.textContent = "Error";
+    updateStagePeers(null);
     dom.stageStatus.textContent = telemetryLine ? `${state.playerState.message} (${telemetryLine})` : state.playerState.message;
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
@@ -86,6 +114,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else {
     dom.stageKicker.textContent = "En espera";
+    updateStagePeers(null);
     dom.stageStatus.textContent = "";
     dom.overlayKicker.textContent = "En espera";
     dom.overlayTitle.textContent = channel.name;

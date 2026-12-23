@@ -397,6 +397,10 @@ textarea {
 
 .stage-heading {
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
 }
 
 .kicker {
@@ -404,8 +408,19 @@ textarea {
   color: var(--ink-2);
 }
 
+.stage-peers {
+  margin: 0 0 6px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
 #stage-title {
   margin: 0;
+  flex: 1 0 100%;
   font-size: clamp(24px, 3.2vw, 38px);
   overflow-wrap: break-word;
 }

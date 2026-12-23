@@ -68,11 +68,11 @@ export function channelMonogram(name: string): string {
     .filter(Boolean);
   if (words.length === 0) return "?";
   if (words.length >= 2) {
-    const first = words[0]?.[0] ?? "";
-    const second = words[1]?.[0] ?? "";
+    const first = Array.from(words[0] ?? "")[0] ?? "";
+    const second = Array.from(words[1] ?? "")[0] ?? "";
     return `${first}${second}`.toUpperCase();
   }
-  return (words[0] ?? "?").slice(0, 2).toUpperCase();
+  return Array.from(words[0] ?? "?").slice(0, 2).join("").toUpperCase();
 }
 
 /**

@@ -95,6 +95,8 @@ describe("helpers de agenda y salud", () => {
     assert.equal(channelMonogram("DAZN LaLiga"), "DL");
     assert.equal(channelMonogram("F1 TV"), "FT");
     assert.equal(channelMonogram("La1"), "LA");
+    assert.equal(channelMonogram("🏀 Basket"), "🏀B");
+    assert.equal(channelMonogram("🏀X"), "🏀X");
     assert.equal(channelMonogram("   "), "?");
 
     assert.equal(
