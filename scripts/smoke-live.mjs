@@ -15,6 +15,9 @@ export function parseArgs(argv) {
     minOk: 1,
     timeoutMs: 12_000,
     attempts: 2,
+    reportHealth: false,
+    allSources: false,
+    json: false,
   };
   for (let i = 2; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -47,6 +50,15 @@ export function parseArgs(argv) {
         break;
       case "--attempts":
         out.attempts = parsePositiveInt(next(), "attempts");
+        break;
+      case "--report-health":
+        out.reportHealth = true;
+        break;
+      case "--all-sources":
+        out.allSources = true;
+        break;
+      case "--json":
+        out.json = true;
         break;
       case "--help":
       case "-h":
@@ -87,7 +99,7 @@ function logErr(...parts) {
 
 /**
  * @param {{ channels: { id: string; name: string }[]; sources: { id: string; channelId: string; acestreamId: string; label: string | null; priority: number }[] }} catalog
- * @param {{ limit: number; channelFilters: string[] | null }} opts
+ * @param {{ limit: number; channelFilters: string[] | null; allSources?: boolean }} opts
  */
 export function pickTargets(catalog, opts) {
   const channelById = new Map(catalog.channels.map((c) => [c.id, c]));
@@ -121,8 +133,11 @@ export function pickTargets(catalog, opts) {
       return a.id.localeCompare(b.id);
     });
     if (!sources.length) continue;
-    targets.push({ channel, source: sources[0] });
-    if (targets.length >= opts.limit) break;
+    const picked = opts.allSources ? sources : [sources[0]];
+    for (const source of picked) {
+      targets.push({ channel, source });
+      if (targets.length >= opts.limit) return targets;
+    }
   }
   return targets;
 }
@@ -206,14 +221,14 @@ async function fetchWithTimeout(url, init, timeoutMs, fetchImpl = fetch) {
   return fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
-async function readHealth(baseUrl, timeoutMs) {
+async function readHealth(baseUrl, timeoutMs, quiet = false) {
   const res = await fetchWithTimeout(`${baseUrl}/health`, {}, timeoutMs);
   const body = await res.json().catch(() => ({}));
   if (res.status !== 200) throw new Error(`/health respondió ${res.status}`);
   const engine = body.engine ?? {};
   const version = engine.version ?? engine.build ?? "(sin versión)";
   const status = body.status ?? "?";
-  log(`health: ${status}, motor: ${version}`);
+  if (!quiet) log(`health: ${status}, motor: ${version}`);
   return body;
 }
 
@@ -346,6 +361,51 @@ export async function teardownSmokePlayback(
   return { delViewer, delHls, delLabel, deleteFailures };
 }
 
+/** Envía el resultado real de la prueba de una fuente al gateway. Nunca lanza. */
+export async function reportSourceHealth(
+  { baseUrl, token, sourceId, ok, at = new Date().toISOString(), timeoutMs = 12_000 },
+  fetchImpl = fetch,
+) {
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/sources/${encodeURIComponent(sourceId)}/health`,
+      {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify({ ok: Boolean(ok), at }),
+      },
+      timeoutMs,
+      fetchImpl,
+    );
+    if (res.ok) {
+      return { ok: true, status: String(res.status), error: null };
+    }
+    const errText = await res.text().catch(() => "");
+    const suffix = errText ? ` ${maskSecrets(errText).slice(0, 80)}` : "";
+    return { ok: false, status: `http_${res.status}`, error: `POST /v1/sources/${sourceId}/health ${res.status}${suffix}` };
+  } catch (err) {
+    const message = maskSecrets(err instanceof Error ? err.message : String(err));
+    return { ok: false, status: "error", error: `POST /v1/sources/${sourceId}/health failed: ${message}` };
+  }
+}
+
+function maskDeep(value) {
+  if (typeof value === "string") return maskSecrets(value);
+  if (Array.isArray(value)) return value.map(maskDeep);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = maskDeep(item);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function formatJsonReport(report) {
+  return JSON.stringify(maskDeep(report));
+}
+
 function printHelp() {
   log(`Uso: node scripts/smoke-live.mjs [opciones]
   --base-url <url>     (BOOTLYGA_URL o http://127.0.0.1:8080)
@@ -354,45 +414,71 @@ function printHelp() {
   --channels <a,b>     filtro parcial por nombre de canal
   --min-ok <n>         mínimo de aciertos (1)
   --timeout-ms <ms>    (12000)
-  --attempts <n>       reintentos de manifiesto (2)`);
+  --attempts <n>       reintentos de manifiesto (2)
+  --report-health      reporta ok/fallo real a POST /v1/sources/:id/health
+  --all-sources        incluye todas las fuentes de cada canal hasta --limit
+  --json               imprime un único JSON estructurado por stdout`);
 }
 
-function pad(s, w) {
+function pad(s, w, truncate = true) {
   const t = String(s ?? "");
-  return t.length >= w ? t.slice(0, w) : t + " ".repeat(w - t.length);
+  if (t.length >= w) return truncate ? t.slice(0, w) : t;
+  return t + " ".repeat(w - t.length);
+}
+
+/** Formatea la tabla humana sin truncar reason, statErr ni del. */
+export function formatResultsTable(rows) {
+  const reasonW = Math.max(24, ...rows.map((r) => String(r.reason ?? "").length));
+  const statW = Math.max(24, ...rows.map((r) => String(r.statError ?? "").length));
+  const delW = Math.max(12, ...rows.map((r) => String(r.del ?? "").length));
+  const header = `${pad("canal", 22)} ${pad("label", 14)} ${pad("ok", 4)} ${pad("m3u8", 5)} ${pad("reason", reasonW, false)} ${pad("ms", 6)} ${pad("statErr", statW, false)} ${pad("segmento", 16)} ${pad("del", delW, false)}`;
+  const lines = rows.map(
+    (r) =>
+      `${pad(r.canal, 22)} ${pad(r.label, 14)} ${pad(r.resultado, 4)} ${pad(r.manifest, 5)} ${pad(r.reason, reasonW, false)} ${pad(r.ms, 6)} ${pad(r.statError, statW, false)} ${pad(r.seg, 16)} ${pad(r.del, delW, false)}`,
+  );
+  return [header, ...lines].join("\n");
 }
 
 async function main() {
   const args = parseArgs(process.argv);
   let deleteFailures = 0;
   let okCount = 0;
+  let reportedOk = 0;
+  let reportedFail = 0;
+  let reportFailures = 0;
+  let health = null;
   const rows = [];
 
   try {
-    await readHealth(args.baseUrl, args.timeoutMs);
+    health = await readHealth(args.baseUrl, args.timeoutMs, args.json);
     const catalog = await readCatalog(args.baseUrl, args.token, args.timeoutMs);
     const targets = pickTargets(catalog, {
       limit: args.limit,
       channelFilters: args.channels,
+      allSources: args.allSources,
     });
     if (!targets.length) {
       logErr("No hay fuentes en el catálogo para probar.");
       process.exit(1);
     }
-    log(`Probando ${targets.length} fuente(s), secuencial…`);
+    if (!args.json) log(`Probando ${targets.length} fuente(s), secuencial…`);
 
     for (const { channel, source } of targets) {
       const label = source.label ?? "-";
       const row = {
         canal: channel.name,
+        sourceId: source.id,
         label,
         resultado: "FAIL",
+        ok: false,
         manifest: "-",
+        manifestStatus: null,
         reason: "",
         ms: 0,
         statError: "-",
         seg: "-",
         del: "-",
+        healthReportStatus: null,
       };
       let sessionId = null;
       let playbackId = null;
@@ -444,6 +530,7 @@ async function main() {
           args.attempts,
         );
         row.manifest = probe.manifestStatus ?? "-";
+        row.manifestStatus = probe.manifestStatus;
         row.reason = probe.reason || "-";
         row.ms = probe.ms;
         row.statError = probe.statLine ?? "-";
@@ -456,6 +543,7 @@ async function main() {
           segSummary = `${seg.status}/${seg.bytes}/${seg.tsOk ? "0x47" : "no"}`;
           if (seg.status === 200 && seg.tsOk) {
             row.resultado = "OK";
+            row.ok = true;
             okCount += 1;
           } else {
             row.reason = row.reason === "-" ? "segmento inválido" : row.reason;
@@ -476,6 +564,25 @@ async function main() {
         });
         if (tear.delLabel !== "-") row.del = tear.delLabel;
         deleteFailures += tear.deleteFailures;
+
+        if (args.reportHealth) {
+          const report = await reportSourceHealth({
+            baseUrl: args.baseUrl,
+            token: args.token,
+            sourceId: source.id,
+            ok: row.ok,
+            at: new Date().toISOString(),
+            timeoutMs: args.timeoutMs,
+          });
+          row.healthReportStatus = report.status;
+          if (report.ok) {
+            if (row.ok) reportedOk += 1;
+            else reportedFail += 1;
+          } else {
+            reportFailures += 1;
+            logErr(report.error ?? `report_health ${report.status}`);
+          }
+        }
       }
       rows.push(row);
     }
@@ -484,16 +591,37 @@ async function main() {
     process.exit(1);
   }
 
-  log("");
-  log(
-    `${pad("canal", 22)} ${pad("label", 14)} ${pad("ok", 4)} ${pad("m3u8", 5)} ${pad("reason", 18)} ${pad("ms", 6)} ${pad("statErr", 12)} ${pad("segmento", 16)} ${pad("del", 4)}`,
-  );
-  for (const r of rows) {
-    log(
-      `${pad(r.canal, 22)} ${pad(r.label, 14)} ${pad(r.resultado, 4)} ${pad(r.manifest, 5)} ${pad(r.reason, 18)} ${pad(r.ms, 6)} ${pad(r.statError, 12)} ${pad(r.seg, 16)} ${pad(r.del, 4)}`,
+  if (args.json) {
+    console.log(
+      formatJsonReport({
+        health,
+        targets: rows.map((r) => ({
+          channel: r.canal,
+          sourceId: r.sourceId,
+          label: r.label,
+          ok: r.ok,
+          manifestStatus: r.manifestStatus,
+          reason: r.reason,
+          ms: r.ms,
+          statLine: r.statError,
+          seg: r.seg,
+          del: r.del,
+          healthReportStatus: r.healthReportStatus,
+        })),
+        okCount,
+        minOk: args.minOk,
+        deleteFailures,
+        reportFailures,
+      }),
     );
+  } else {
+    log("");
+    log(formatResultsTable(rows));
+    const reportSuffix = args.reportHealth
+      ? ` reportedOk=${reportedOk} reportedFail=${reportedFail} reportFailures=${reportFailures}`
+      : "";
+    log(`\nok=${okCount} minOk=${args.minOk} deleteFailures=${deleteFailures}${reportSuffix}`);
   }
-  log(`\nok=${okCount} minOk=${args.minOk} deleteFailures=${deleteFailures}`);
 
   const success = okCount >= args.minOk && deleteFailures === 0;
   process.exit(success ? 0 : 1);
