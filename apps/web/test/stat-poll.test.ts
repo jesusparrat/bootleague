@@ -13,3 +13,12 @@ describe("polling adaptativo de /stat", () => {
     assert.equal(statPollIntervalMs("playing", STAT_POLLS_UNTIL_SLOW), STAT_POLL_SLOW_MS);
   });
 });
+describe("readStatError", () => {
+  it("acepta los valores del contrato y descarta el resto", async () => {
+    const { readStatError } = await import("../src/stat-poll.ts");
+    assert.equal(readStatError("timeout"), "timeout");
+    assert.equal(readStatError("no_stat_url"), "no_stat_url");
+    assert.equal(readStatError("otra_cosa"), undefined);
+    assert.equal(readStatError(undefined), undefined);
+  });
+});

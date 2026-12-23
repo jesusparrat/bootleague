@@ -55,3 +55,15 @@ describe("watchdog HLS nativo: arranque y visibilidad", () => {
     assert.equal(decideNativeStall(next, 9, 100_000 + 5_000, false, false), "ok");
   });
 });
+
+describe("recordNativeTimeout", () => {
+  it("anota el tiempo agotado nativo como fallo del reproductor", async () => {
+    const { clearIncidents, getIncidents } = await import("../src/diagnostics.ts");
+    const { recordNativeTimeout } = await import("../src/native-watchdog.ts");
+    clearIncidents();
+    recordNativeTimeout("startup");
+    const [incident] = getIncidents();
+    assert.equal(incident?.source, "native");
+    assert.equal(incident?.cause, "player_error");
+  });
+});
