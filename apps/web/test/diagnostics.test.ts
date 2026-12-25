@@ -107,7 +107,7 @@ describe("diagnostics", () => {
   it("etiqueta en español y lectura de cabecera", () => {
     const incident = recordIncident({ source: "hls", status: 503, upstreamReason: "manifest_not_ready" });
     assert.equal(formatIncidentLabel(incident), "Fallo del motor (manifest_not_ready)");
-    const response = new Response(null, { headers: { "X-Bootlyga-Upstream-Reason": "engine_timeout" } });
+    const response = new Response(null, { headers: { "X-BootLeague-Upstream-Reason": "engine_timeout" } });
     assert.equal(readUpstreamReason(response), "engine_timeout");
     assert.equal(readUpstreamReason(undefined), undefined);
   });

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { emptyCatalog, parseCatalog } from "@bootlyga/domain";
+import { emptyCatalog, parseCatalog } from "@bootleague/domain";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
 import { createEngine, type Engine } from "../src/engine.ts";
@@ -53,7 +53,7 @@ describe("auth y cors", () => {
       assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
       assert.equal(
         allowed.headers.get("access-control-expose-headers"),
-        "X-Bootlyga-Upstream-Reason",
+        "X-BootLeague-Upstream-Reason",
       );
       const denied = await fetch(`${stack.base}/health`, { headers: { origin: "https://otro.example" } });
       assert.equal(denied.headers.get("access-control-allow-origin"), null);
@@ -67,15 +67,15 @@ describe("auth y cors", () => {
   });
 
   it("un asterisco en la configuración no arranca", () => {
-    assert.throws(() => loadConfig({ BOOTLYGA_TOKEN: "x", BOOTLYGA_CORS_ORIGINS: "*" }), /no admite/);
+    assert.throws(() => loadConfig({ BOOTLEAGUE_TOKEN: "x", BOOTLEAGUE_CORS_ORIGINS: "*" }), /no admite/);
   });
 
   it("el token de CI y los de ejemplo se rechazan en producción", () => {
     assert.throws(
-      () => loadConfig({ NODE_ENV: "production", BOOTLYGA_TOKEN: "ci-bootlyga-token-018" }),
+      () => loadConfig({ NODE_ENV: "production", BOOTLEAGUE_TOKEN: "ci-bootleague-token-018" }),
       /ejemplo/,
     );
-    const ok = loadConfig({ NODE_ENV: "production", BOOTLYGA_TOKEN: "clave-real-de-casa-123456" });
+    const ok = loadConfig({ NODE_ENV: "production", BOOTLEAGUE_TOKEN: "clave-real-de-casa-123456" });
     assert.equal(ok.token, "clave-real-de-casa-123456");
   });
 
@@ -200,7 +200,7 @@ describe("proxy", () => {
   it("e2e-stack.sh no sobrescribe .env ni fija el token de CI", async () => {
     const script = await readFile(path.resolve(import.meta.dirname, "../../../scripts/e2e-stack.sh"), "utf8");
     assert.equal(/>\s*\.env\b/.test(script), false);
-    assert.equal(script.includes("ci-bootlyga-token-018"), false);
+    assert.equal(script.includes("ci-bootleague-token-018"), false);
   });
 
   it("GET /v1/sessions/:id/stat exige auth y devuelve telemetría real del motor", async () => {
@@ -235,8 +235,8 @@ describe("proxy", () => {
 
   it("cookie HLS HttpOnly autoriza solo GET /v1/hls/..., respeta Secure y Range/206, y caduca", async () => {
     assert.throws(
-      () => loadConfig({ BOOTLYGA_TOKEN: "x", BOOTLYGA_SECURE_COOKIE: "siempre" }),
-      /BOOTLYGA_SECURE_COOKIE/,
+      () => loadConfig({ BOOTLEAGUE_TOKEN: "x", BOOTLEAGUE_SECURE_COOKIE: "siempre" }),
+      /BOOTLEAGUE_SECURE_COOKIE/,
     );
 
     const stack = await startStack({ hlsCookieTtlSec: 60 });
@@ -252,7 +252,7 @@ describe("proxy", () => {
       });
       assert.equal(opened.status, 201);
       const setCookie = opened.headers.get("set-cookie") ?? "";
-      assert.equal(setCookie.includes("bootlyga_hls="), true);
+      assert.equal(setCookie.includes("bootleague_hls="), true);
       assert.equal(setCookie.includes("HttpOnly"), true);
       assert.equal(setCookie.includes("SameSite=Lax"), true);
       assert.equal(setCookie.includes("Path=/v1/hls/"), true);
@@ -311,7 +311,7 @@ describe("proxy", () => {
       });
       assert.equal(renewedManifest.status, 200);
       const renewedSetCookie = renewedManifest.headers.get("set-cookie") ?? "";
-      assert.equal(renewedSetCookie.includes("bootlyga_hls="), true);
+      assert.equal(renewedSetCookie.includes("bootleague_hls="), true);
       assert.equal(renewedSetCookie.includes("Secure"), true);
       const renewedPair = renewedSetCookie.split(";")[0] ?? "";
 
@@ -433,10 +433,10 @@ describe("proxy", () => {
       },
     };
 
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-h1-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-h1-"));
     const clock = manualClock(1_000_000);
     const config = loadConfig({
-      BOOTLYGA_TOKEN: TOKEN,
+      BOOTLEAGUE_TOKEN: TOKEN,
       ACE_BASE: engineBase,
       CATALOG_PATH: path.join(dir, "catalog.json"),
       NODE_ENV: "test",
@@ -608,14 +608,14 @@ describe("proxy", () => {
       },
     };
 
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-res-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-res-"));
     const webRoot = path.join(dir, "public");
     const { mkdir } = await import("node:fs/promises");
     await mkdir(webRoot, { recursive: true });
-    await writeFile(path.join(webRoot, "manifest.webmanifest"), JSON.stringify({ name: "Bootlyga" }));
+    await writeFile(path.join(webRoot, "manifest.webmanifest"), JSON.stringify({ name: "BootLeague" }));
 
     const config = loadConfig({
-      BOOTLYGA_TOKEN: TOKEN,
+      BOOTLEAGUE_TOKEN: TOKEN,
       ACE_BASE: engineBase,
       CATALOG_PATH: path.join(dir, "catalog.json"),
       WEB_ROOT: webRoot,
@@ -640,7 +640,7 @@ describe("proxy", () => {
       const segRes = await fetch(`${base}${segLine}`, { headers: headers() });
       assert.equal(segRes.status, 503);
       assert.equal(segRes.headers.get("retry-after"), "1");
-      assert.equal(segRes.headers.get("x-bootlyga-upstream-reason"), "engine_timeout");
+      assert.equal(segRes.headers.get("x-bootleague-upstream-reason"), "engine_timeout");
 
       const huge = JSON.stringify({ text: "x".repeat(1_050_000) });
       const tooLarge = await fetch(`${base}/v1/import/m3u`, {

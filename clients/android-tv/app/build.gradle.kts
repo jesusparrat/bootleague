@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "es.bootlyga.tv"
+    namespace = "es.bootleague.tv"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "es.bootlyga.tv"
+        applicationId = "es.bootleague.tv"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -20,12 +20,12 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("BOOTLYGA_KEYSTORE_PATH")
+            val keystorePath = System.getenv("BOOTLEAGUE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
                 storeFile = file(keystorePath)
-                storePassword = System.getenv("BOOTLYGA_STORE_PASSWORD")
-                keyAlias = System.getenv("BOOTLYGA_KEY_ALIAS")
-                keyPassword = System.getenv("BOOTLYGA_KEY_PASSWORD")
+                storePassword = System.getenv("BOOTLEAGUE_STORE_PASSWORD")
+                keyAlias = System.getenv("BOOTLEAGUE_KEY_ALIAS")
+                keyPassword = System.getenv("BOOTLEAGUE_KEY_PASSWORD")
             }
         }
     }
@@ -37,7 +37,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            val keystorePath = System.getenv("BOOTLYGA_KEYSTORE_PATH")
+            val keystorePath = System.getenv("BOOTLEAGUE_KEYSTORE_PATH")
             if (!keystorePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }

@@ -1,4 +1,4 @@
-import { formatMadridClock } from "@bootlyga/domain";
+import { formatMadridClock } from "@bootleague/domain";
 import { dom } from "./dom.ts";
 
 export function startClock(): void {

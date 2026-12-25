@@ -1,4 +1,4 @@
-import { moveFocus, type Slot } from "@bootlyga/domain";
+import { moveFocus, type Slot } from "@bootleague/domain";
 import { dom } from "./dom.ts";
 
 export function bindFocusNavigation(settingsOpen: () => boolean): void {

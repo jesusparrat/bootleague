@@ -55,7 +55,7 @@ describe("diagnóstico del calentamiento", () => {
     clearIncidents();
     const original = globalThis.fetch;
     globalThis.fetch = (async () =>
-      new Response("", { status: 503, headers: { "X-Bootlyga-Upstream-Reason": "manifest_not_ready" } })) as typeof fetch;
+      new Response("", { status: 503, headers: { "X-BootLeague-Upstream-Reason": "manifest_not_ready" } })) as typeof fetch;
     try {
       const ok = await waitForPlayableManifest("/m", "t", new AbortController().signal, {
         retryMs: 5,

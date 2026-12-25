@@ -15,7 +15,7 @@ import {
   updateChannel,
   updateSource,
   type Catalog,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 import {
   clearHlsSetCookie,
   createHlsCookieSigner,
@@ -703,7 +703,7 @@ function sendRetryLater(res: ServerResponse, reason: UpstreamReason) {
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "no-store",
     "retry-after": "1",
-    "x-bootlyga-upstream-reason": reason,
+    "x-bootleague-upstream-reason": reason,
   });
   res.end("buscando pares");
 }

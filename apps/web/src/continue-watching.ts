@@ -1,4 +1,4 @@
-import type { Catalog, Channel, Source } from "@bootlyga/domain";
+import type { Catalog, Channel, Source } from "@bootleague/domain";
 import { LAST_CHANNEL_KEY } from "./constants.ts";
 import { firstPlayableSource, isPlayableSource } from "./playable-source.ts";
 import type { SessionStores } from "./session.ts";

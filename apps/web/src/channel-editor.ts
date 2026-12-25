@@ -1,4 +1,4 @@
-import { QUALITIES, SPORTS, type Quality, type Source, type Sport } from "@bootlyga/domain";
+import { QUALITIES, SPORTS, type Quality, type Source, type Sport } from "@bootleague/domain";
 import { formatSourceHealth, parseCsvList, sportLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { dom } from "./dom.ts";

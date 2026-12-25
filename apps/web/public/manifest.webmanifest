@@ -1,6 +1,6 @@
 {
-  "name": "Bootlyga",
-  "short_name": "Bootlyga",
+  "name": "BootLeague",
+  "short_name": "BootLeague",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0E0F11",

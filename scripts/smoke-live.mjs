@@ -1,5 +1,5 @@
 /**
- * Humo ligero contra un despliegue vivo de Bootlyga (una sesión a la vez).
+ * Humo ligero contra un despliegue vivo de BootLeague (una sesión a la vez).
  * No persiste IDs Acestream ni tokens en disco.
  */
 import { pathToFileURL } from "node:url";
@@ -8,8 +8,8 @@ const ACE_HEX = /[a-fA-F0-9]{40}/g;
 
 export function parseArgs(argv) {
   const out = {
-    baseUrl: process.env.BOOTLYGA_URL ?? "http://127.0.0.1:8080",
-    token: process.env.BOOTLYGA_TOKEN ?? "",
+    baseUrl: process.env.BOOTLEAGUE_URL ?? "http://127.0.0.1:8080",
+    token: process.env.BOOTLEAGUE_TOKEN ?? "",
     limit: 3,
     channels: null,
     minOk: 1,
@@ -82,7 +82,7 @@ export function maskSecrets(input) {
   const text = typeof input === "string" ? input : String(input);
   return text
     .replace(ACE_HEX, "<aceId>")
-    .replace(/bootlyga_hls=[^\s;]*/gi, "bootlyga_hls=<masked>")
+    .replace(/bootleague_hls=[^\s;]*/gi, "bootleague_hls=<masked>")
     .replace(/token=[^\s&"']+/gi, "token=<masked>")
     .replace(/Bearer\s+\S+/gi, "Bearer <masked>");
 }
@@ -208,7 +208,7 @@ function sessionPostHeaders(baseUrl, token) {
 
 function parseHlsCookie(setCookie, baseUrl) {
   const issues = [];
-  if (!setCookie.includes("bootlyga_hls=")) issues.push("sin bootlyga_hls");
+  if (!setCookie.includes("bootleague_hls=")) issues.push("sin bootleague_hls");
   if (!/;\s*HttpOnly/i.test(setCookie) && !setCookie.includes("HttpOnly")) issues.push("sin HttpOnly");
   if (baseUrl.startsWith("https://") && !/;\s*Secure/i.test(setCookie) && !setCookie.includes("Secure")) {
     issues.push("sin Secure");
@@ -261,7 +261,7 @@ async function tryManifestAndStat(baseUrl, token, sessionId, manifestPath, hlsCo
     try {
       const manRes = await fetchWithTimeout(manifestUrl, { headers: cookieHeader }, timeoutMs);
       manifestStatus = manRes.status;
-      reason = manRes.headers.get("x-bootlyga-upstream-reason") ?? "";
+      reason = manRes.headers.get("x-bootleague-upstream-reason") ?? "";
       if (manRes.status === 503 && attempt < attempts) {
         await new Promise((r) => setTimeout(r, 2000));
         continue;
@@ -408,8 +408,8 @@ export function formatJsonReport(report) {
 
 function printHelp() {
   log(`Uso: node scripts/smoke-live.mjs [opciones]
-  --base-url <url>     (BOOTLYGA_URL o http://127.0.0.1:8080)
-  --token <token>      (BOOTLYGA_TOKEN)
+  --base-url <url>     (BOOTLEAGUE_URL o http://127.0.0.1:8080)
+  --token <token>      (BOOTLEAGUE_TOKEN)
   --limit <n>          fuentes a probar (3)
   --channels <a,b>     filtro parcial por nombre de canal
   --min-ok <n>         mínimo de aciertos (1)

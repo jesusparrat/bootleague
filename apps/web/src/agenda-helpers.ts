@@ -5,7 +5,7 @@ import {
   type SourceHealth,
   type SourceHealthTier,
   type Sport,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 
 export const SPORT_LABELS: Record<Sport, string> = {
   nfl: "NFL",

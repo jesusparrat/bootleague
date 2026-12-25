@@ -1,4 +1,4 @@
-import { sourceHealthTier, type Source, type SourceHealth } from "@bootlyga/domain";
+import { sourceHealthTier, type Source, type SourceHealth } from "@bootleague/domain";
 import { formatSourceHealth, sourceHealthTierLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";

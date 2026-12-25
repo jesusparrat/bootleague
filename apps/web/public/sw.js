@@ -1,4 +1,4 @@
-const SHELL = "bootlyga-shell";
+const SHELL = "bootleague-shell";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

@@ -1,4 +1,4 @@
-import { sortSourcesForPlayback, type Source } from "@bootlyga/domain";
+import { sortSourcesForPlayback, type Source } from "@bootleague/domain";
 import { isPlayableSource } from "./playable-source.ts";
 
 export type FailoverContext = {

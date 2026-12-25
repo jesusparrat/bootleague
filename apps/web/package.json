@@ -1,5 +1,5 @@
 {
-  "name": "@bootlyga/web",
+  "name": "@bootleague/web",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "@bootlyga/domain": "*",
+    "@bootleague/domain": "*",
     "@fontsource-variable/archivo": "^5.2.6",
     "@fontsource-variable/doto": "^5.2.6",
     "@fontsource/ibm-plex-mono": "^5.2.5",

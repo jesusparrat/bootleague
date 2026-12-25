@@ -1,4 +1,4 @@
-import { channelSection, matchesQuery, normalize, type Catalog, type Channel, type Source } from "@bootlyga/domain";
+import { channelSection, matchesQuery, normalize, type Catalog, type Channel, type Source } from "@bootleague/domain";
 import type { ActiveSelection, AppState } from "./app-state.ts";
 import { sourcesForChannel } from "./failover.ts";
 import { firstPlayableSource } from "./playable-source.ts";

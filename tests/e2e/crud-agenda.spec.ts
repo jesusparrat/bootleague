@@ -1,8 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-const TOKEN = process.env.BOOTLYGA_TOKEN ?? "";
-if (!TOKEN) throw new Error("Falta BOOTLYGA_TOKEN");
+const TOKEN = process.env.BOOTLEAGUE_TOKEN ?? "";
+if (!TOKEN) throw new Error("Falta BOOTLEAGUE_TOKEN");
 
 const ACE_ONE = "2222222222222222222222222222222222222222";
 const ACE_TWO = "3333333333333333333333333333333333333333";

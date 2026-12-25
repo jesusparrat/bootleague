@@ -8,7 +8,7 @@ El motor no corre en el televisor. Corre en el PC de casa y se alcanza por Tails
 
 - JDK 17
 - Android SDK con `compileSdk` 35 (API 35)
-- Un gateway Bootlyga accesible desde el televisor
+- Un gateway BootLeague accesible desde el televisor
 
 ## Compilar en local
 
@@ -45,7 +45,7 @@ Tailscale no usa Funnel: el acceso queda dentro del tailnet.
 
 ### LAN doméstica
 
-El `compose.yaml` por defecto publica el gateway en `127.0.0.1`. Para que el televisor llegue por la red local, levanta el stack con `compose.lan.yaml` (misma clave `BOOTLYGA_TOKEN`, puerto accesible en la LAN).
+El `compose.yaml` por defecto publica el gateway en `127.0.0.1`. Para que el televisor llegue por la red local, levanta el stack con `compose.lan.yaml` (misma clave `BOOTLEAGUE_TOKEN`, puerto accesible en la LAN).
 
 Ejemplo de URL en Ajustes: `http://192.168.1.10:8080`.
 
@@ -61,7 +61,7 @@ Además, `GatewayUrl.kt` **solo acepta `http://` en hosts locales o privados**: 
 2. **Código de 6 dígitos** generado en la PWA (`POST /v1/pairing/redeem` en el gateway).
 3. **Canjear código y guardar**: la app guarda el token Bearer devuelto.
 
-También puedes pegar el token manualmente (misma clave que `BOOTLYGA_TOKEN` en el servidor). No va en la query.
+También puedes pegar el token manualmente (misma clave que `BOOTLEAGUE_TOKEN` en el servidor). No va en la query.
 
 Con **código de 6 dígitos**, usa solo **Canjear código y guardar** (el código es de un solo uso; no hay «Probar conexión» en ese modo). Con **token manual**, puedes **Probar conexión** (`GET /v1/catalog`) antes de **Guardar y continuar**.
 
@@ -85,8 +85,8 @@ Las versiones de producción para Android TV se publican con una etiqueta `andro
 
 ```bash
 keytool -genkeypair -v \
-  -keystore bootlyga-tv-release.jks \
-  -alias bootlyga-tv \
+  -keystore bootleague-tv-release.jks \
+  -alias bootleague-tv \
   -keyalg RSA -keysize 2048 -validity 10000 \
   -storetype JKS
 ```
@@ -95,10 +95,10 @@ keytool -genkeypair -v \
 
 | Secret | Valor |
 |--------|--------|
-| `BOOTLYGA_KEYSTORE_BASE64` | Salida de `base64 -w0 bootlyga-tv-release.jks` (en macOS: `base64 -i bootlyga-tv-release.jks`) |
-| `BOOTLYGA_STORE_PASSWORD` | Contraseña del keystore |
-| `BOOTLYGA_KEY_ALIAS` | Alias de la clave (por ejemplo `bootlyga-tv`) |
-| `BOOTLYGA_KEY_PASSWORD` | Contraseña de la clave |
+| `BOOTLEAGUE_KEYSTORE_BASE64` | Salida de `base64 -w0 bootleague-tv-release.jks` (en macOS: `base64 -i bootleague-tv-release.jks`) |
+| `BOOTLEAGUE_STORE_PASSWORD` | Contraseña del keystore |
+| `BOOTLEAGUE_KEY_ALIAS` | Alias de la clave (por ejemplo `bootleague-tv`) |
+| `BOOTLEAGUE_KEY_PASSWORD` | Contraseña de la clave |
 
 3. Subir una release: incrementar `versionCode` y `versionName` en `app/build.gradle.kts`, commit, etiqueta y push:
 
@@ -115,4 +115,4 @@ El APK debug y el firmado no comparten firma. La primera vez que instales una re
 
 ### Buscar actualización en la app
 
-En **Ajustes**, **Buscar actualización** consulta la API de GitHub Releases del repositorio público, elige la release más reciente con etiqueta `android-tv-v*`, descarga `latest.json` y el APK por HTTPS, verifica SHA-256 y abre el instalador del sistema. Hace falta permitir «Instalar aplicaciones desconocidas» para Bootlyga TV si el sistema lo pide.
+En **Ajustes**, **Buscar actualización** consulta la API de GitHub Releases del repositorio público, elige la release más reciente con etiqueta `android-tv-v*`, descarga `latest.json` y el APK por HTTPS, verifica SHA-256 y abre el instalador del sistema. Hace falta permitir «Instalar aplicaciones desconocidas» para BootLeague TV si el sistema lo pide.

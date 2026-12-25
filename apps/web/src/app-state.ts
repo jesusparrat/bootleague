@@ -1,4 +1,4 @@
-import type { AgendaEvent, Catalog, Channel, Section, Source, Sport } from "@bootlyga/domain";
+import type { AgendaEvent, Catalog, Channel, Section, Source, Sport } from "@bootleague/domain";
 import type { Api } from "./api.ts";
 import type { Player, PlayerState } from "./player.ts";
 import type { SessionRole } from "./session-role.ts";

@@ -11,4 +11,4 @@ mpv --http-header-fields="Authorization: Bearer <clave>" \
 
 La sesión se abre con `POST /v1/sessions` y se cierra con `DELETE` cuando el reproductor para. El motor sigue en Docker, en el PC de casa. No se embebe el binario.
 
-El contrato de canales está en `@bootlyga/domain`.
+El contrato de canales está en `@bootleague/domain`.

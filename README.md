@@ -1,4 +1,4 @@
-# Bootlyga
+# BootLeague
 
 Reproductor de deportes en directo para casa. El motor Acestream vive en un contenedor. El gateway es el único origen que ven el navegador, el móvil, el televisor y, más adelante, el escritorio. La lista de canales la pone quien usa el aparato.
 
@@ -33,7 +33,7 @@ El simulador es la pila por defecto porque el binario oficial es de código cerr
 
 ```bash
 cp .env.example .env
-# cambia BOOTLYGA_TOKEN. El valor de ejemplo se rechaza en producción.
+# cambia BOOTLEAGUE_TOKEN. El valor de ejemplo se rechaza en producción.
 docker compose up --build
 ```
 
@@ -44,7 +44,7 @@ Sin Docker, en tres terminales:
 ```bash
 npm install
 npm run dev:mock
-BOOTLYGA_TOKEN=una-clave-larga-de-casa ACE_BASE=http://127.0.0.1:6878 CATALOG_PATH=data/catalog.json npm run dev:gateway
+BOOTLEAGUE_TOKEN=una-clave-larga-de-casa ACE_BASE=http://127.0.0.1:6878 CATALOG_PATH=data/catalog.json npm run dev:gateway
 npm run dev:web
 ```
 
@@ -55,7 +55,7 @@ La web de desarrollo está en `http://127.0.0.1:5173` y el proxy de Vite apunta 
 Para comprobar salud, catálogo y reproducción HLS real (una sesión a la vez, sin guardar IDs en el repo):
 
 ```bash
-BOOTLYGA_TOKEN=tu-clave npm run smoke:live -- --base-url https://tu-maquina.tailnet.ts.net
+BOOTLEAGUE_TOKEN=tu-clave npm run smoke:live -- --base-url https://tu-maquina.tailnet.ts.net
 ```
 
 Opcional: `--channels DAZN,F1` para priorizar nombres de canal, `--limit 3`, `--min-ok 1`, `--all-sources` (incluye todas las fuentes por canal ordenadas por prioridad hasta `--limit`), `--report-health` (envía el resultado real a `POST /v1/sources/:id/health`) y `--json` (imprime un único JSON estructurado por stdout sin secretos).
@@ -74,15 +74,15 @@ La imagen es linux/amd64. Un mini PC N100 entra. ARM no.
 
 ### Cómo conectar dispositivos
 
-- **En el propio PC:** abre `http://127.0.0.1:8080` en Chrome, Edge, Firefox o Safari. En `compose.yaml`, `BOOTLYGA_SECURE_COOKIE` viene en `auto` (detecta HTTP local sin `Secure` y HTTPS con `Secure`).
-- **Por Tailscale Serve (opción principal):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Desde iPhone, portátil o TV dentro de la tailnet accede a `https://<maquina>.<tailnet>.ts.net`. Pon `BOOTLYGA_SECURE_COOKIE=true` en `.env` para que la cookie `bootlyga_hls` lleve siempre `Secure` (recomendado en HTTPS). En `auto`, solo se confía en `X-Forwarded-Proto` si la petición llega desde un proxy local de confianza (p. ej. el propio `tailscale serve` en `127.0.0.1`), no desde clientes de la LAN que envíen esa cabecera a mano. No uses `tailscale funnel`.
+- **En el propio PC:** abre `http://127.0.0.1:8080` en Chrome, Edge, Firefox o Safari. En `compose.yaml`, `BOOTLEAGUE_SECURE_COOKIE` viene en `auto` (detecta HTTP local sin `Secure` y HTTPS con `Secure`).
+- **Por Tailscale Serve (opción principal):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Desde iPhone, portátil o TV dentro de la tailnet accede a `https://<maquina>.<tailnet>.ts.net`. Pon `BOOTLEAGUE_SECURE_COOKIE=true` en `.env` para que la cookie `bootleague_hls` lleve siempre `Secure` (recomendado en HTTPS). En `auto`, solo se confía en `X-Forwarded-Proto` si la petición llega desde un proxy local de confianza (p. ej. el propio `tailscale serve` en `127.0.0.1`), no desde clientes de la LAN que envíen esa cabecera a mano. No uses `tailscale funnel`.
 - **Por LAN doméstica (override opcional):** por defecto `compose.yaml` ata el gateway a `127.0.0.1:8080`. Si necesitas acceso directo sin Tailscale desde la red local, añade el override `compose.lan.yaml`:
 
 ```bash
 docker compose -f compose.yaml -f compose.engine.yaml -f compose.lan.yaml up --build
 ```
 
-  Mantén `BOOTLYGA_SECURE_COOKIE=auto` (o `false` solo en LAN privada) para que Safari en iPhone envíe la cookie `HttpOnly` sobre HTTP local.
+  Mantén `BOOTLEAGUE_SECURE_COOKIE=auto` (o `false` solo en LAN privada) para que Safari en iPhone envíe la cookie `HttpOnly` sobre HTTP local.
 
 Los puertos P2P del motor (8621) no se publican. El motor sale a buscar pares. Publicarlos en la LAN puede ayudar más adelante. No es el ajuste de esta versión.
 
@@ -92,9 +92,9 @@ La clave va en `Authorization: Bearer`. Si llega en la query (`token`, `access_t
 
 Para vincular un dispositivo nuevo sin teclear una clave larga (por ejemplo, con el mando del televisor), un dispositivo ya autenticado puede emitir un código numérico temporal de 6 dígitos (un solo uso, TTL de 5 minutos, máximo 5 códigos activos simultáneos) mediante `POST /v1/pairing`, y el dispositivo nuevo lo canjea con `POST /v1/pairing/redeem` (con límite de intentos fallidos).
 
-La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite una cookie `HttpOnly` firmada (`bootlyga_hls`, `SameSite=Lax`, `Path=/v1/hls/`), y tanto `GET /v1/sessions/:sessionId/stat` como `GET /v1/hls/:sessionId/index.m3u8` la renuevan de forma deslizante cuando le queda menos de la mitad del TTL para soportar emisiones largas. La cookie solo autoriza lecturas `GET /v1/hls/:sessionId/...` sobre rutas reescritas pertenecientes a esa sesión activa (conjuntos LRU acotados por sesión) y nunca abre endpoints de catálogo, estadísticas, agenda, emparejamiento o gestión.
+La PWA guarda la clave en `sessionStorage` y `hls.js` la pone en cada petición del manifiesto y de los segmentos en escritorio y Android. En iPhone y Safari (HLS nativo sin `MediaSource` estándar), `POST /v1/sessions` emite una cookie `HttpOnly` firmada (`bootleague_hls`, `SameSite=Lax`, `Path=/v1/hls/`), y tanto `GET /v1/sessions/:sessionId/stat` como `GET /v1/hls/:sessionId/index.m3u8` la renuevan de forma deslizante cuando le queda menos de la mitad del TTL para soportar emisiones largas. La cookie solo autoriza lecturas `GET /v1/hls/:sessionId/...` sobre rutas reescritas pertenecientes a esa sesión activa (conjuntos LRU acotados por sesión) y nunca abre endpoints de catálogo, estadísticas, agenda, emparejamiento o gestión.
 
-CORS no lleva `*`. Si `BOOTLYGA_CORS_ORIGINS` está vacío, no se envía `Access-Control-Allow-Origin`. Cuando un origen está permitido explícitamente, se incluye `Access-Control-Allow-Credentials: true`. Un `*` en la variable impide arrancar.
+CORS no lleva `*`. Si `BOOTLEAGUE_CORS_ORIGINS` está vacío, no se envía `Access-Control-Allow-Origin`. Cuando un origen está permitido explícitamente, se incluye `Access-Control-Allow-Credentials: true`. Un `*` en la variable impide arrancar.
 
 ## Sesiones y resiliencia
 
@@ -106,7 +106,7 @@ Si el manifiesto o un segmento todavía no están listos (o el motor supera el t
 
 ## API del gateway
 
-Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootlyga_hls`).
+Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootleague_hls`).
 
 | Método y ruta | Función |
 |---|---|
@@ -114,11 +114,11 @@ Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas la
 | `POST /v1/pairing` | Genera en memoria un código de 6 dígitos de un solo uso (TTL 5 min, máx. 5 activos, `201`). Exige Bearer. |
 | `POST /v1/pairing/redeem` | Canjea `{ "code": "123456" }` sin Bearer (`200 { token }`, `400 invalid_code`, `401 pairing_invalid_or_expired`, `429 too_many_attempts`). |
 | `GET /v1/stats` | Sesiones activas, espectadores y TTL restante. |
-| `POST /v1/sessions` | Abre o reutiliza sesión para `aceId` (`201`) y emite la cookie `bootlyga_hls`. |
+| `POST /v1/sessions` | Abre o reutiliza sesión para `aceId` (`201`) y emite la cookie `bootleague_hls`. |
 | `GET /v1/sessions/:sessionId/stat` | Telemetría real del motor (`status`, `peers`, `progress`, `speedDown`) y renovación deslizante de la cookie HLS. |
 | `DELETE /v1/sessions/:sessionId/viewers/:playbackId` | Libera un espectador (sin body); si era el último, para la sesión en el motor. |
 | `DELETE /v1/sessions/:sessionId` | Parada forzada inmediata de toda la sesión. |
-| `DELETE /v1/hls/auth` | Revoca la cookie `bootlyga_hls` (`Max-Age=0`). |
+| `DELETE /v1/hls/auth` | Revoca la cookie `bootleague_hls` (`Max-Age=0`). |
 | `GET /v1/hls/:sessionId/index.m3u8` | Proxy y reescritura del manifiesto hacia rutas internas del gateway, con renovación deslizante de la cookie HLS. |
 | `GET /v1/hls/:sessionId/media?path=...` | Proxy de sub-playlists y segmentos (con soporte `Range`/`206`), confinado a las rutas reescritas de esa sesión (`403` en cualquier otra ruta). |
 | `GET /v1/catalog` | Devuelve el catálogo completo (`channels`, `sources`, `events`). |
@@ -154,7 +154,7 @@ Encadena `typecheck`, `lint`, tests unitarios e integración (`npm test`), `buil
 
 Comprobaciones adicionales:
 
-- Tests unitarios de la PWA: `npm test -w @bootlyga/web`
+- Tests unitarios de la PWA: `npm test -w @bootleague/web`
 - Tests de carga y concurrencia en proceso: `packages/gateway/test/load.test.ts`
 - Job `resilience` en CI (`.github/workflows/ci.yml`): ejecuta los tests de fallos de `packages/mock-engine`, el soak contra mock-engine y gateway en proceso (`node --import tsx scripts/soak.mjs`) y la validación de `docker compose -f compose.yaml -f compose.engine.yaml config`.
 
@@ -165,9 +165,13 @@ Comprobaciones adicionales:
 - hls.js (Apache-2.0) en la web. El escritorio, cuando llegue, puede usar libmpv con la misma ruta y la cabecera `Authorization`, como hace Kiro con Tauri.
 - El motor no se copia. Se tira de la imagen oficial en el momento de ejecutar.
 
+## Renombrado desde Bootlyga
+
+El proyecto y las variables de entorno pasaron de `bootlyga` / `BOOTLYGA_*` a `bootleague` / `BOOTLEAGUE_*`. En despliegues existentes, actualiza `.env`, secrets de CI y compose antes de reiniciar. En Android TV, desinstala una vez el APK de prueba con `applicationId` `es.bootlyga.tv` antes de instalar `es.bootleague.tv`.
+
 ## Licencias de lo que sí se incluye
 
-Código de Bootlyga: MIT, ver `LICENSE`.
+Código de BootLeague: MIT, ver `LICENSE`.
 
 Fuentes OFL en el build de la web: Archivo, IBM Plex Mono y Doto. Copias de la licencia en `third_party/fonts/`.
 

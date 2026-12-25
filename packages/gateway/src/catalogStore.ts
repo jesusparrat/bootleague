@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { emptyCatalog, parseCatalog, type Catalog } from "@bootlyga/domain";
+import { emptyCatalog, parseCatalog, type Catalog } from "@bootleague/domain";
 import { log } from "./log.ts";
 
 export type CatalogStore = {

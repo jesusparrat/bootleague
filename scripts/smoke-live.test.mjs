@@ -23,10 +23,10 @@ const syntheticAce = () => `${"a".repeat(39)}b`;
 
 describe("smoke-live helpers", () => {
   it("parseArgs aplica defaults y flags", () => {
-    const prevUrl = process.env.BOOTLYGA_URL;
-    const prevToken = process.env.BOOTLYGA_TOKEN;
-    delete process.env.BOOTLYGA_URL;
-    delete process.env.BOOTLYGA_TOKEN;
+    const prevUrl = process.env.BOOTLEAGUE_URL;
+    const prevToken = process.env.BOOTLEAGUE_TOKEN;
+    delete process.env.BOOTLEAGUE_URL;
+    delete process.env.BOOTLEAGUE_TOKEN;
     try {
       const args = parseArgs([
         "node",
@@ -68,19 +68,19 @@ describe("smoke-live helpers", () => {
       assert.equal(withFlags.allSources, true);
       assert.equal(withFlags.json, true);
     } finally {
-      if (prevUrl !== undefined) process.env.BOOTLYGA_URL = prevUrl;
-      if (prevToken !== undefined) process.env.BOOTLYGA_TOKEN = prevToken;
+      if (prevUrl !== undefined) process.env.BOOTLEAGUE_URL = prevUrl;
+      if (prevToken !== undefined) process.env.BOOTLEAGUE_TOKEN = prevToken;
     }
   });
 
   it("maskSecrets enmascara aceId, cookie HLS y token", () => {
     const ace = syntheticAce();
-    const raw = `cookie bootlyga_hls=valor POST aceId=${ace} token=abc123 Bearer xyz`;
+    const raw = `cookie bootleague_hls=valor POST aceId=${ace} token=abc123 Bearer xyz`;
     const masked = maskSecrets(raw);
     assert.ok(!masked.includes(ace));
-    assert.ok(!masked.includes("bootlyga_hls=valor"));
+    assert.ok(!masked.includes("bootleague_hls=valor"));
     assert.ok(masked.includes("<aceId>"));
-    assert.ok(masked.includes("bootlyga_hls=<masked>"));
+    assert.ok(masked.includes("bootleague_hls=<masked>"));
     assert.ok(masked.includes("token=<masked>"));
     assert.ok(masked.includes("Bearer <masked>"));
   });
@@ -255,7 +255,7 @@ segment/000.ts
           label: "A",
           ok: false,
           manifestStatus: 503,
-          reason: `Bearer mi-token token=abc bootlyga_hls=val ${ace}`,
+          reason: `Bearer mi-token token=abc bootleague_hls=val ${ace}`,
           ms: 100,
           statLine: "status=prebuffering peers=0 progress=0 speedDown=0",
           seg: "-",
@@ -272,7 +272,7 @@ segment/000.ts
     assert.ok(!raw.includes(ace));
     assert.ok(!raw.includes("mi-token"));
     assert.ok(!raw.includes("token=abc"));
-    assert.ok(!raw.includes("bootlyga_hls=val"));
+    assert.ok(!raw.includes("bootleague_hls=val"));
     assert.equal(parsed.targets[0].del, "200/hls:200");
     assert.equal(parsed.targets[0].healthReportStatus, "200");
   });
@@ -325,7 +325,7 @@ segment/000.ts
       if (url === "/v1/sessions" && req.method === "POST") {
         res.writeHead(201, {
           "content-type": "application/json",
-          "set-cookie": "bootlyga_hls=abc; HttpOnly; Path=/v1/hls",
+          "set-cookie": "bootleague_hls=abc; HttpOnly; Path=/v1/hls",
         });
         res.end(JSON.stringify({
           sessionId: sid,

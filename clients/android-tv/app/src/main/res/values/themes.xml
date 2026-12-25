@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.BootlygaTv" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.BootLeagueTv" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/paper_dark</item>
         <item name="android:colorPrimary">@color/flag</item>
     </style>

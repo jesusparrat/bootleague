@@ -1,5 +1,5 @@
 {
-  "name": "bootlyga",
+  "name": "bootleague",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,13 +13,13 @@
   ],
   "scripts": {
     "typecheck": "tsc -p packages/domain && tsc -p packages/gateway && tsc -p packages/mock-engine && tsc -p apps/web",
-    "test": "node --import tsx --test packages/domain/test/*.test.ts packages/gateway/test/*.test.ts packages/mock-engine/test/*.test.ts && npm test -w @bootlyga/web",
-    "build": "npm run build -w @bootlyga/web && npm run build -w @bootlyga/gateway && npm run build -w @bootlyga/mock-engine",
+    "test": "node --import tsx --test packages/domain/test/*.test.ts packages/gateway/test/*.test.ts packages/mock-engine/test/*.test.ts && npm test -w @bootleague/web",
+    "build": "npm run build -w @bootleague/web && npm run build -w @bootleague/gateway && npm run build -w @bootleague/mock-engine",
     "lint": "eslint .",
     "check": "make check",
     "dev:mock": "tsx packages/mock-engine/src/index.ts",
     "dev:gateway": "tsx packages/gateway/src/index.ts",
-    "dev:web": "npm run dev -w @bootlyga/web",
+    "dev:web": "npm run dev -w @bootleague/web",
     "smoke": "node scripts/smoke.mjs",
     "smoke:live": "node scripts/smoke-live.mjs",
     "stack": "docker compose up --build"

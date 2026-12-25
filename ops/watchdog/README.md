@@ -1,6 +1,6 @@
 # Watchdog en el host
 
-Script de ejemplo para un mini PC que ejecuta Bootlyga con Docker Compose. Corre **en el host** (cron o systemd timer), no dentro de un contenedor con acceso al socket Docker montado como atajo permanente.
+Script de ejemplo para un mini PC que ejecuta BootLeague con Docker Compose. Corre **en el host** (cron o systemd timer), no dentro de un contenedor con acceso al socket Docker montado como atajo permanente.
 
 Archivo: `watchdog.example.sh`
 
@@ -16,20 +16,20 @@ Archivo: `watchdog.example.sh`
 
 ## Salvaguardas
 
-- **`flock`** en `LOCK_FILE` (por defecto `/var/run/bootlyga-watchdog.lock`) evita ejecuciones solapadas.
+- **`flock`** en `LOCK_FILE` (por defecto `/var/run/bootleague-watchdog.lock`) evita ejecuciones solapadas.
 - **`COOLDOWN_SEC`** (por defecto 300): tiempo mínimo entre reinicios.
 - **`MAX_RESTARTS`** (por defecto 3) en **`RESTART_WINDOW_SEC`** (por defecto 3600): al superar el límite deja de reiniciar y escribe una línea de alerta en el log.
-- Estado en `STATE_DIR` (por defecto `/var/lib/bootlyga-watchdog`).
+- Estado en `STATE_DIR` (por defecto `/var/lib/bootleague-watchdog`).
 
 ## Variables de entorno
 
 | Variable | Por defecto | Uso |
 | --- | --- | --- |
-| `BOOTLYGA_DIR` | Auto solo si el script sigue en `ops/watchdog/` dentro del clone | **Obligatorio** si copias el script a `/usr/local/bin` |
-| `COMPOSE_FILE_*` | `compose.yaml`, `compose.engine.yaml`, `compose.gluetun.example.yaml` | Rutas a overlays bajo `BOOTLYGA_DIR` |
+| `BOOTLEAGUE_DIR` | Auto solo si el script sigue en `ops/watchdog/` dentro del clone | **Obligatorio** si copias el script a `/usr/local/bin` |
+| `COMPOSE_FILE_*` | `compose.yaml`, `compose.engine.yaml`, `compose.gluetun.example.yaml` | Rutas a overlays bajo `BOOTLEAGUE_DIR` |
 | `GLUETUN_OVERLAY` | `1`/`0` o detección (`ps -a gluetun`, etiquetas del contenedor `engine`) | Con overlay activo, los reinicios del motor siempre incluyen `compose.gluetun.example.yaml` |
 | `GATEWAY_READY_URL` | `http://127.0.0.1:8080/health/ready` | URL de readiness |
-| `LOG_FILE` | `/var/log/bootlyga-watchdog.log` | Log append (si el directorio es escribible) |
+| `LOG_FILE` | `/var/log/bootleague-watchdog.log` | Log append (si el directorio es escribible) |
 
 El script usa `compose.engine.yaml` si el fichero existe. Para omitir el motor real, renómbralo temporalmente o define rutas vacías no válidas: mejor ajusta `COMPOSE_FILE_ENGINE` a un path inexistente y exporta solo los ficheros que quieras (edita una copia local del script).
 
@@ -37,28 +37,28 @@ El script usa `compose.engine.yaml` si el fichero existe. Para omitir el motor r
 
 ```bash
 chmod 750 ops/watchdog/watchdog.example.sh
-sudo cp ops/watchdog/watchdog.example.sh /usr/local/bin/bootlyga-watchdog.sh
+sudo cp ops/watchdog/watchdog.example.sh /usr/local/bin/bootleague-watchdog.sh
 ```
 
 Cron (cada 5 minutos; ajusta la ruta del clone):
 
 ```cron
-*/5 * * * * root BOOTLYGA_DIR=/opt/bootlyga GLUETUN_OVERLAY=1 /usr/local/bin/bootlyga-watchdog.sh >> /var/log/bootlyga-watchdog.log 2>&1
+*/5 * * * * root BOOTLEAGUE_DIR=/opt/bootleague GLUETUN_OVERLAY=1 /usr/local/bin/bootleague-watchdog.sh >> /var/log/bootleague-watchdog.log 2>&1
 ```
 
 Sin VPN Gluetun, omite `GLUETUN_OVERLAY=1` (la detección suele bastar si ya levantaste el overlay alguna vez).
 
-Ejemplo de **systemd** (`bootlyga-watchdog.service`):
+Ejemplo de **systemd** (`bootleague-watchdog.service`):
 
 ```ini
 [Service]
 Type=oneshot
-Environment=BOOTLYGA_DIR=/opt/bootlyga
+Environment=BOOTLEAGUE_DIR=/opt/bootleague
 Environment=GLUETUN_OVERLAY=1
-ExecStart=/usr/local/bin/bootlyga-watchdog.sh
+ExecStart=/usr/local/bin/bootleague-watchdog.sh
 ```
 
-Timer `OnUnitActiveSec=5min` en una unidad `bootlyga-watchdog.timer` aparte.
+Timer `OnUnitActiveSec=5min` en una unidad `bootleague-watchdog.timer` aparte.
 
 ## Modo dry-run
 
@@ -71,8 +71,8 @@ No llama a `docker compose up`. Sirve para ver qué habría hecho y comprobar ru
 ## Inspección de logs
 
 ```bash
-tail -n 50 /var/log/bootlyga-watchdog.log
-grep ALERTA /var/log/bootlyga-watchdog.log
+tail -n 50 /var/log/bootleague-watchdog.log
+grep ALERTA /var/log/bootleague-watchdog.log
 ```
 
 Cada línea lleva marca UTC. Si ves el mensaje de límite de reinicios, investiga `docker compose logs engine gateway gluetun` antes de borrar el estado en `STATE_DIR`.

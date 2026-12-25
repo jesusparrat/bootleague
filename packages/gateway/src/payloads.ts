@@ -11,7 +11,7 @@ import {
   type Sport,
   type UpdateChannelRequest,
   type UpdateSourceRequest,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 import { HttpError } from "./errors.ts";
 
 export const MAX_M3U_IMPORT_CHANNELS = 500;
