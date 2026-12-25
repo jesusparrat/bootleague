@@ -1,6 +1,6 @@
 # Migración a un mini PC dedicado
 
-Guía para mover BootLeague de un portátil o VM a un **mini PC x86-64** que quede encendido en casa. No sustituye al README del repo; recoge decisiones de despliegue largo plazo.
+Guía para mover BootLeague de un portátil o VM a un **mini PC x86-64** que quede encendido en casa. No sustituye al README del repo; recoge decisiones de despliegue largo plazo. Para **arranque automático con systemd** y el checklist de redeploy tras el rebrand, mira `ops/home-server-autostart/README.md`.
 
 ## Checklist de hardware y SO
 

@@ -1,0 +1,33 @@
+# Unidad systemd de ejemplo para BootLeague (Docker Compose).
+# Copia a /etc/systemd/system/bootleague.service, ajusta rutas y habilita con:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now bootleague.service
+#
+# Personaliza:
+#   - WorkingDirectory: directorio del clone con compose.yaml, compose.engine.yaml y .env
+#   - ExecStart / ExecStop: añade overlays (-f compose.gluetun.example.yaml, compose.lan.yaml, etc.)
+#   - Usuario: si no usas root, el usuario debe poder hablar con el socket Docker (grupo docker)
+
+[Unit]
+Description=BootLeague (gateway + motor Acestream en Docker Compose)
+Documentation=file:///opt/bootleague/ops/home-server-autostart/README.md
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/bootleague
+
+# Compose v2 lee .env en WorkingDirectory; no hace falta EnvironmentFile aquí.
+# Motor real: compose.yaml + compose.engine.yaml (misma orden que en la documentación).
+ExecStart=/usr/bin/docker compose -f compose.yaml -f compose.engine.yaml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f compose.yaml -f compose.engine.yaml down
+
+TimeoutStartSec=300
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
