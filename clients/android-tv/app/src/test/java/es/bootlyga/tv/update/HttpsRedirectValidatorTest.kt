@@ -1,5 +1,6 @@
 package es.bootlyga.tv.update
 
+import okhttp3.MediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -36,27 +37,27 @@ class HttpsRedirectValidatorTest {
 
     @Test
     fun noCierraRespuestaSiLaCadenaEsValida() {
-        val trackingBody = TrackingCloseResponseBody("payload")
+        val tracked = closedTrackingBody("payload")
         val first = responseFor("https://seguro.test/paso", code = 302)
         val final = responseFor(
             url = "https://seguro.test/final",
             code = 200,
             prior = first,
-            body = trackingBody,
+            body = tracked.body,
         )
         HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
-        assertFalse("una cadena válida no debe cerrar la respuesta", trackingBody.wasClosed)
+        assertFalse("una cadena válida no debe cerrar la respuesta", tracked.isClosed())
     }
 
     @Test
     fun cierraRespuestaSiLaCadenaEsInvalida() {
+        val tracked = closedTrackingBody("payload")
         val httpHop = responseFor("http://inseguro.test/paso", code = 302)
-        val trackingBody = TrackingCloseResponseBody("payload")
         val final = responseFor(
             url = "https://seguro.test/final",
             code = 200,
             prior = httpHop,
-            body = trackingBody,
+            body = tracked.body,
         )
         try {
             HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
@@ -64,44 +65,42 @@ class HttpsRedirectValidatorTest {
         } catch (e: UpdateException) {
             assertTrue(e.message?.contains("inseguro") == true || e.message?.contains("http") == true)
         }
-        assertTrue("la respuesta debe cerrarse ante cadena inválida", trackingBody.wasClosed)
+        assertTrue("la respuesta debe cerrarse ante cadena inválida", tracked.isClosed())
     }
 
-    private class TrackingCloseResponseBody(
-        payload: String,
-    ) : ResponseBody() {
-        private val buffer: Buffer = Buffer().writeUtf8(payload)
-        var wasClosed: Boolean = false
-            private set
+    private fun closedTrackingBody(payload: String): ClosedTrackingBody {
+        var closed = false
+        val source = object : ForwardingSource(Buffer().writeUtf8(payload)) {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }.buffer()
+        val trackingBody = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
 
-        override fun contentLength(): Long = buffer.size
+            override fun contentLength(): Long = -1L
 
-        override fun contentType() = null
+            override fun source(): BufferedSource = source
 
-        override fun source(): BufferedSource {
-            return object : ForwardingSource(buffer) {
-                override fun close() {
-                    markClosed()
-                    super.close()
-                }
-            }.buffer()
+            override fun close() {
+                closed = true
+                super.close()
+            }
         }
-
-        override fun close() {
-            markClosed()
-            super.close()
-        }
-
-        private fun markClosed() {
-            wasClosed = true
-        }
+        return ClosedTrackingBody(trackingBody) { closed }
     }
+
+    private data class ClosedTrackingBody(
+        val body: ResponseBody,
+        val isClosed: () -> Boolean,
+    )
 
     private fun responseFor(
         url: String,
         code: Int,
         prior: Response? = null,
-        body: okhttp3.ResponseBody? = null,
+        body: ResponseBody? = null,
     ): Response {
         val builder = Response.Builder()
             .request(Request.Builder().url(url).build())
