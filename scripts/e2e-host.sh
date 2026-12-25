@@ -20,6 +20,7 @@ mock_pid=$!
 
 HOST=127.0.0.1 PORT=8080 NODE_ENV=production BOOTLEAGUE_TOKEN="$token" ACE_BASE=http://127.0.0.1:6878 \
   WEB_ROOT="$root/apps/web/dist" CATALOG_PATH="$catalog" MAX_P2P_SESSIONS=5 MAX_VIEWERS_PER_SESSION=10 SESSION_TTL_MS=300000 \
+  SESSION_VIEWER_GRACE_MS=0 \
   node packages/gateway/dist/server.js &
 gateway_pid=$!
 
