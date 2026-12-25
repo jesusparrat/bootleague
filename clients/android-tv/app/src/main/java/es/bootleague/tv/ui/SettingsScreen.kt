@@ -42,6 +42,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     onCheckUpdate: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    onCancelDownload: () -> Unit,
     updateDownloadInProgress: Boolean,
     onInstallUpdate: (File) -> Unit,
     onDismissUpdateStatus: () -> Unit,
@@ -53,6 +54,7 @@ fun SettingsScreen(
         when (updateState) {
             is UpdateUiState.UpToDate,
             is UpdateUiState.Error,
+            is UpdateUiState.Downloading,
             -> runCatching { updateButtonFocus.requestFocus() }
             else -> Unit
         }
@@ -156,6 +158,7 @@ fun SettingsScreen(
             modifier = Modifier.focusRequester(updateButtonFocus),
             onCheckUpdate = onCheckUpdate,
             onDownloadUpdate = onDownloadUpdate,
+            onCancelDownload = onCancelDownload,
             updateDownloadInProgress = updateDownloadInProgress,
             onInstallUpdate = onInstallUpdate,
             onDismissUpdateStatus = onDismissUpdateStatus,
@@ -170,6 +173,7 @@ private fun UpdateSection(
     modifier: Modifier = Modifier,
     onCheckUpdate: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    onCancelDownload: () -> Unit,
     updateDownloadInProgress: Boolean,
     onInstallUpdate: (File) -> Unit,
     onDismissUpdateStatus: () -> Unit,
@@ -211,8 +215,12 @@ private fun UpdateSection(
             }
         }
         is UpdateUiState.Downloading -> {
-            Button(onClick = { }, enabled = false, modifier = modifier) {
-                Text(state.label)
+            Text(text = state.label)
+            OutlinedButton(
+                onClick = onCancelDownload,
+                modifier = modifier,
+            ) {
+                Text("Cancelar descarga")
             }
         }
         UpdateUiState.Verifying -> {
