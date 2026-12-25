@@ -89,6 +89,66 @@ describe("endurecimiento del gateway (A2, A3, pairing)", () => {
     assert.equal(throttle.tryConsume("d1", "s2").ok, true);
   });
 
+  it("POST /v1/pairing/redeem con CORS vacío permite mismo Host y rechaza cruzado o null", async () => {
+    const stack = await startStack();
+    try {
+      const baseUrl = new URL(stack.base);
+      const port = Number(baseUrl.port) || (baseUrl.protocol === "https:" ? 443 : 80);
+      const code = await issuePairingCode(stack.base);
+
+      const cross = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "http://evil.example",
+        },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(cross.status, 403);
+
+      const sameHost = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: `${baseUrl.protocol}//${baseUrl.host}`,
+        },
+        body: JSON.stringify({ code }),
+      });
+      assert.equal(sameHost.status, 201);
+
+      const codeNull = await issuePairingCode(stack.base);
+      const rejectedNull = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "null",
+        },
+        body: JSON.stringify({ code: codeNull }),
+      });
+      assert.equal(rejectedNull.status, 403);
+      const stillValid = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: `${baseUrl.protocol}//${baseUrl.host}`,
+        },
+        body: JSON.stringify({ code: codeNull }),
+      });
+      assert.equal(stillValid.status, 201);
+
+      const tailscaleHost = "msi.tailba89b3.ts.net";
+      const codeTailscale = await issuePairingCode(stack.base);
+      const tailscale = await postPairingRedeem(port, {
+        host: tailscaleHost,
+        origin: `https://${tailscaleHost}`,
+        body: JSON.stringify({ code: codeTailscale }),
+      });
+      assert.equal(tailscale.status, 201);
+    } finally {
+      await stack.close();
+    }
+  });
+
   it("POST /v1/pairing/redeem valida Origin y Content-Type sin consumir el código", async () => {
     const stack = await startStack({ origins: "https://salon.casa" });
     try {
@@ -204,10 +264,42 @@ describe("endurecimiento del gateway (A2, A3, pairing)", () => {
   });
 });
 
-async function issueCode(base: string): Promise<string> {
+async function issuePairingCode(base: string): Promise<string> {
   const res = await fetch(`${base}/v1/pairing`, { method: "POST", headers: headers() });
   const body = await res.json() as { code: string };
   return body.code;
+}
+
+async function issueCode(base: string): Promise<string> {
+  return issuePairingCode(base);
+}
+
+function postPairingRedeem(
+  port: number,
+  opts: { host: string; origin: string; body: string },
+): Promise<{ status: number }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: "/v1/pairing/redeem",
+        method: "POST",
+        headers: {
+          host: opts.host,
+          origin: opts.origin,
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(opts.body),
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+      },
+    );
+    req.on("error", reject);
+    req.end(opts.body);
+  });
 }
 
 async function redeemReader(base: string): Promise<string> {

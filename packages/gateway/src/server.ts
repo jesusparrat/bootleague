@@ -686,9 +686,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
               server.closeIdleConnections?.();
             })
           : Promise.resolve();
-        await Promise.all([sessions.dispose(), closed]);
-        await health.dispose();
-        authStore.close();
+        try {
+          await Promise.all([sessions.dispose(), closed]);
+        } finally {
+          await health.dispose();
+          authStore.close();
+        }
       })();
       return shutdownPromise;
     },
