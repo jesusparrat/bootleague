@@ -11,9 +11,13 @@ import es.bootlyga.tv.ui.HomeScreen
 import es.bootlyga.tv.ui.PlayerScreen
 import es.bootlyga.tv.ui.SettingsScreen
 import es.bootlyga.tv.ui.theme.BootlygaTheme
+import es.bootlyga.tv.update.OpenUnknownSourcesResult
+import es.bootlyga.tv.update.UpdateInstaller
+import es.bootlyga.tv.update.UpdateViewModel
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
+    private val updateViewModel: UpdateViewModel by viewModels()
 
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -24,11 +28,13 @@ class MainActivity : ComponentActivity() {
                 val connection by viewModel.connection.collectAsState()
                 val home by viewModel.home.collectAsState()
                 val playback by viewModel.playback.collectAsState()
+                val updateState by updateViewModel.state.collectAsState()
                 val client = viewModel.clientOrNull()
 
                 when (screen) {
                     AppScreen.Settings -> SettingsScreen(
                         ui = connection,
+                        updateState = updateState,
                         onGatewayChange = viewModel::updateGatewayUrl,
                         onTokenChange = viewModel::updateToken,
                         onPairingCodeChange = viewModel::updatePairingCode,
@@ -37,6 +43,22 @@ class MainActivity : ComponentActivity() {
                         onSave = viewModel::saveConnection,
                         onRedeemPairingAndSave = viewModel::redeemPairingAndSave,
                         onBack = if (viewModel.hasSavedConnection()) viewModel::backFromSettings else null,
+                        onCheckUpdate = updateViewModel::checkForUpdate,
+                        onDownloadUpdate = updateViewModel::downloadUpdate,
+                        onInstallUpdate = { apk ->
+                            when {
+                                UpdateInstaller.canRequestPackageInstalls(this@MainActivity) ->
+                                    UpdateInstaller.launchInstall(this@MainActivity, apk)
+                                else -> when (
+                                    val result = UpdateInstaller.openUnknownSourcesSettings(this@MainActivity)
+                                ) {
+                                    is OpenUnknownSourcesResult.ManualInstructions ->
+                                        updateViewModel.reportError(result.message, canRetry = true)
+                                    else -> Unit
+                                }
+                            }
+                        },
+                        onDismissUpdateStatus = updateViewModel::resetToIdle,
                     )
                     AppScreen.Home -> HomeScreen(
                         ui = home,
