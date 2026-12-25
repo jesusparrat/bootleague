@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseHTML } from "linkedom";
+import { Window as HappyWindow } from "happy-dom";
 import type { AgendaEvent } from "@bootleague/domain";
 import type { Api } from "../src/api.ts";
 import type { AppState } from "../src/app-state.ts";
@@ -25,8 +25,9 @@ type DomGlobals = {
 };
 
 let saved: Partial<DomGlobals> = {};
+let happyWindow: HappyWindow | undefined;
 
-/** linkedom no rellena FormData a partir de un formulario; el handler de Agenda lo usa. */
+/** El handler de Agenda lee el formulario con FormData. */
 class FormDataFromForm {
   private readonly data = new Map<string, string>();
 
@@ -47,7 +48,9 @@ class FormDataFromForm {
 }
 
 function installDom() {
-  const { document, window, HTMLElement, HTMLButtonElement, HTMLDetailsElement, HTMLFormElement } = parseHTML(html);
+  happyWindow = new HappyWindow({ url: "http://127.0.0.1/" });
+  happyWindow.document.write(html);
+  const { document, HTMLElement, HTMLButtonElement, HTMLDetailsElement, HTMLFormElement } = happyWindow;
   saved = {
     document: globalThis.document,
     window: globalThis.window,
@@ -60,13 +63,13 @@ function installDom() {
     FormData: globalThis.FormData,
   };
   globalThis.document = document as unknown as Document;
-  globalThis.window = window as unknown as Window & typeof globalThis;
-  globalThis.HTMLElement = HTMLElement;
-  globalThis.HTMLButtonElement = HTMLButtonElement;
-  globalThis.HTMLDetailsElement = HTMLDetailsElement;
-  globalThis.HTMLFormElement = HTMLFormElement;
-  globalThis.customElements = window.customElements as CustomElementRegistry;
-  globalThis.Event = window.Event as typeof Event;
+  globalThis.window = happyWindow as unknown as Window & typeof globalThis;
+  globalThis.HTMLElement = HTMLElement as unknown as typeof HTMLElement;
+  globalThis.HTMLButtonElement = HTMLButtonElement as unknown as typeof HTMLButtonElement;
+  globalThis.HTMLDetailsElement = HTMLDetailsElement as unknown as typeof HTMLDetailsElement;
+  globalThis.HTMLFormElement = HTMLFormElement as unknown as typeof HTMLFormElement;
+  globalThis.customElements = happyWindow.customElements as unknown as CustomElementRegistry;
+  globalThis.Event = happyWindow.Event as unknown as typeof Event;
   globalThis.FormData = FormDataFromForm as unknown as typeof FormData;
 }
 
@@ -78,6 +81,8 @@ function restoreDom() {
     }
   }
   saved = {};
+  happyWindow?.happyDOM.close();
+  happyWindow = undefined;
 }
 
 const SAMPLE_EVENT: AgendaEvent = {
