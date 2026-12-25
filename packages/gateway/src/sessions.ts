@@ -8,9 +8,14 @@ import { log } from "./log.ts";
 export const MAX_ALLOWED_PLAYLISTS = 16;
 export const MAX_ALLOWED_SEGMENTS = 256;
 
-export const STOP_RETRY_DELAYS_MS = [100, 200, 400, 800] as const;
-export const STOP_RETRY_LIMIT = 4;
-export const STOP_DRAIN_TTL_MS = 5_000;
+export const STOP_RETRY_BASE_MS = 100;
+export const STOP_RETRY_MAX_DELAY_MS = 5_000;
+export const STOP_RETRY_DELAYS_MS = [100, 200, 400, 800, 1_600, 3_200, 5_000] as const;
+
+export function stopRetryDelayMs(attempts: number): number {
+  const shift = Math.min(Math.max(attempts - 1, 0), 16);
+  return Math.min(STOP_RETRY_BASE_MS * 2 ** shift, STOP_RETRY_MAX_DELAY_MS);
+}
 
 export type PublicSession = SessionResponse;
 export type { SessionStats };
@@ -76,9 +81,9 @@ export const DEFAULT_VIEWER_GRACE_MS = 45_000;
 type Drain = {
   session: LiveSession;
   attempts: number;
-  startedAt: number;
   timer: { cancel(): void } | null;
   inflight: Promise<void> | null;
+  claimFor: string | null;
 };
 
 export function createSessions(opts: {
@@ -200,20 +205,21 @@ export function createSessions(opts: {
     }
   }
 
-  function drainExpired(drain: Drain): boolean {
-    return drain.attempts >= STOP_RETRY_LIMIT || opts.clock.now() - drain.startedAt >= STOP_DRAIN_TTL_MS;
+  function handoffSlot(id: string) {
+    if (disposed) return;
+    if (opening.has(id)) return;
+    const existing = byAce.get(id);
+    if (existing && existing.state === "active") return;
+    if (draining.has(id)) return;
+    opening.add(id);
   }
 
-  function finishDrain(aceId: string, reason: "stopped" | "gave-up") {
+  function finishDrain(aceId: string) {
     const drain = draining.get(aceId);
     if (!drain) return;
-    if (reason === "gave-up") {
-      log("warn", "se libera la plaza tras agotar reintentos de parada", {
-        ace: aceId.slice(0, 6),
-        attempts: drain.attempts,
-      });
-    }
+    const claimFor = drain.claimFor;
     releaseDrain(aceId);
+    if (claimFor) handoffSlot(claimFor);
     notifyEvictionWaiters();
   }
 
@@ -221,13 +227,7 @@ export function createSessions(opts: {
     const drain = draining.get(aceId);
     if (!drain || disposed) return;
     cancelDrainTimer(drain);
-    if (drainExpired(drain)) {
-      finishDrain(aceId, "gave-up");
-      return;
-    }
-    const delayIndex = Math.min(Math.max(drain.attempts - 1, 0), STOP_RETRY_DELAYS_MS.length - 1);
-    const delay = STOP_RETRY_DELAYS_MS[delayIndex] ?? STOP_RETRY_DELAYS_MS[0];
-    drain.timer = opts.clock.schedule(() => reconcile(aceId), delay);
+    drain.timer = opts.clock.schedule(() => reconcile(aceId), stopRetryDelayMs(drain.attempts));
   }
 
   async function reconcile(aceId: string): Promise<void> {
@@ -240,7 +240,7 @@ export function createSessions(opts: {
       if (disposed) return;
       if (!draining.has(aceId)) return;
       if (stopped) {
-        finishDrain(aceId, "stopped");
+        finishDrain(aceId);
         log("info", "parada reconciliada", { ace: aceId.slice(0, 6) });
         return;
       }
@@ -256,7 +256,7 @@ export function createSessions(opts: {
     }
   }
 
-  async function halt(session: LiveSession): Promise<boolean> {
+  async function halt(session: LiveSession, claimFor: string | null = null): Promise<boolean> {
     if (session.state === "stopping") return !draining.has(session.aceId);
     session.state = "stopping";
     session.timer?.cancel();
@@ -267,16 +267,17 @@ export function createSessions(opts: {
     const drain: Drain = {
       session,
       attempts: 1,
-      startedAt: opts.clock.now(),
       timer: null,
       inflight: null,
+      claimFor,
     };
     draining.set(session.aceId, drain);
     const stopped = await stopEngine(session);
     if (stopped) {
-      releaseDrain(session.aceId);
+      finishDrain(session.aceId);
       return true;
     }
+    drain.claimFor = null;
     if (!disposed) scheduleReconcile(session.aceId);
     return false;
   }
@@ -338,24 +339,24 @@ export function createSessions(opts: {
     return best;
   }
 
-  async function evictGrace(victim: LiveSession): Promise<boolean> {
+  async function evictGrace(victim: LiveSession, claimFor: string): Promise<boolean> {
     let freed = false;
     await withAceLock(victim.aceId, async () => {
       const current = bySession.get(victim.sessionId);
       if (!current || current.sessionId !== victim.sessionId) {
-        freed = !draining.has(victim.aceId) && !byAce.has(victim.aceId);
+        freed = opening.has(claimFor) || (!draining.has(victim.aceId) && !byAce.has(victim.aceId));
         return;
       }
       if (!byAce.has(current.aceId)) {
-        freed = !draining.has(current.aceId);
+        freed = opening.has(claimFor) || !draining.has(current.aceId);
         return;
       }
       if (current.state === "stopping") {
-        freed = !draining.has(current.aceId);
+        freed = opening.has(claimFor) || !draining.has(current.aceId);
         return;
       }
       if (current.viewers.size > 0) return;
-      freed = await halt(current);
+      freed = await halt(current, claimFor);
       if (freed) {
         log("info", "sesión en gracia desalojada", { ace: current.aceId.slice(0, 6) });
       }
@@ -367,7 +368,7 @@ export function createSessions(opts: {
     if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
     const existing = byAce.get(id);
     if (existing && existing.state === "active") return false;
-    if (opening.has(id)) return false;
+    if (opening.has(id)) return true;
     if (draining.has(id)) return false;
     if (occupied() < opts.maxSessions) {
       opening.add(id);
@@ -419,7 +420,7 @@ export function createSessions(opts: {
       let reserved = false;
       let busy = false;
       try {
-        const freed = await evictGrace(decision.victim);
+        const freed = await evictGrace(decision.victim, id);
         if (freed) {
           reserved = await withCapacityLock(() => tryReserve(id));
         } else {

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { manualClock } from "../src/clock.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
 import { HttpError } from "../src/errors.ts";
-import { createSessions, STOP_RETRY_DELAYS_MS } from "../src/sessions.ts";
+import { createSessions, STOP_RETRY_DELAYS_MS, stopRetryDelayMs } from "../src/sessions.ts";
 import { ace } from "./stack.ts";
 
 function deferred<T>() {
@@ -248,6 +248,147 @@ describe("capacidad P2P cuando engine.stop no confirma", () => {
       assert.equal(engine.opens.includes(ace("d")), false);
       assert.equal(sessions.get(kept.sessionId)?.viewers.size, 1);
       assert.equal(sessions.stats().activeSessions, 2);
+    } finally {
+      stopGate.resolve();
+      await sessions.dispose();
+    }
+  });
+
+  it("un stop lento que falla y más de cuatro reintentos no liberan la plaza", async () => {
+    const clock = manualClock(1_000_000);
+    const firstStop = deferred<void>();
+    let stopShouldFail = true;
+    let stopCallsA = 0;
+    const engine = makeEngine({
+      async onStop(handle) {
+        if (handle.aceId !== ace("a")) return;
+        stopCallsA += 1;
+        if (stopCallsA === 1) await firstStop.promise;
+        if (stopShouldFail) throw new HttpError(502, "El motor ha fallado al parar.");
+      },
+    });
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 1,
+      maxViewers: 5,
+      ttlMs: 60_000,
+      viewerGraceMs: 45_000,
+    });
+    try {
+      const first = await sessions.open(ace("a"));
+      await sessions.release(first.sessionId, first.playbackId);
+
+      const openingB = sessions.open(ace("b"));
+      await flushUntil(() => engine.stops.includes(ace("a")));
+      await clock.advance(5_000);
+      assert.equal(sessions.stats().activeSessions, 1);
+      firstStop.reject(new HttpError(502, "El motor ha tardado demasiado en parar."));
+      await assert.rejects(() => openingB, isCapacityError);
+      assert.equal(sessions.stats().activeSessions, 1);
+      assert.equal(engine.opens.includes(ace("b")), false);
+
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        await assert.rejects(() => sessions.open(ace("b")), isCapacityError);
+        assert.equal(sessions.stats().activeSessions, 1);
+        await clock.advance(stopRetryDelayMs(attempt));
+        assert.equal(sessions.stats().activeSessions, 1);
+        assert.equal(engine.opens.includes(ace("b")), false);
+      }
+      assert.equal(engine.stops.filter((id) => id === ace("a")).length >= 6, true);
+
+      stopShouldFail = false;
+      await clock.advance(stopRetryDelayMs(engine.stops.filter((id) => id === ace("a")).length));
+      assert.equal(sessions.stats().activeSessions, 0);
+
+      const opened = await sessions.open(ace("b"));
+      assert.ok(opened.sessionId);
+      assert.equal(sessions.stats().activeSessions, 1);
+    } finally {
+      firstStop.resolve();
+      await sessions.dispose();
+    }
+  });
+
+  it("dispose() tras timeout y reintentos pendientes no deja timers ni cuelga", async () => {
+    const clock = manualClock(1_000_000);
+    const firstStop = deferred<void>();
+    let stopCallsA = 0;
+    const engine = makeEngine({
+      async onStop(handle) {
+        if (handle.aceId === ace("a")) {
+          stopCallsA += 1;
+          if (stopCallsA === 1) await firstStop.promise;
+        }
+        throw new HttpError(502, "El motor ha fallado al parar.");
+      },
+    });
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 1,
+      maxViewers: 5,
+      ttlMs: 60_000,
+      viewerGraceMs: 45_000,
+    });
+    const first = await sessions.open(ace("a"));
+    await sessions.release(first.sessionId, first.playbackId);
+    const openingB = sessions.open(ace("b"));
+    await flushUntil(() => engine.stops.includes(ace("a")));
+    await clock.advance(5_000);
+    firstStop.reject(new HttpError(502, "El motor ha tardado demasiado en parar."));
+    await assert.rejects(() => openingB, isCapacityError);
+    assert.equal(sessions.stats().activeSessions, 1);
+
+    const stopsBeforeDispose = engine.stops.length;
+    await sessions.dispose();
+    assert.equal(sessions.stats().activeSessions, 0);
+    await clock.advance(30_000);
+    assert.equal(engine.stops.length, stopsBeforeDispose + 1);
+    assert.equal(sessions.stats().activeSessions, 0);
+  });
+
+  it("si D llega en la misma microtarea en que termina el stop, C se queda el hueco", async () => {
+    const clock = manualClock(1_000_000);
+    const stopGate = deferred<void>();
+    const engine = makeEngine({
+      async onStop(handle) {
+        if (handle.aceId === ace("a")) return stopGate.promise;
+      },
+    });
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 2,
+      maxViewers: 5,
+      ttlMs: 60_000,
+      viewerGraceMs: 45_000,
+    });
+    try {
+      const first = await sessions.open(ace("a"));
+      const kept = await sessions.open(ace("b"));
+      await sessions.release(first.sessionId, first.playbackId);
+
+      const openC = sessions.open(ace("c"));
+      await flushUntil(() => engine.stops.includes(ace("a")));
+
+      let openD: Promise<{ sessionId: string; playbackId: string; manifestUrl: string }> | undefined;
+      void stopGate.promise.then(() => {
+        openD = sessions.open(ace("d"));
+      });
+      stopGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.ok(openD);
+
+      const openedC = await openC;
+      await assert.rejects(() => openD!, isCapacityError);
+      assert.equal(sessions.get(openedC.sessionId)?.aceId, ace("c"));
+      assert.equal(engine.opens.includes(ace("c")), true);
+      assert.equal(engine.opens.includes(ace("d")), false);
+      assert.equal(sessions.get(kept.sessionId)?.viewers.size, 1);
+      assert.equal(sessions.stats().activeSessions, 2);
+      assert.equal(sessions.stats().activeSessions <= 2, true);
     } finally {
       stopGate.resolve();
       await sessions.dispose();
