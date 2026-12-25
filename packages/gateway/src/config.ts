@@ -1,3 +1,4 @@
+import { defaultAuthDbPath } from "./authStore.ts";
 import { systemClock, type Clock } from "./clock.ts";
 
 const EXAMPLE_TOKENS = new Set([
@@ -21,6 +22,7 @@ export type Config = {
   corsOrigins: string[];
   webRoot: string | null;
   catalogPath: string;
+  authDbPath: string;
   nodeEnv: string;
   clock: Clock;
 };
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     corsOrigins,
     webRoot: env.WEB_ROOT ? env.WEB_ROOT : null,
     catalogPath: env.CATALOG_PATH ?? "data/catalog.json",
+    authDbPath: env.BOOTLYGA_AUTH_DB ?? defaultAuthDbPath(env.CATALOG_PATH ?? "data/catalog.json"),
     nodeEnv,
     clock,
   };
