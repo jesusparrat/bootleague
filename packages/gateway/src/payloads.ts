@@ -100,14 +100,7 @@ export function parseReportHealth(body: Record<string, unknown>): ReportSourceHe
   if (typeof body.ok !== "boolean") {
     throw new HttpError(400, "ok tiene que ser booleano.");
   }
-  const req: ReportSourceHealthRequest = { ok: body.ok };
-  if ("at" in body && body.at !== undefined) {
-    if (typeof body.at !== "string") {
-      throw new HttpError(400, "at tiene que ser una fecha ISO.");
-    }
-    req.at = body.at;
-  }
-  return req;
+  return { ok: body.ok };
 }
 
 export function parseEventInput(value: unknown): EventInput {

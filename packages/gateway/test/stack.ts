@@ -21,6 +21,7 @@ export async function startStack(opts: {
   maxSessions?: number;
   maxViewers?: number;
   origins?: string;
+  healthReportThrottleMs?: number;
 } = {}) {
   const clock = manualClock(1_000_000);
   const mock = await startMock();
@@ -40,7 +41,9 @@ export async function startStack(opts: {
     BOOTLYGA_CORS_ORIGINS: opts.origins ?? "",
     NODE_ENV: "test",
   }, clock);
-  const server = createApp(config);
+  const server = createApp(config, {
+    healthReportThrottleMs: opts.healthReportThrottleMs ?? 0,
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   return {
