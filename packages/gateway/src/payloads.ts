@@ -12,6 +12,7 @@ import {
   type UpdateChannelRequest,
   type UpdateSourceRequest,
 } from "@bootleague/domain";
+import { normalizeDeviceName, type DevicePatch, type DeviceRole } from "./authStore.ts";
 import { HttpError } from "./errors.ts";
 
 export const MAX_M3U_IMPORT_CHANNELS = 500;
@@ -101,6 +102,25 @@ export function parseReportHealth(body: Record<string, unknown>): ReportSourceHe
     throw new HttpError(400, "ok tiene que ser booleano.");
   }
   return { ok: body.ok };
+}
+
+export function parseDevicePatch(body: Record<string, unknown>): DevicePatch {
+  const patch: DevicePatch = {};
+  if ("name" in body && body.name !== undefined) {
+    const name = normalizeDeviceName(body.name);
+    if (!name) throw new HttpError(400, "name tiene que ser texto de 1 a 80 caracteres.");
+    patch.name = name;
+  }
+  if ("role" in body && body.role !== undefined) {
+    if (body.role !== "admin" && body.role !== "lector") {
+      throw new HttpError(400, "role tiene que ser lector o admin.");
+    }
+    patch.role = body.role as DeviceRole;
+  }
+  if (patch.name === undefined && patch.role === undefined) {
+    throw new HttpError(400, "Indica name o role.");
+  }
+  return patch;
 }
 
 export function parseEventInput(value: unknown): EventInput {

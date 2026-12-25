@@ -91,6 +91,15 @@ describe("dispositivos y roles (Track A)", () => {
         ["POST", "/v1/import/m3u", { text: "#EXTM3U\n" }],
         ["POST", "/v1/pairing", null],
         ["GET", "/v1/devices", null],
+        ["PATCH", "/v1/devices/11111111-1111-4111-8111-111111111111", { name: "X" }],
+        ["POST", "/v1/events", {
+          sport: "f1",
+          competition: "Fórmula 1",
+          title: "GP",
+          startsAt: "2026-12-22T18:00:00.000Z",
+          timeKnown: true,
+        }],
+        ["DELETE", "/v1/events/11111111-1111-4111-8111-111111111111", null],
         ["DELETE", "/v1/sessions/11111111-1111-4111-8111-111111111111", null],
       ] as const) {
         const res = await fetch(`${stack.base}${urlPath}`, {
@@ -272,3 +281,243 @@ describe("dispositivos y roles (Track A)", () => {
     }
   });
 });
+
+describe("PATCH /v1/devices/:id", () => {
+  it("un admin actualiza name y role, persiste tras recarga y no filtra secretos", async () => {
+    const stack = await startStack();
+    const logs: string[] = [];
+    const originalLog = console.log;
+    const originalError = console.error;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
+    console.error = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
+    try {
+      const readerToken = await redeemLector(stack.base, "Salón");
+      const me = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
+      const { deviceId } = await me.json() as { deviceId: string };
+      const hashes = tokenHashesInDb(stack.authDbPath);
+
+      const renamed = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ name: "  Cocina  " }),
+      });
+      assert.equal(renamed.status, 200);
+      const renamedBody = await renamed.json() as { device: Record<string, unknown> };
+      assert.equal(renamedBody.device.name, "Cocina");
+      assert.equal(renamedBody.device.role, "lector");
+      assert.equal(renamedBody.device.id, deviceId);
+      assertNoDeviceSecrets(renamedBody, readerToken, hashes);
+
+      const promoted = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ role: "admin" }),
+      });
+      assert.equal(promoted.status, 200);
+      const promotedBody = await promoted.json() as { device: { role: string } };
+      assert.equal(promotedBody.device.role, "admin");
+      assertNoDeviceSecrets(promotedBody, readerToken, hashes);
+
+      const asAdmin = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
+      assert.equal(asAdmin.status, 200);
+      assert.deepEqual(await asAdmin.json(), { role: "admin", deviceId });
+
+      await stack.shutdown();
+      const config = loadConfig({
+        BOOTLEAGUE_TOKEN: TOKEN,
+        ACE_BASE: stack.mock.url,
+        CATALOG_PATH: stack.catalogPath,
+        BOOTLEAGUE_AUTH_DB: stack.authDbPath,
+        SESSION_TTL_MS: "300000",
+        NODE_ENV: "test",
+      }, stack.clock);
+      const server2 = createApp(config);
+      await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", resolve));
+      const port = (server2.address() as import("node:net").AddressInfo).port;
+      const base2 = `http://127.0.0.1:${port}`;
+      try {
+        const listRes = await fetch(`${base2}/v1/devices`, { headers: headers() });
+        assert.equal(listRes.status, 200);
+        const listBody = await listRes.json() as { devices: Array<{ id: string; name: string; role: string }> };
+        const stored = listBody.devices.find((device) => device.id === deviceId);
+        assert.equal(stored?.name, "Cocina");
+        assert.equal(stored?.role, "admin");
+        assertNoDeviceSecrets(listBody, readerToken, hashes);
+      } finally {
+        await server2.shutdown();
+      }
+
+      const joinedLogs = logs.join("\n");
+      assert.equal(joinedLogs.includes(readerToken), false);
+      assert.equal(joinedLogs.includes(TOKEN), false);
+      for (const hash of hashes) {
+        assert.equal(joinedLogs.includes(hash), false);
+      }
+    } finally {
+      console.log = originalLog;
+      console.error = originalError;
+      await stack.close();
+    }
+  });
+
+  it("cubre 401, 403, 400, 404, maestro y auto-bloqueo del último admin", async () => {
+    const stack = await startStack();
+    try {
+      const readerToken = await redeemLector(stack.base, "Salón");
+      const otherToken = await redeemLector(stack.base, "Cocina");
+      const me = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
+      const { deviceId } = await me.json() as { deviceId: string };
+      const otherMe = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(otherToken) });
+      const otherId = (await otherMe.json() as { deviceId: string }).deviceId;
+      const jsonHeaders = { "content-type": "application/json" };
+
+      const noAuth = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: jsonHeaders,
+        body: JSON.stringify({ name: "X" }),
+      });
+      assert.equal(noAuth.status, 401);
+
+      const lectorDenied = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: lectorHeaders(readerToken, jsonHeaders),
+        body: JSON.stringify({ name: "X" }),
+      });
+      assert.equal(lectorDenied.status, 403);
+
+      for (const body of [
+        {},
+        { name: "" },
+        { name: "   " },
+        { name: "a".repeat(81) },
+        { name: 12 },
+        { role: "owner" },
+        { role: "ADMIN" },
+      ]) {
+        const bad = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+          method: "PATCH",
+          headers: headers(jsonHeaders),
+          body: JSON.stringify(body),
+        });
+        assert.equal(bad.status, 400, JSON.stringify(body));
+      }
+
+      const missing = await fetch(`${stack.base}/v1/devices/11111111-1111-4111-8111-111111111111`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ name: "Nadie" }),
+      });
+      assert.equal(missing.status, 404);
+
+      const master = await fetch(`${stack.base}/v1/devices/master`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ name: "Maestro" }),
+      });
+      assert.equal(master.status, 400);
+
+      const revoke = await fetch(`${stack.base}/v1/devices/${otherId}`, {
+        method: "DELETE",
+        headers: headers(),
+      });
+      assert.equal(revoke.status, 200);
+      const revokedPatch = await fetch(`${stack.base}/v1/devices/${otherId}`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ name: "Revocado" }),
+      });
+      assert.equal(revokedPatch.status, 404);
+
+      const promote = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ role: "admin" }),
+      });
+      assert.equal(promote.status, 200);
+
+      const selfDemote = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: lectorHeaders(readerToken, jsonHeaders),
+        body: JSON.stringify({ role: "lector" }),
+      });
+      assert.equal(selfDemote.status, 409);
+      const stillAdmin = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
+      assert.equal((await stillAdmin.json() as { role: string }).role, "admin");
+
+      const masterDemote = await fetch(`${stack.base}/v1/devices/${deviceId}`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ role: "lector" }),
+      });
+      assert.equal(masterDemote.status, 409);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("un admin puede degradarse si queda otro admin y la respuesta refleja SQLite", async () => {
+    const stack = await startStack();
+    try {
+      const tokenA = await redeemLector(stack.base, "A");
+      const tokenB = await redeemLector(stack.base, "B");
+      const idA = (await (await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(tokenA) })).json() as { deviceId: string }).deviceId;
+      const idB = (await (await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(tokenB) })).json() as { deviceId: string }).deviceId;
+      const jsonHeaders = { "content-type": "application/json" };
+
+      assert.equal((await fetch(`${stack.base}/v1/devices/${idA}`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ role: "admin" }),
+      })).status, 200);
+      assert.equal((await fetch(`${stack.base}/v1/devices/${idB}`, {
+        method: "PATCH",
+        headers: headers(jsonHeaders),
+        body: JSON.stringify({ role: "admin" }),
+      })).status, 200);
+
+      const selfDemote = await fetch(`${stack.base}/v1/devices/${idA}`, {
+        method: "PATCH",
+        headers: lectorHeaders(tokenA, jsonHeaders),
+        body: JSON.stringify({ role: "lector", name: "A lector" }),
+      });
+      assert.equal(selfDemote.status, 200);
+      const body = await selfDemote.json() as { device: { id: string; name: string; role: string } };
+      assert.equal(body.device.id, idA);
+      assert.equal(body.device.name, "A lector");
+      assert.equal(body.device.role, "lector");
+
+      const db = new DatabaseSync(stack.authDbPath, { readOnly: true });
+      try {
+        const row = db.prepare("SELECT name, role FROM devices WHERE id = ?").get(idA) as { name: string; role: string };
+        assert.equal(row.name, "A lector");
+        assert.equal(row.role, "lector");
+      } finally {
+        db.close();
+      }
+
+      const me = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(tokenA) });
+      assert.deepEqual(await me.json(), { role: "lector", deviceId: idA });
+    } finally {
+      await stack.close();
+    }
+  });
+});
+
+function assertNoDeviceSecrets(
+  payload: unknown,
+  token: string,
+  hashes: string[],
+): void {
+  const text = JSON.stringify(payload);
+  assert.equal(text.includes(token), false);
+  assert.equal(text.includes(TOKEN), false);
+  assert.equal(text.includes("token_hash"), false);
+  assert.equal(text.includes("tokenHash"), false);
+  for (const hash of hashes) {
+    assert.equal(text.includes(hash), false);
+  }
+}
