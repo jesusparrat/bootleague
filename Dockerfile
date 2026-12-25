@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+# node:22-alpine, Node 22.24.0. Digest multi-arch verificado el 2026-12-25.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/domain/package.json packages/domain/package.json
@@ -11,7 +12,8 @@ COPY packages ./packages
 COPY apps/web ./apps/web
 RUN npm run build
 
-FROM node:22-alpine AS gateway
+# node:22-alpine, Node 22.24.0. Digest multi-arch verificado el 2026-12-25.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS gateway
 WORKDIR /app
 ENV NODE_ENV=production
 ENV WEB_ROOT=/app/public
@@ -22,7 +24,8 @@ USER node
 EXPOSE 8080
 CMD ["node", "server.js"]
 
-FROM node:22-alpine AS mock
+# node:22-alpine, Node 22.24.0. Digest multi-arch verificado el 2026-12-25.
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS mock
 WORKDIR /app
 COPY --from=build /src/packages/mock-engine/dist/server.js /app/server.js
 COPY packages/mock-engine/fixtures /app/fixtures

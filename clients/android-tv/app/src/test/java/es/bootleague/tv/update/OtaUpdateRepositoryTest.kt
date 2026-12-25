@@ -4,14 +4,14 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.IOException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.Interceptor
 import okhttp3.MediaType
@@ -64,7 +64,8 @@ class OtaUpdateRepositoryTest {
         }
         hanging.awaitStarted()
         job.cancel()
-        awaitJobFinished(job, hanging.call.get())
+        hanging.release()
+        awaitJobFinished(job)
         val call = hanging.call.get()
         assertNotNull(call)
         assertTrue(call!!.isCanceled())
@@ -94,7 +95,8 @@ class OtaUpdateRepositoryTest {
         val part = partFile(app)
         assertTrue("el .part tiene que existir mientras se lee el stream", part.exists())
         job.cancel()
-        awaitJobFinished(job, hanging.call.get())
+        hanging.release()
+        awaitJobFinished(job)
         val call = hanging.call.get()
         assertNotNull(call)
         assertTrue(call!!.isCanceled())
@@ -113,7 +115,8 @@ class OtaUpdateRepositoryTest {
         }
         hanging.awaitStarted()
         job.cancel()
-        awaitJobFinished(job, hanging.call.get())
+        hanging.release()
+        awaitJobFinished(job)
         val call = hanging.call.get()
         assertNotNull(call)
         assertTrue(call!!.isCanceled())
@@ -121,17 +124,11 @@ class OtaUpdateRepositoryTest {
         assertTrue(job.isCancelled)
     }
 
-    private fun awaitJobFinished(job: Job, call: Call?) {
-        val deadline = System.currentTimeMillis() + 5_000
-        while (!job.isCompleted && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20)
+    private suspend fun awaitJobFinished(job: Job) {
+        withTimeout(5_000) {
+            job.join()
         }
         if (!job.isCompleted) {
-            call?.cancel()
-            val extraDeadline = System.currentTimeMillis() + 2_000
-            while (!job.isCompleted && System.currentTimeMillis() < extraDeadline) {
-                Thread.sleep(20)
-            }
             fail("La corrutina no terminó tras cancelar.")
         }
     }
@@ -153,25 +150,29 @@ class OtaUpdateRepositoryTest {
 
     private class HangingRequestInterceptor : Interceptor {
         val call = AtomicReference<Call>()
-        private val started = CountDownLatch(1)
+        private val started = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
 
         override fun intercept(chain: Interceptor.Chain): Response {
             call.set(chain.call())
-            started.countDown()
-            while (!chain.call().isCanceled()) {
-                Thread.sleep(10)
-            }
+            started.complete(Unit)
+            runBlocking { released.await() }
             throw IOException("Canceled")
         }
 
-        fun awaitStarted() {
-            assertTrue(started.await(5, TimeUnit.SECONDS))
+        suspend fun awaitStarted() {
+            withTimeout(5_000) { started.await() }
+        }
+
+        fun release() {
+            released.complete(Unit)
         }
     }
 
     private class HangingStreamInterceptor : Interceptor {
         val call = AtomicReference<Call>()
-        private val reading = CountDownLatch(1)
+        private val reading = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
 
         override fun intercept(chain: Interceptor.Chain): Response {
             call.set(chain.call())
@@ -183,10 +184,8 @@ class OtaUpdateRepositoryTest {
                 override fun source(): BufferedSource {
                     val source = object : Source {
                         override fun read(sink: Buffer, byteCount: Long): Long {
-                            reading.countDown()
-                            while (!chain.call().isCanceled()) {
-                                Thread.sleep(10)
-                            }
+                            reading.complete(Unit)
+                            runBlocking { released.await() }
                             throw IOException("Canceled")
                         }
 
@@ -206,8 +205,12 @@ class OtaUpdateRepositoryTest {
                 .build()
         }
 
-        fun awaitReading() {
-            assertTrue(reading.await(5, TimeUnit.SECONDS))
+        suspend fun awaitReading() {
+            withTimeout(5_000) { reading.await() }
+        }
+
+        fun release() {
+            released.complete(Unit)
         }
     }
 }

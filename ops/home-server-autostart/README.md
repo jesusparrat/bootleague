@@ -232,6 +232,8 @@ git pull --ff-only origin main
 docker compose -f compose.yaml -f compose.engine.yaml up -d --build --force-recreate
 ```
 
+El `Dockerfile` fija `node:22-alpine` por el digest del manifest list multi-arch (Node 22.24.0, verificado el 2026-12-25). Para refrescarlo, consulta en Docker Hub el digest del índice de `library/node:22-alpine` (incluye `linux/amd64` y `linux/arm64`), no el de una sola arquitectura, y actualiza las tres sentencias `FROM`.
+
 Si usas VPN solo en el motor, añade `-f compose.gluetun.example.yaml` en los mismos comandos (ver `docs/gluetun-nordvpn.md`).
 
 ### 5. Restaurar catálogo y auth en el volumen nuevo

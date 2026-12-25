@@ -51,6 +51,7 @@ import { createPairingManager, type PairingManager, type PairingOptions } from "
 import {
   filterEvents,
   parseAddSource,
+  parseDevicePatch,
   parseEventInput,
   parseImportEvents,
   parseReorderSources,
@@ -310,6 +311,18 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     const deviceMatch = /^\/v1\/devices\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "PATCH" && deviceMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const body = await readJson(req);
+      const patch = parseDevicePatch(body);
+      const result = authStore.updateDevice(deviceMatch[1], patch);
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      sendJson(res, 200, { device: result.device });
+      return true;
+    }
     if (req.method === "DELETE" && deviceMatch?.[1]) {
       if (!requireAdmin(ctx, res)) return true;
       const result = authStore.revokeDevice(deviceMatch[1], new Date(config.clock.now()).toISOString());
