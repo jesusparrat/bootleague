@@ -1,4 +1,4 @@
-import { recordIncident } from "./diagnostics.ts";
+import { getIncidentPlaybackRound, recordIncident } from "./diagnostics.ts";
 
 export const MANIFEST_DEADLINE_MS = 35_000;
 
@@ -49,6 +49,7 @@ export async function waitForPlayableManifest(
   const deadlineMs = options.deadlineMs ?? MANIFEST_DEADLINE_MS;
   const retryMs = options.retryMs ?? 1_000;
   const maxAttempts = options.maxAttempts ?? 25;
+  const playbackRound = getIncidentPlaybackRound();
 
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), deadlineMs);
@@ -66,6 +67,7 @@ export async function waitForPlayableManifest(
         status: lastStatus,
         upstreamReason: lastReason,
         detail: "El manifiesto no ha tenido segmentos a tiempo.",
+        playbackRound,
       });
     }
     return false;
