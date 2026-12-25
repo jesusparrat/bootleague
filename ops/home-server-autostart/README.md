@@ -66,13 +66,16 @@ Haz copias **antes** de recrear contenedores con el compose nuevo (`name: bootle
 
 En el despliegue actual de **MSI-Jesus** (`6d051b4`), `compose.yaml` tenía `name: bootlyga`, así que el volumen de datos suele ser **`bootlyga_catalog`**, no `bootleague_catalog`. Tras el upgrade, Compose creará **`bootleague_catalog`**.
 
-Si el contenedor `gateway` existe, el bloque siguiente lee el volumen montado en `/data` para que confirmes o sobrescribas `SOURCE_CATALOG_VOLUME`. Si no defines la variable, se usa el volumen detectado o, si no hay contenedor, **`bootlyga_catalog`**. Confirma también con `docker volume ls`.
+Si el contenedor `gateway` existe, el bloque siguiente lee el volumen montado en `/data` para que confirmes o sobrescribas `SOURCE_CATALOG_VOLUME`. Si no defines la variable, se usa el volumen detectado o, si no hay contenedor, **`bootlyga_catalog`**.
 
-`catalog.json` y `auth.db*` salen del **mismo** volumen, con el gateway parado. El subshell evita que un `exit` cierre la shell interactiva.
+La detección automática `docker compose -f compose.yaml -f compose.engine.yaml ps -aq gateway` solo ve contenedores del **proyecto Compose actual**, es decir el `name:` del `compose.yaml` de este directorio. Haz este respaldo **antes** de `git checkout main`. Si ya cambiaste a `main` (`name: bootleague`), Compose no encontrará el contenedor antiguo de `bootlyga`, el bloque caerá al valor por defecto `bootlyga_catalog` y podrías copiar el volumen equivocado o uno vacío. Confirma siempre el nombre real con `docker volume ls | grep catalog` y, si hace falta, exporta `SOURCE_CATALOG_VOLUME`.
+
+`catalog.json` y `auth.db*` salen del **mismo** volumen, con el gateway parado. Cada ejecución crea una carpeta `BACKUP_DIR` nueva con fecha y hora UTC (`YYYYMMDD-HHMMSS`). Así, repetir el respaldo el mismo día no mezcla sidecars `-wal`/`-shm` antiguos con un `auth.db` nuevo. El subshell evita que un `exit` cierre la shell interactiva. Si el respaldo del volumen o la copia de `.env` fallan después de parar `gateway`, un `trap` intenta rearrancarlo, deja un mensaje claro y conserva el código de salida.
 
 ```bash
-BACKUP_DIR="${HOME}/bootleague-backup-$(date -u +%Y%m%d)"
+BACKUP_DIR="${HOME}/bootleague-backup-$(date -u +%Y%m%d-%H%M%S)"
 export BACKUP_DIR
+echo "BACKUP_DIR=${BACKUP_DIR}"
 
 (
   set -euo pipefail
@@ -92,7 +95,8 @@ export BACKUP_DIR
       echo "Aviso: el contenedor gateway existe, pero /data no es un volumen nombrado."
     fi
   else
-    echo "No hay contenedor gateway; se usará el valor por defecto o el que hayas exportado."
+    echo "No hay contenedor gateway en el proyecto Compose actual; se usará el valor por defecto o el que hayas exportado."
+    echo "Confirma el volumen con: docker volume ls | grep catalog"
   fi
 
   if [ -z "${SOURCE_CATALOG_VOLUME:-}" ]; then
@@ -103,15 +107,31 @@ export BACKUP_DIR
   fi
   echo "Volumen de origen: ${SOURCE_CATALOG_VOLUME}"
   echo "Para usar otro volumen, exporta SOURCE_CATALOG_VOLUME antes de repetir este bloque."
+  echo "Listado de volúmenes catalog:"
+  docker volume ls | grep catalog || true
+
+  gateway_stopped=0
+  # Lo invoca trap EXIT. Shellcheck 0.9 no sigue traps dentro de un subshell.
+  # shellcheck disable=SC2317
+  backup_exit() {
+    # Recibe $? del trap: local lo pisaría y ocultaría el código de salida.
+    local status=$1
+    trap - EXIT
+    if [ "${status}" -ne 0 ] && [ "${gateway_stopped}" -eq 1 ]; then
+      echo "ERROR: el respaldo falló con código ${status} después de parar gateway. Se intenta rearrancar." >&2
+      if ! "${COMPOSE[@]}" start gateway; then
+        echo "AVISO: no se pudo rearrancar gateway. Arráncalo con: docker compose -f compose.yaml -f compose.engine.yaml start gateway" >&2
+      fi
+    fi
+    exit "${status}"
+  }
+  trap 'backup_exit $?' EXIT
 
   "${COMPOSE[@]}" stop gateway
-  restart_gateway() {
-    "${COMPOSE[@]}" start gateway || true
-  }
+  gateway_stopped=1
 
   if ! docker volume inspect "${SOURCE_CATALOG_VOLUME}" >/dev/null 2>&1; then
-    echo "ERROR: no existe el volumen ${SOURCE_CATALOG_VOLUME}; revisa docker volume ls" >&2
-    restart_gateway
+    echo "ERROR: no existe el volumen ${SOURCE_CATALOG_VOLUME}; revisa docker volume ls | grep catalog" >&2
     exit 1
   fi
 
@@ -146,41 +166,44 @@ export BACKUP_DIR
       fi
     '; then
     echo "ERROR: no se pudo copiar el volumen ${SOURCE_CATALOG_VOLUME}." >&2
-    restart_gateway
     exit 1
   fi
 
   if [ ! -s "${BACKUP_DIR}/catalog.json" ]; then
     echo "ERROR: catalog.json no existe o está vacío en ${BACKUP_DIR}." >&2
-    restart_gateway
     exit 1
   fi
   if command -v python3 >/dev/null 2>&1; then
     if ! python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "${BACKUP_DIR}/catalog.json"; then
       echo "ERROR: catalog.json no es JSON válido." >&2
-      restart_gateway
       exit 1
     fi
   elif command -v node >/dev/null 2>&1; then
     if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "${BACKUP_DIR}/catalog.json"; then
       echo "ERROR: catalog.json no es JSON válido." >&2
-      restart_gateway
       exit 1
     fi
   else
     echo "ERROR: hace falta python3 o node para validar que catalog.json es JSON." >&2
-    restart_gateway
     exit 1
   fi
 
   if ! cp -a .env "${BACKUP_DIR}/"; then
     echo "ERROR: no se pudo copiar .env a ${BACKUP_DIR}." >&2
-    restart_gateway
     exit 1
   fi
   "${COMPOSE[@]}" start gateway
+  gateway_stopped=0
+  trap - EXIT
   echo "Respaldo listo en ${BACKUP_DIR}"
 )
+```
+
+Anota la ruta que imprime `Respaldo listo en ...`. `BACKUP_DIR` queda exportada en esta shell. Si más tarde abres otra sesión, exporta **esa carpeta exacta** (fecha y hora UTC), no una ruta solo con el día, y comprueba el contenido antes del paso 5:
+
+```bash
+printf 'BACKUP_DIR=%s\n' "${BACKUP_DIR}"
+ls -la "${BACKUP_DIR}"
 ```
 
 ### 2. Renombrar variables en `.env`
@@ -215,32 +238,100 @@ Si usas VPN solo en el motor, añade `-f compose.gluetun.example.yaml` en los mi
 
 Tras el paso 4, el volumen destino es **`bootleague_catalog`** (vacío hasta que restaures). Más contexto en [Migrar de máquina](docs/mini-pc-migration.md#migrar-de-máquina) de `docs/mini-pc-migration.md`.
 
-**Opción A (recomendada si tienes backup del paso 1):** gateway parado, copia al volumen nuevo:
+**Opción A (recomendada si tienes backup del paso 1):** gateway parado, copia al volumen nuevo.
+
+Pasa `BACKUP_DIR` de forma explícita. Si esta shell no es la del paso 1, exporta la carpeta exacta que imprimió aquel bloque (con hora UTC) y verifica cuál es:
+
+```bash
+(
+  set -euo pipefail
+  # Copia aquí la ruta impresa al final del paso 1. No uses solo la fecha.
+  # export BACKUP_DIR="${HOME}/bootleague-backup-YYYYMMDD-HHMMSS"
+  if [ -z "${BACKUP_DIR:-}" ]; then
+    echo "ERROR: exporta BACKUP_DIR con la carpeta exacta del paso 1." >&2
+    exit 1
+  fi
+  printf 'BACKUP_DIR=%s\n' "${BACKUP_DIR}"
+  ls -la "${BACKUP_DIR}"
+)
+```
+
+El bloque valida que `catalog.json` existe, no está vacío y es JSON válido **antes** de parar el gateway. Después de pararlo, un `trap` actúa así:
+
+- Si falla **antes** de empezar a escribir en `/data`, intenta rearrancar `gateway`: todavía no se ha sobrescrito el volumen.
+- Si falla **después** de empezar a copiar a `/data`, **no** rearranca. El catálogo o `auth.db*` podrían quedar a medias; arrancar el proceso `node` en ese estado puede servir datos rotos o un SQLite inconsistente. El mensaje imprime el código de salida, el volumen y el comando de recuperación. El gateway se queda parado a propósito.
+- Si la copia termina bien, levanta la pila con `up -d`.
 
 ```bash
 (
   set -euo pipefail
 
   DEST_CATALOG_VOLUME=bootleague_catalog
-  # BACKUP_DIR igual que en el paso 1 (queda exportada al terminar aquel bloque).
   COMPOSE=(docker compose -f compose.yaml -f compose.engine.yaml)
 
   if [ -z "${BACKUP_DIR:-}" ]; then
-    echo "ERROR: exporta BACKUP_DIR con la ruta del paso 1." >&2
+    echo "ERROR: exporta BACKUP_DIR con la carpeta exacta del paso 1 (incluye la hora UTC)." >&2
     exit 1
   fi
+  echo "Usando BACKUP_DIR=${BACKUP_DIR}"
   if [ ! -s "${BACKUP_DIR}/catalog.json" ]; then
-    echo "ERROR: falta catalog.json válido en ${BACKUP_DIR}." >&2
+    echo "ERROR: catalog.json no existe o está vacío en ${BACKUP_DIR}." >&2
+    exit 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    if ! python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "${BACKUP_DIR}/catalog.json"; then
+      echo "ERROR: catalog.json no es JSON válido." >&2
+      exit 1
+    fi
+  elif command -v node >/dev/null 2>&1; then
+    if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "${BACKUP_DIR}/catalog.json"; then
+      echo "ERROR: catalog.json no es JSON válido." >&2
+      exit 1
+    fi
+  else
+    echo "ERROR: hace falta python3 o node para validar que catalog.json es JSON." >&2
     exit 1
   fi
 
+  gateway_stopped=0
+  restore_started=0
+  # Lo invoca trap EXIT. Shellcheck 0.9 no sigue traps dentro de un subshell.
+  # shellcheck disable=SC2317
+  restore_exit() {
+    # Recibe $? del trap: local lo pisaría y ocultaría el código de salida.
+    local status=$1
+    trap - EXIT
+    if [ "${status}" -ne 0 ]; then
+      if [ "${restore_started}" -eq 1 ]; then
+        echo "ERROR: la restauración falló con código ${status} después de empezar a escribir en ${DEST_CATALOG_VOLUME}." >&2
+        echo "El gateway se deja parado para no arrancar con catalog.json o auth.db a medias." >&2
+        echo "Recuperación: revisa el volumen y vuelve a copiar desde ${BACKUP_DIR} (repite este bloque cuando el backup sea válido)." >&2
+        echo "Cuando el volumen esté coherente: docker compose -f compose.yaml -f compose.engine.yaml up -d" >&2
+      elif [ "${gateway_stopped}" -eq 1 ]; then
+        echo "ERROR: la restauración falló con código ${status} y el volumen no quedó a medias. Se intenta rearrancar gateway." >&2
+        if ! "${COMPOSE[@]}" start gateway; then
+          echo "AVISO: no se pudo rearrancar gateway. Arráncalo con: docker compose -f compose.yaml -f compose.engine.yaml start gateway" >&2
+        fi
+      else
+        echo "ERROR: la restauración falló con código ${status} antes de parar gateway." >&2
+      fi
+    fi
+    exit "${status}"
+  }
+  trap 'restore_exit $?' EXIT
+
   "${COMPOSE[@]}" stop gateway
+  gateway_stopped=1
+  restore_started=1
   docker run --rm \
     -v "${DEST_CATALOG_VOLUME}:/data" \
     -v "${BACKUP_DIR}:/backup:ro" \
     alpine \
     sh -c 'set -eu
-      test -s /backup/catalog.json
+      if [ ! -s /backup/catalog.json ]; then
+        echo "ERROR: catalog.json no existe o está vacío en el backup." >&2
+        exit 1
+      fi
       cp -a /backup/catalog.json /data/catalog.json
       if [ -f /backup/auth.db ]; then
         cp -a /backup/auth.db /data/
@@ -260,9 +351,21 @@ Tras el paso 4, el volumen destino es **`bootleague_catalog`** (vacío hasta que
         done
       fi
     '
+  # La copia terminó: el volumen ya es coherente. Si up -d falla, el trap puede rearrancar.
+  restore_started=0
   "${COMPOSE[@]}" up -d
+  gateway_stopped=0
+  trap - EXIT
 )
 ```
+
+Tras restaurar con `cp -a`, comprueba dentro del volumen que `auth.db*` tiene modo `600` y que no queda ilegible para el usuario `node` del contenedor:
+
+```bash
+docker run --rm -v bootleague_catalog:/data:ro alpine ls -la /data
+```
+
+Si `auth.db` aparece con modo distinto de `600`, o como `root` u otro usuario distinto del que usa `node`, corrige permisos y propietario con el gateway parado antes de dar el servicio por bueno.
 
 **Opción B:** importa el catálogo por la API con el stack arriba y **reempareja** cada dispositivo familiar como **`lector`** (códigos de 6 dígitos). No recuperas `auth.db` antiguo en SQLite.
 
