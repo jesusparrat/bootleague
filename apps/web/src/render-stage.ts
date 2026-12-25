@@ -6,6 +6,7 @@ import { readLastChannel, resolveContinueTarget } from "./continue-watching.ts";
 import { getLastIncidentSince } from "./diagnostics.ts";
 import { isExplicitStageError, stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
+import { shouldShowOverlaySettings } from "./session-role.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
 export type StageActions = {
@@ -56,7 +57,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
       ? "Selecciona un canal de la lista para abrir el directo."
       : "Abre Ajustes para añadir un identificador o importar tu lista m3u.";
     dom.overlayPlay.hidden = true;
-    dom.overlaySettings.hidden = hasChannels;
+    dom.overlaySettings.hidden = !shouldShowOverlaySettings(state.sessionRole, hasChannels);
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
     updateContinueWatching(state);
