@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
                         onBack = if (viewModel.hasSavedConnection()) viewModel::backFromSettings else null,
                         onCheckUpdate = updateViewModel::checkForUpdate,
                         onDownloadUpdate = updateViewModel::downloadUpdate,
+                        onCancelDownload = updateViewModel::cancelDownload,
                         updateDownloadInProgress = updateDownloadInProgress,
                         onInstallUpdate = { apk ->
                             when {
