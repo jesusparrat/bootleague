@@ -1,5 +1,7 @@
 package es.bootlyga.tv.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -7,11 +9,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -19,11 +24,14 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import es.bootlyga.tv.ConnectionAuthMode
 import es.bootlyga.tv.ConnectionUi
+import es.bootlyga.tv.update.UpdateUiState
+import java.io.File
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     ui: ConnectionUi,
+    updateState: UpdateUiState,
     onGatewayChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
     onPairingCodeChange: (String) -> Unit,
@@ -32,12 +40,27 @@ fun SettingsScreen(
     onSave: () -> Unit,
     onRedeemPairingAndSave: () -> Unit,
     onBack: (() -> Unit)?,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: (File) -> Unit,
+    onDismissUpdateStatus: () -> Unit,
 ) {
     var tokenVisible by remember { mutableStateOf(false) }
+    val updateButtonFocus = remember { FocusRequester() }
+
+    LaunchedEffect(updateState) {
+        when (updateState) {
+            is UpdateUiState.UpToDate,
+            is UpdateUiState.Error,
+            -> runCatching { updateButtonFocus.requestFocus() }
+            else -> Unit
+        }
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(48.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -123,6 +146,93 @@ fun SettingsScreen(
         if (onBack != null) {
             OutlinedButton(onClick = onBack) {
                 Text("Volver")
+            }
+        }
+
+        Text(text = "Actualización de la app")
+        UpdateSection(
+            state = updateState,
+            modifier = Modifier.focusRequester(updateButtonFocus),
+            onCheckUpdate = onCheckUpdate,
+            onDownloadUpdate = onDownloadUpdate,
+            onInstallUpdate = onInstallUpdate,
+            onDismissUpdateStatus = onDismissUpdateStatus,
+        )
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun UpdateSection(
+    state: UpdateUiState,
+    modifier: Modifier = Modifier,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: (File) -> Unit,
+    onDismissUpdateStatus: () -> Unit,
+) {
+    when (state) {
+        UpdateUiState.Idle -> {
+            Button(
+                onClick = onCheckUpdate,
+                modifier = modifier,
+            ) {
+                Text("Buscar actualización")
+            }
+        }
+        UpdateUiState.Checking -> {
+            Button(onClick = { }, enabled = false, modifier = modifier) {
+                Text("Comprobando…")
+            }
+        }
+        UpdateUiState.UpToDate -> {
+            Text(text = "Ya tienes la última versión publicada para Android TV.")
+            Button(onClick = onDismissUpdateStatus, modifier = modifier) {
+                Text("Buscar actualización")
+            }
+        }
+        is UpdateUiState.Available -> {
+            Text(text = "Hay una actualización: ${state.versionName}")
+            Text(text = state.notes)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = onDownloadUpdate, modifier = modifier) {
+                    Text("Descargar e instalar")
+                }
+                OutlinedButton(onClick = onDismissUpdateStatus) {
+                    Text("Ahora no")
+                }
+            }
+        }
+        is UpdateUiState.Downloading -> {
+            Button(onClick = { }, enabled = false, modifier = modifier) {
+                Text(state.label)
+            }
+        }
+        UpdateUiState.Verifying -> {
+            Button(onClick = { }, enabled = false, modifier = modifier) {
+                Text("Verificando APK…")
+            }
+        }
+        is UpdateUiState.Ready -> {
+            Text(text = "APK verificado. Se abrirá el instalador del sistema.")
+            Button(onClick = { onInstallUpdate(state.apkFile) }, modifier = modifier) {
+                Text("Instalar ahora")
+            }
+        }
+        is UpdateUiState.Error -> {
+            Text(text = state.message)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (state.canRetry) {
+                    Button(onClick = onCheckUpdate, modifier = modifier) {
+                        Text("Reintentar")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onDismissUpdateStatus,
+                    modifier = if (!state.canRetry) modifier else Modifier,
+                ) {
+                    Text("Cerrar")
+                }
             }
         }
     }

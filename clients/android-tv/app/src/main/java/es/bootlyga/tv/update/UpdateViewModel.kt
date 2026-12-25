@@ -1,0 +1,110 @@
+package es.bootlyga.tv.update
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.io.File
+
+sealed class UpdateUiState {
+    data object Idle : UpdateUiState()
+    data object Checking : UpdateUiState()
+    data object UpToDate : UpdateUiState()
+    data class Available(
+        val versionName: String,
+        val notes: String,
+        val apkUrl: String,
+    ) : UpdateUiState()
+    data class Downloading(val percent: Int?, val label: String) : UpdateUiState()
+    data object Verifying : UpdateUiState()
+    data class Ready(val apkFile: File) : UpdateUiState()
+    data class Error(val message: String, val canRetry: Boolean) : UpdateUiState()
+}
+
+class UpdateViewModel(application: Application) : AndroidViewModel(application) {
+    private val repo = OtaUpdateRepository(application)
+
+    private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+    val state: StateFlow<UpdateUiState> = _state.asStateFlow()
+
+    private var pendingRemote: OtaLatest? = null
+
+    init {
+        repo.cleanupStaleCache()
+    }
+
+    fun resetToIdle() {
+        _state.value = UpdateUiState.Idle
+    }
+
+    fun reportError(message: String, canRetry: Boolean = true) {
+        _state.value = UpdateUiState.Error(message, canRetry)
+    }
+
+    fun checkForUpdate() {
+        viewModelScope.launch {
+            _state.value = UpdateUiState.Checking
+            try {
+                val remote = repo.fetchRemoteLatest()
+                when (val offer = repo.evaluateOffer(remote)) {
+                    is UpdateOfferResult.UpToDate -> {
+                        pendingRemote = null
+                        _state.value = UpdateUiState.UpToDate
+                    }
+                    is UpdateOfferResult.IncompatibleSdk -> {
+                        pendingRemote = null
+                        _state.value = UpdateUiState.Error(
+                            "Esta actualización requiere Android API ${offer.minSdk} o superior.",
+                            canRetry = false,
+                        )
+                    }
+                    is UpdateOfferResult.Available -> {
+                        pendingRemote = offer.latest
+                        _state.value = UpdateUiState.Available(
+                            versionName = offer.latest.versionName,
+                            notes = offer.latest.notes.ifBlank {
+                                "Versión ${offer.latest.versionName}"
+                            },
+                            apkUrl = offer.latest.apkUrl,
+                        )
+                    }
+                }
+            } catch (e: UpdateException) {
+                pendingRemote = null
+                _state.value = UpdateUiState.Error(e.message ?: "Error al buscar actualización.", true)
+            } catch (e: Exception) {
+                pendingRemote = null
+                _state.value = UpdateUiState.Error("Error al buscar actualización.", true)
+            }
+        }
+    }
+
+    fun downloadUpdate() {
+        val remote = pendingRemote ?: return
+        viewModelScope.launch {
+            _state.value = UpdateUiState.Downloading(percent = null, label = "Descargando…")
+            try {
+                val file = repo.downloadApk(remote) { received, total ->
+                    val pct = if (total != null && total > 0) {
+                        ((received * 100) / total).toInt().coerceIn(0, 100)
+                    } else {
+                        null
+                    }
+                    _state.value = UpdateUiState.Downloading(
+                        percent = pct,
+                        label = if (pct != null) "Descargando… $pct %" else "Descargando…",
+                    )
+                }
+                _state.value = UpdateUiState.Verifying
+                _state.value = UpdateUiState.Ready(file)
+            } catch (e: UpdateException) {
+                _state.value = UpdateUiState.Error(e.message ?: "Error en la descarga.", true)
+            } catch (e: Exception) {
+                _state.value = UpdateUiState.Error("Error en la descarga.", true)
+            }
+        }
+    }
+}
