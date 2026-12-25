@@ -31,6 +31,30 @@ export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeT
   targets.agendaImportDetails.hidden = !show;
 }
 
+/** La pestaña Agenda se ve si hay eventos, se forzó el acceso o ya está abierta. */
+export function agendaDeskTabVisible(input: {
+  hasEvents: boolean;
+  agendaForced: boolean;
+  activeDeskTab: "channels" | "agenda";
+}): boolean {
+  return input.hasEvents || input.agendaForced || input.activeDeskTab === "agenda";
+}
+
+/**
+ * El acceso discreto «Añadir evento» solo aparece para admin cuando la pestaña
+ * Agenda no está a la vista. En cualquier otro caso queda oculto y el botón, bloqueado.
+ */
+export function applyAgendaAddWrap(
+  role: SessionRole | null,
+  wrap: HTMLElement,
+  addButton: HTMLButtonElement,
+  agendaTabIsVisible: boolean,
+): void {
+  const show = !agendaTabIsVisible && canManageCatalog(role);
+  wrap.hidden = !show;
+  addButton.disabled = !show;
+}
+
 export function shouldShowOverlaySettings(role: SessionRole | null, hasChannels: boolean): boolean {
   return !hasChannels && canManageCatalog(role);
 }

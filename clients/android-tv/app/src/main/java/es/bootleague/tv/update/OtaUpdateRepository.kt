@@ -4,13 +4,26 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import es.bootleague.tv.BuildConfig
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.util.concurrent.TimeUnit
+import okhttp3.Response
 
 class OtaUpdateRepository(
     private val context: Context,
@@ -67,9 +80,10 @@ class OtaUpdateRepository(
         val part = File(updateDir, "bootleague-tv-${remote.versionName}.apk.part")
         val finalApk = File(updateDir, "bootleague-tv-${remote.versionName}.apk")
         part.delete()
+        var downloadCompleted = false
         try {
             val request = Request.Builder().url(apkUrl).build()
-            http.newCall(request).execute().use { response ->
+            executeCancellable(request) { response ->
                 if (!response.isSuccessful) {
                     throw UpdateException("No se pudo descargar el APK (${response.code}).")
                 }
@@ -84,7 +98,13 @@ class OtaUpdateRepository(
                     part.outputStream().use { output ->
                         val buffer = ByteArray(8192)
                         while (true) {
-                            val read = input.read(buffer)
+                            coroutineContext.ensureActive()
+                            val read = try {
+                                input.read(buffer)
+                            } catch (io: IOException) {
+                                coroutineContext.ensureActive()
+                                throw io
+                            }
                             if (read < 0) break
                             received = DownloadByteGuard.addReceived(received, read, MAX_APK_BYTES)
                             digest.update(buffer, 0, read)
@@ -98,12 +118,18 @@ class OtaUpdateRepository(
                     throw UpdateException("La verificación SHA-256 no coincide.")
                 }
             }
+            downloadCompleted = true
         } catch (e: CancellationException) {
             part.delete()
             throw e
         } catch (e: Exception) {
             part.delete()
+            coroutineContext.ensureActive()
             throw e
+        } finally {
+            if (!downloadCompleted) {
+                part.delete()
+            }
         }
         verifyArchive(part, remote.versionCode)
         if (finalApk.exists()) finalApk.delete()
@@ -163,15 +189,77 @@ class OtaUpdateRepository(
         }
     }
 
-    private fun httpGetBody(url: String): String {
+    private suspend fun httpGetBody(url: String): String {
         val request = Request.Builder().url(url).build()
-        http.newCall(request).execute().use { response ->
+        return executeCancellable(request) { response ->
             if (!response.isSuccessful) {
                 throw UpdateException("Error al consultar $url (${response.code}).")
             }
-            return response.body?.string() ?: throw UpdateException("Respuesta vacía.")
+            try {
+                response.body?.string() ?: throw UpdateException("Respuesta vacía.")
+            } catch (io: IOException) {
+                coroutineContext.ensureActive()
+                throw io
+            }
         }
     }
+
+    /**
+     * Ejecuta [request] con [Call.enqueue] y cancela el Call si se cancela la corrutina,
+     * también mientras se consume el cuerpo de la respuesta.
+     */
+    private suspend fun <T> executeCancellable(
+        request: Request,
+        consume: suspend (Response) -> T,
+    ): T = coroutineScope {
+        val call = http.newCall(request)
+        val watchdog = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
+        }
+        try {
+            val response = awaitResponse(call)
+            try {
+                consume(response)
+            } finally {
+                response.close()
+            }
+        } catch (e: CancellationException) {
+            call.cancel()
+            throw e
+        } catch (e: IOException) {
+            coroutineContext.ensureActive()
+            throw e
+        } finally {
+            watchdog.cancel()
+        }
+    }
+
+    private suspend fun awaitResponse(call: Call): Response =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isCancelled) return
+                        continuation.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (continuation.isCancelled) {
+                            response.close()
+                            return
+                        }
+                        continuation.resume(response) { _, _, _ ->
+                            response.close()
+                        }
+                    }
+                },
+            )
+        }
 
     companion object {
         const val RELEASES_API =

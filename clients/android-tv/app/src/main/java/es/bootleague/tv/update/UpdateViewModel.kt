@@ -70,6 +70,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun checkForUpdate() {
         viewModelScope.launch {
+            val previous = _state.value
             _state.value = UpdateUiState.Checking
             try {
                 val remote = fetchRemoteLatestOverride?.invoke() ?: repo.fetchRemoteLatest()
@@ -100,6 +101,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 pendingRemote = null
                 _state.value = UpdateUiState.Error(e.message ?: "Error al buscar actualización.", true)
             } catch (e: CancellationException) {
+                _state.value = if (previous is UpdateUiState.Checking) {
+                    UpdateUiState.Idle
+                } else {
+                    previous
+                }
                 throw e
             } catch (e: Exception) {
                 pendingRemote = null
@@ -118,6 +124,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         _downloadInProgress.value = true
+        val previous = _state.value
         _state.value = UpdateUiState.Downloading(percent = null, label = "Descargando…")
         downloadJob = viewModelScope.launch {
             try {
@@ -137,6 +144,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: UpdateException) {
                 _state.value = UpdateUiState.Error(e.message ?: "Error en la descarga.", true)
             } catch (e: CancellationException) {
+                val vigente = pendingRemote
+                _state.value = if (vigente != null) {
+                    UpdateUiState.Available(
+                        versionName = vigente.versionName,
+                        notes = vigente.notes.ifBlank {
+                            "Versión ${vigente.versionName}"
+                        },
+                        apkUrl = vigente.apkUrl,
+                    )
+                } else {
+                    previous
+                }
                 throw e
             } catch (e: Exception) {
                 _state.value = UpdateUiState.Error("Error en la descarga.", true)
