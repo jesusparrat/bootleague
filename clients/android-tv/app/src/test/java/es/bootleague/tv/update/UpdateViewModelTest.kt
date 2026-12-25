@@ -3,12 +3,15 @@ package es.bootleague.tv.update
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +34,64 @@ class UpdateViewModelTest {
         notes = "",
         minSdk = 26,
     )
+
+    @Test
+    fun buscarActualizacion_cancelacionNoPintaError() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.fetchRemoteLatestOverride = { throw CancellationException("busqueda cancelada") }
+        vm.checkForUpdate()
+        advanceUntilIdle()
+        assertFalse(vm.state.value is UpdateUiState.Error)
+    }
+
+    @Test
+    fun buscarActualizacion_runtimeExceptionMuestraError() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.fetchRemoteLatestOverride = { throw RuntimeException("boom") }
+        vm.checkForUpdate()
+        advanceUntilIdle()
+        val error = vm.state.value as UpdateUiState.Error
+        assertEquals("Error al buscar actualización.", error.message)
+        assertTrue(error.canRetry)
+    }
+
+    @Test
+    fun buscarActualizacion_updateExceptionUsaMensaje() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.fetchRemoteLatestOverride = { throw UpdateException("sin release") }
+        vm.checkForUpdate()
+        advanceUntilIdle()
+        val error = vm.state.value as UpdateUiState.Error
+        assertEquals("sin release", error.message)
+    }
+
+    @Test
+    fun descarga_cancelacionReseteaFlagsSinError() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.setPendingRemoteForTest(testRemote)
+        vm.downloadApkOverride = { _, _ -> throw CancellationException("descarga cancelada") }
+        vm.downloadUpdate()
+        advanceUntilIdle()
+        assertFalse(vm.state.value is UpdateUiState.Error)
+        assertFalse(vm.downloadInProgress.value)
+    }
+
+    @Test
+    fun descarga_ioExceptionMuestraErrorYReseteaFlags() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.setPendingRemoteForTest(testRemote)
+        vm.downloadApkOverride = { _, _ -> throw IOException("sin red") }
+        vm.downloadUpdate()
+        advanceUntilIdle()
+        val error = vm.state.value as UpdateUiState.Error
+        assertEquals("Error en la descarga.", error.message)
+        assertFalse(vm.downloadInProgress.value)
+    }
 
     @Test
     fun dosDescargasSeguidasSoloEjecutanUna() = runTest {

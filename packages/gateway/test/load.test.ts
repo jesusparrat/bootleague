@@ -301,7 +301,14 @@ describe("concurrencia H2 en sessions", () => {
         return { ok: true, version: "test" };
       },
     };
-    const sessions = createSessions({ engine, clock, maxSessions: 1, maxViewers: 5, ttlMs: 10_000 });
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 1,
+      maxViewers: 5,
+      ttlMs: 10_000,
+      viewerGraceMs: 0,
+    });
     try {
       const first = await sessions.open(ace("a"));
       await sessions.release(first.sessionId, first.playbackId);
@@ -316,6 +323,57 @@ describe("concurrencia H2 en sessions", () => {
       const next = await sessions.open(ace("b"));
       assert.ok(next.sessionId);
       assert.equal(sessions.stats().activeSessions, 1);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("mantiene la sesión en gracia tras soltar el último espectador y reutiliza al volver", async () => {
+    const clock = manualClock(1_000_000);
+    let engineStops = 0;
+    const engine: Engine = {
+      async open(aceId) {
+        return makeHandle(aceId);
+      },
+      async stop() {
+        engineStops += 1;
+      },
+      async stat() {
+        return { ok: false, reason: "no_stat_url" };
+      },
+      async fetch() {
+        throw new Error("no usado");
+      },
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+    };
+    const graceMs = 5_000;
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 2,
+      maxViewers: 5,
+      ttlMs: 60_000,
+      viewerGraceMs: graceMs,
+    });
+    try {
+      const first = await sessions.open(ace("a"));
+      await sessions.release(first.sessionId, first.playbackId);
+      assert.equal(sessions.stats().activeSessions, 1);
+      assert.equal(engineStops, 0);
+
+      const second = await sessions.open(ace("a"));
+      assert.equal(second.sessionId, first.sessionId);
+      assert.equal(engineStops, 0);
+
+      await sessions.release(second.sessionId, second.playbackId);
+      assert.equal(engineStops, 0);
+      await clock.advance(graceMs - 1);
+      assert.equal(sessions.stats().activeSessions, 1);
+      await clock.advance(2);
+      assert.equal(sessions.stats().activeSessions, 0);
+      assert.equal(engineStops, 1);
     } finally {
       await sessions.dispose();
     }

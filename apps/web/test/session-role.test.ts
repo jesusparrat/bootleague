@@ -36,24 +36,33 @@ describe("session-role", () => {
       importSection: { hidden: false },
       manageSection: { hidden: false },
       pairOpen: { hidden: false },
+      agendaCreateDetails: { hidden: false },
+      agendaImportDetails: { hidden: false },
     } as {
       addForm: HTMLElement;
       importSection: HTMLElement;
       manageSection: HTMLElement;
       pairOpen: HTMLButtonElement;
+      agendaCreateDetails: HTMLElement;
+      agendaImportDetails: HTMLElement;
     };
 
     applyAdminChrome("admin", targets);
     assert.equal(targets.addForm.hidden, false);
     assert.equal(targets.pairOpen.hidden, false);
+    assert.equal(targets.agendaCreateDetails.hidden, false);
+    assert.equal(targets.agendaImportDetails.hidden, false);
 
     applyAdminChrome("lector", targets);
     assert.equal(targets.addForm.hidden, true);
     assert.equal(targets.importSection.hidden, true);
     assert.equal(targets.manageSection.hidden, true);
     assert.equal(targets.pairOpen.hidden, true);
+    assert.equal(targets.agendaCreateDetails.hidden, true);
+    assert.equal(targets.agendaImportDetails.hidden, true);
 
     applyAdminChrome(null, targets);
     assert.equal(targets.addForm.hidden, true);
+    assert.equal(targets.agendaCreateDetails.hidden, true);
   });
 });

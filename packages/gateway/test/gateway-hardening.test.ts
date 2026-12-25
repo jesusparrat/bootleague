@@ -149,6 +149,39 @@ describe("endurecimiento del gateway (A2, A3, pairing)", () => {
     }
   });
 
+  it("POST /v1/pairing/redeem rechaza Host con puerto distinto o dominio cruzado sin consumir el código", async () => {
+    const stack = await startStack();
+    try {
+      const baseUrl = new URL(stack.base);
+      const listenPort = Number(baseUrl.port) || (baseUrl.protocol === "https:" ? 443 : 80);
+
+      const codeBadPort = await issuePairingCode(stack.base);
+      const wrongPort = await postPairingRedeem(listenPort, {
+        host: `${baseUrl.hostname}:8080`,
+        origin: "http://127.0.0.1",
+        body: JSON.stringify({ code: codeBadPort }),
+      });
+      assert.equal(wrongPort.status, 403);
+
+      const codeEvil = await issuePairingCode(stack.base);
+      const evilHost = await postPairingRedeem(listenPort, {
+        host: "evil.example",
+        origin: "http://127.0.0.1",
+        body: JSON.stringify({ code: codeEvil }),
+      });
+      assert.equal(evilHost.status, 403);
+
+      const redeemAfter = await postPairingRedeem(listenPort, {
+        host: baseUrl.host,
+        origin: `${baseUrl.protocol}//${baseUrl.host}`,
+        body: JSON.stringify({ code: codeEvil }),
+      });
+      assert.equal(redeemAfter.status, 201);
+    } finally {
+      await stack.close();
+    }
+  });
+
   it("POST /v1/pairing/redeem valida Origin y Content-Type sin consumir el código", async () => {
     const stack = await startStack({ origins: "https://salon.casa" });
     try {

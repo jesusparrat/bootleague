@@ -30,7 +30,7 @@ import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
-import { applyAdminChrome, parseSessionRole } from "./session-role.ts";
+import { applyAdminChrome, canManageCatalog, parseSessionRole } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 
 const state = createAppState();
@@ -127,9 +127,10 @@ let agendaForced = false;
 function syncAgendaTab() {
   const hasEvents = state.catalog.events.length > 0;
   if (hasEvents) agendaForced = false;
+  const manage = canManageCatalog(state.sessionRole);
   const show = hasEvents || agendaForced || state.activeDeskTab === "agenda";
   dom.tabAgenda.hidden = !show;
-  dom.agendaAddWrap.hidden = show;
+  dom.agendaAddWrap.hidden = show || !manage;
 }
 
 applyStoredTheme();
@@ -440,7 +441,10 @@ async function enter(token: string) {
     importSection: dom.importSection,
     manageSection: dom.manageChannelsSection,
     pairOpen: dom.pairOpen,
+    agendaCreateDetails: dom.agendaCreateDetails,
+    agendaImportDetails: dom.agendaImportDetails,
   });
+  syncAgendaTab();
 
   dom.boot.hidden = true;
   dom.app.hidden = false;

@@ -246,13 +246,18 @@ export function createAuthStore(opts: {
   };
 }
 
+const ZERO_WIDTH = new Set([0x200b, 0x200c, 0x200d, 0xfeff]);
+
 /** Nombre de dispositivo seguro para emparejamiento. */
 export function sanitizeDeviceName(raw: unknown): string {
   if (typeof raw !== "string") return "Dispositivo";
   const withoutControls = [...raw]
-    .filter((ch) => {
+    .map((ch) => {
       const code = ch.codePointAt(0) ?? 0;
-      return code >= 0x20 && code !== 0x7f;
+      if (ZERO_WIDTH.has(code)) return "";
+      if (code === 0x09 || code === 0x0a || code === 0x0b || code === 0x0c || code === 0x0d) return " ";
+      if (code < 0x20 || code === 0x7f) return "";
+      return ch;
     })
     .join("");
   const trimmed = withoutControls.trim().replace(/\s+/g, " ");

@@ -8,6 +8,7 @@ import {
 import type { AppState } from "./app-state.ts";
 import { agendaPlaySource, channelSources } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
+import { canManageCatalog } from "./session-role.ts";
 
 export type AgendaActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
@@ -55,6 +56,7 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
 
     dom.agendaList.replaceChildren();
     dom.agendaEmpty.hidden = state.agendaLoading || state.agendaEvents.length > 0;
+    const manage = canManageCatalog(state.sessionRole);
 
     for (const event of state.agendaEvents) {
       const row = document.createElement("li");
@@ -112,24 +114,25 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
         footer.append(noMatch);
       }
 
-      const deleteBtn = document.createElement("button");
-      deleteBtn.type = "button";
-      deleteBtn.className = "btn-outline agenda-delete";
-      deleteBtn.textContent = "Borrar";
-      deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
-      deleteBtn.addEventListener("click", () => {
-        if (!state.api) return;
-        void state.api.removeEvent(event.id).then((result) => {
-          state.catalog = result.catalog;
-          actions.onCatalogUpdated();
-          void refresh();
-        }).catch((error: unknown) => {
-          state.agendaError = error instanceof Error ? error.message : "No se ha podido borrar el evento.";
-          render();
+      if (manage) {
+        const deleteBtn = document.createElement("button");
+        deleteBtn.type = "button";
+        deleteBtn.className = "btn-outline agenda-delete";
+        deleteBtn.textContent = "Borrar";
+        deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
+        deleteBtn.addEventListener("click", () => {
+          if (!state.api) return;
+          void state.api.removeEvent(event.id).then((result) => {
+            state.catalog = result.catalog;
+            actions.onCatalogUpdated();
+            void refresh();
+          }).catch((error: unknown) => {
+            state.agendaError = error instanceof Error ? error.message : "No se ha podido borrar el evento.";
+            render();
+          });
         });
-      });
-
-      footer.append(deleteBtn);
+        footer.append(deleteBtn);
+      }
       row.append(footer);
       dom.agendaList.append(row);
     }
@@ -153,7 +156,7 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
 
   dom.agendaCreateForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!state.api) return;
+    if (!state.api || !canManageCatalog(state.sessionRole)) return;
     const data = new FormData(dom.agendaCreateForm);
     const sportRaw = String(data.get("sport") ?? "");
     const competition = String(data.get("competition") ?? "");
@@ -197,7 +200,7 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
 
   dom.agendaImportForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!state.api) return;
+    if (!state.api || !canManageCatalog(state.sessionRole)) return;
     const data = new FormData(dom.agendaImportForm);
     const source = String(data.get("source") ?? "");
     const rawJson = String(data.get("eventsJson") ?? "");

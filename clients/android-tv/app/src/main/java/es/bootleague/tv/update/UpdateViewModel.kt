@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +48,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     @VisibleForTesting
     internal var downloadApkOverride: (suspend (OtaLatest, (Long, Long?) -> Unit) -> File)? = null
 
+    @VisibleForTesting
+    internal var fetchRemoteLatestOverride: (suspend () -> OtaLatest)? = null
+
     init {
         repo.cleanupStaleCache()
     }
@@ -68,7 +72,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _state.value = UpdateUiState.Checking
             try {
-                val remote = repo.fetchRemoteLatest()
+                val remote = fetchRemoteLatestOverride?.invoke() ?: repo.fetchRemoteLatest()
                 when (val offer = repo.evaluateOffer(remote)) {
                     is UpdateOfferResult.UpToDate -> {
                         pendingRemote = null
@@ -95,6 +99,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: UpdateException) {
                 pendingRemote = null
                 _state.value = UpdateUiState.Error(e.message ?: "Error al buscar actualización.", true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 pendingRemote = null
                 _state.value = UpdateUiState.Error("Error al buscar actualización.", true)
@@ -130,6 +136,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 _state.value = UpdateUiState.Ready(file)
             } catch (e: UpdateException) {
                 _state.value = UpdateUiState.Error(e.message ?: "Error en la descarga.", true)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = UpdateUiState.Error("Error en la descarga.", true)
             } finally {
