@@ -39,6 +39,17 @@ export type RevokeDeviceResult =
   | { ok: false; status: 404; error: string }
   | { ok: false; status: 409; error: string };
 
+export type DevicePatch = {
+  name?: string;
+  role?: DeviceRole;
+};
+
+export type UpdateDeviceResult =
+  | { ok: true; status: 200; device: PublicDevice }
+  | { ok: false; status: 400; error: string }
+  | { ok: false; status: 404; error: string }
+  | { ok: false; status: 409; error: string };
+
 export type AuthStore = {
   resolveBearer(authorization: string | undefined, masterToken: string): ResolveAuthResult;
   touchLastSeen(deviceId: string, nowMs: number): void;
@@ -46,6 +57,7 @@ export type AuthStore = {
   createLectorDevice(name: string, createdAtIso: string): CreateDeviceResult;
   listDevices(): PublicDevice[];
   revokeDevice(id: string, revokedAtIso: string): RevokeDeviceResult;
+  updateDevice(id: string, patch: DevicePatch): UpdateDeviceResult;
   isDeviceActive(deviceId: string): boolean;
   close(): void;
 };
@@ -108,6 +120,39 @@ export function createAuthStore(opts: {
 
   function hashToken(token: string): string {
     return createHash("sha256").update(token, "utf8").digest("hex");
+  }
+
+  function readPublicDevice(id: string): PublicDevice | undefined {
+    const row = db
+      .prepare(
+        "SELECT id, name, role, created_at, last_seen_at, revoked_at FROM devices WHERE id = ? LIMIT 1",
+      )
+      .get(id) as {
+      id: string;
+      name: string;
+      role: DeviceRole;
+      created_at: string;
+      last_seen_at: string | null;
+      revoked_at: string | null;
+    } | undefined;
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      name: row.name,
+      role: row.role,
+      createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at,
+      revokedAt: row.revoked_at,
+    };
+  }
+
+  function countActiveAdmins(): number {
+    const row = db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM devices WHERE role = 'admin' AND revoked_at IS NULL",
+      )
+      .get() as { n: number };
+    return row.n;
   }
 
   function safeEqualStrings(presented: string, expected: string): boolean {
@@ -254,6 +299,69 @@ export function createAuthStore(opts: {
       }
     },
 
+    updateDevice(id, patch) {
+      if (id === "master") {
+        return { ok: false, status: 400, error: "No se puede editar el dispositivo maestro." };
+      }
+      if (patch.name === undefined && patch.role === undefined) {
+        return { ok: false, status: 400, error: "Indica name o role." };
+      }
+      const existing = db
+        .prepare("SELECT id, role, revoked_at FROM devices WHERE id = ? LIMIT 1")
+        .get(id) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
+      if (!existing || existing.revoked_at) {
+        return { ok: false, status: 404, error: "No existe ese dispositivo." };
+      }
+      const demotingLastAdmin = existing.role === "admin"
+        && patch.role === "lector"
+        && countActiveAdmins() <= 1;
+      if (demotingLastAdmin) {
+        return {
+          ok: false,
+          status: 409,
+          error: "No se puede degradar el último administrador registrado.",
+        };
+      }
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const current = db
+          .prepare("SELECT id, role, revoked_at FROM devices WHERE id = ? LIMIT 1")
+          .get(id) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
+        if (!current || current.revoked_at) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe ese dispositivo." };
+        }
+        if (current.role === "admin" && patch.role === "lector" && countActiveAdmins() <= 1) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "No se puede degradar el último administrador registrado.",
+          };
+        }
+        if (patch.name !== undefined && patch.role !== undefined) {
+          db.prepare("UPDATE devices SET name = ?, role = ? WHERE id = ? AND revoked_at IS NULL")
+            .run(patch.name, patch.role, id);
+        } else if (patch.name !== undefined) {
+          db.prepare("UPDATE devices SET name = ? WHERE id = ? AND revoked_at IS NULL")
+            .run(patch.name, id);
+        } else if (patch.role !== undefined) {
+          db.prepare("UPDATE devices SET role = ? WHERE id = ? AND revoked_at IS NULL")
+            .run(patch.role, id);
+        }
+        const device = readPublicDevice(id);
+        if (!device || device.revokedAt) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe ese dispositivo." };
+        }
+        db.exec("COMMIT");
+        return { ok: true, status: 200, device };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido actualizar el dispositivo.");
+      }
+    },
+
     isDeviceActive(deviceId) {
       if (deviceId === "master") return true;
       const row = db
@@ -269,10 +377,9 @@ export function createAuthStore(opts: {
 }
 
 const ZERO_WIDTH = new Set([0x200b, 0x200c, 0x200d, 0xfeff]);
+export const DEVICE_NAME_MAX = 80;
 
-/** Nombre de dispositivo seguro para emparejamiento. */
-export function sanitizeDeviceName(raw: unknown): string {
-  if (typeof raw !== "string") return "Dispositivo";
+function stripDeviceName(raw: string): string {
   const withoutControls = [...raw]
     .map((ch) => {
       const code = ch.codePointAt(0) ?? 0;
@@ -282,7 +389,21 @@ export function sanitizeDeviceName(raw: unknown): string {
       return ch;
     })
     .join("");
-  const trimmed = withoutControls.trim().replace(/\s+/g, " ");
+  return withoutControls.trim().replace(/\s+/g, " ");
+}
+
+/** Nombre de dispositivo seguro para emparejamiento. */
+export function sanitizeDeviceName(raw: unknown): string {
+  if (typeof raw !== "string") return "Dispositivo";
+  const trimmed = stripDeviceName(raw);
   if (!trimmed) return "Dispositivo";
-  return trimmed.slice(0, 80);
+  return trimmed.slice(0, DEVICE_NAME_MAX);
+}
+
+/** Nombre válido para PATCH: recortado, no vacío y de 1 a 80 caracteres. */
+export function normalizeDeviceName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = stripDeviceName(raw);
+  if (!trimmed || trimmed.length > DEVICE_NAME_MAX) return null;
+  return trimmed;
 }
