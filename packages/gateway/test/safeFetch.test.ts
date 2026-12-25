@@ -115,6 +115,8 @@ describe("safeFetchText", () => {
       "::ffff:169.254.169.254",
       "::ffff:192.168.1.10",
       "::ffff:7f00:1",
+      "64:ff9b:1::1",
+      "64:ff9b:1::c0a8:101",
     ];
     for (const ip of blocked) {
       assert.equal(isBlockedIp(ip), true, `se esperaba bloqueada: ${ip}`);
@@ -324,5 +326,25 @@ describe("safeFetchText", () => {
       assertSafeFetchError("timeout"),
     );
     assert.equal(stalledStream.destroyed, true);
+  });
+
+  it("aborta por timeout cuando el resolver DNS personalizado se queda colgado", async () => {
+    const hangingResolver: SafeFetchResolver = () => new Promise(() => {});
+    const transport: SafeFetchTransport = async () => ({
+      status: 200,
+      headers: {},
+      body: streamFrom(["no debería llegar"]),
+    });
+
+    const started = performance.now();
+    await assert.rejects(
+      () => safeFetchText("https://dns-lento.test/feed", {
+        resolver: hangingResolver,
+        timeoutMs: 50,
+        transport,
+      }),
+      assertSafeFetchError("timeout"),
+    );
+    assert.ok(performance.now() - started < 500, "el timeout DNS no debería tardar mucho más que 50 ms");
   });
 });

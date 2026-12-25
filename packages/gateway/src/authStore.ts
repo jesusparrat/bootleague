@@ -5,7 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.ts";
 
 const META_HMAC_KEY = "hls_hmac_secret";
-const LAST_SEEN_THROTTLE_MS = 60_000;
+export const LAST_SEEN_THROTTLE_MS = 60_000;
+export const LAST_SEEN_WRITES_MAX = 256;
 
 export type DeviceRole = "admin" | "lector";
 
@@ -61,6 +62,8 @@ export type AuthStore = {
   isDeviceActive(deviceId: string): boolean;
   close(): void;
 };
+
+const lastSeenWritesByStore = new WeakMap<AuthStore, Map<string, number>>();
 
 export function defaultAuthDbPath(catalogPath: string): string {
   return path.join(path.dirname(catalogPath), "auth.db");
@@ -118,6 +121,23 @@ export function createAuthStore(opts: {
 
   const lastSeenWrites = new Map<string, number>();
 
+  function pruneStaleLastSeenWrites(nowMs: number): void {
+    for (const [deviceId, writtenAt] of lastSeenWrites) {
+      if (nowMs - writtenAt >= LAST_SEEN_THROTTLE_MS) {
+        lastSeenWrites.delete(deviceId);
+      }
+    }
+  }
+
+  function capLastSeenWrites(): void {
+    if (lastSeenWrites.size <= LAST_SEEN_WRITES_MAX) return;
+    const oldestFirst = [...lastSeenWrites.entries()].sort((a, b) => a[1] - b[1]);
+    for (const [deviceId] of oldestFirst) {
+      if (lastSeenWrites.size <= LAST_SEEN_WRITES_MAX) break;
+      lastSeenWrites.delete(deviceId);
+    }
+  }
+
   function hashToken(token: string): string {
     return createHash("sha256").update(token, "utf8").digest("hex");
   }
@@ -165,7 +185,7 @@ export function createAuthStore(opts: {
     return timingSafeEqual(left, right);
   }
 
-  return {
+  const store: AuthStore = {
     resolveBearer(authorization, masterToken) {
       if (!authorization?.startsWith("Bearer ")) {
         return { ok: false, status: 401, error: "No autorizado." };
@@ -198,9 +218,11 @@ export function createAuthStore(opts: {
 
     touchLastSeen(deviceId, nowMs) {
       if (deviceId === "master") return;
+      pruneStaleLastSeenWrites(nowMs);
       const last = lastSeenWrites.get(deviceId) ?? 0;
       if (nowMs - last < LAST_SEEN_THROTTLE_MS) return;
       lastSeenWrites.set(deviceId, nowMs);
+      capLastSeenWrites();
       const iso = new Date(nowMs).toISOString();
       db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL").run(iso, deviceId);
     },
@@ -291,6 +313,7 @@ export function createAuthStore(opts: {
           }
         }
         db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").run(revokedAtIso, id);
+        lastSeenWrites.delete(id);
         db.exec("COMMIT");
         return { ok: true, status: 200 };
       } catch {
@@ -374,6 +397,14 @@ export function createAuthStore(opts: {
       db.close();
     },
   };
+
+  lastSeenWritesByStore.set(store, lastSeenWrites);
+  return store;
+}
+
+/** Solo tests: tamaño del mapa de throttling de last_seen_at. */
+export function lastSeenWritesSizeForTest(store: AuthStore): number {
+  return lastSeenWritesByStore.get(store)?.size ?? 0;
 }
 
 const ZERO_WIDTH = new Set([0x200b, 0x200c, 0x200d, 0xfeff]);

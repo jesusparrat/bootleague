@@ -6,6 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import {
   createAuthStore,
+  LAST_SEEN_THROTTLE_MS,
+  LAST_SEEN_WRITES_MAX,
+  lastSeenWritesSizeForTest,
   normalizeDeviceName,
   sanitizeDeviceName,
 } from "../src/authStore.ts";
@@ -35,6 +38,41 @@ describe("normalizeDeviceName", () => {
     assert.equal(normalizeDeviceName("   "), null);
     assert.equal(normalizeDeviceName("a".repeat(81)), null);
     assert.equal(normalizeDeviceName(12), null);
+  });
+});
+
+describe("lastSeenWrites", () => {
+  it("poda entradas antiguas, revocadas y mantiene el mapa acotado", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-auth-"));
+    const dbPath = path.join(dir, "auth.db");
+    const clock = manualClock(LAST_SEEN_THROTTLE_MS);
+    const store = createAuthStore({ dbPath, clock });
+    try {
+      const created = store.createLectorDevice("Uno", new Date(clock.now()).toISOString());
+      const extra = store.createLectorDevice("Dos", new Date(clock.now()).toISOString());
+      store.touchLastSeen(created.deviceId, clock.now());
+      store.touchLastSeen(extra.deviceId, clock.now());
+      assert.equal(lastSeenWritesSizeForTest(store), 2);
+
+      assert.equal(store.revokeDevice(extra.deviceId, new Date(clock.now()).toISOString()).ok, true);
+      assert.equal(lastSeenWritesSizeForTest(store), 1);
+
+      await clock.advance(LAST_SEEN_THROTTLE_MS + 1);
+      store.touchLastSeen(created.deviceId, clock.now());
+      assert.equal(lastSeenWritesSizeForTest(store), 1);
+
+      for (let i = 0; i < LAST_SEEN_WRITES_MAX + 40; i += 1) {
+        const row = store.createLectorDevice(`D${i}`, new Date(clock.now()).toISOString());
+        store.touchLastSeen(row.deviceId, clock.now());
+      }
+      assert.ok(
+        lastSeenWritesSizeForTest(store) <= LAST_SEEN_WRITES_MAX,
+        "el mapa no debería superar el tope tras poda",
+      );
+    } finally {
+      store.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
