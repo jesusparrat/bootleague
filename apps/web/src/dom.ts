@@ -81,6 +81,8 @@ export const dom = {
   importForm: must<HTMLFormElement>("#import-form"),
   importTextarea: must<HTMLTextAreaElement>("#import-form textarea[name='text']"),
   importResult: must<HTMLElement>("#import-result"),
+  importSection: must<HTMLElement>(".import-section"),
+  manageChannelsSection: must<HTMLElement>(".manage-channels-section"),
   logoutButton: must<HTMLButtonElement>("#logout"),
   diagnosticsPanel: must<HTMLElement>("#diagnostics-panel"),
   channelDialog: must<HTMLDialogElement>("#channel-dialog"),

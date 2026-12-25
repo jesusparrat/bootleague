@@ -5,7 +5,12 @@ import type { Api } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
 import { clearIncidents } from "../src/diagnostics.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
-import { handlePlayerState, playSource, resetPlaybackRound } from "../src/playback-controller.ts";
+import {
+  handlePlayerState,
+  playSource,
+  resetPlaybackRound,
+  stopPlayback,
+} from "../src/playback-controller.ts";
 import type { Player } from "../src/player.ts";
 
 const CHANNEL: Channel = {
@@ -42,6 +47,112 @@ function directHlsSource(id: string): Source {
     health: { checks: 0, ok: 0, lastOkAt: null },
   };
 }
+
+describe("stopPlayback y carreras con stop() lento", () => {
+  it("no borra un canal nuevo si stop() del canal anterior acaba tarde", async () => {
+    const aceA = makeSource("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "a");
+    const aceB = makeSource("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "b");
+    const channelB: Channel = { ...CHANNEL, id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", name: "Canal B" };
+    aceB.channelId = channelB.id;
+
+    let releaseStop: (() => void) | null = null;
+    const stopPromise = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+
+    const state = createAppState();
+    state.catalog = {
+      version: 1,
+      channels: [CHANNEL, channelB],
+      sources: [aceA, aceB],
+      events: [],
+    };
+    state.api = {
+      reportSourceHealth: async () => null,
+    } as unknown as Api;
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => {
+        await stopPromise;
+      },
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, aceA);
+    assert.equal(state.activeChannelId, CHANNEL.id);
+    state.playerState = { phase: "playing", message: "En directo", telemetry: null };
+
+    const stopTask = stopPlayback(state, ui);
+    await playSource(state, ui, channelB, aceB);
+    assert.equal(state.activeChannelId, channelB.id);
+    assert.equal(state.playerState.phase, "connecting");
+
+    releaseStop?.();
+    await stopTask;
+
+    assert.equal(state.activeChannelId, channelB.id);
+    assert.equal(state.activeSourceId, aceB.id);
+    assert.notEqual(state.playerState.phase, "idle");
+  });
+
+  it("no borra continuar viendo si stop() acaba después de un nuevo playSource", async () => {
+    const ace = makeSource("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "d");
+    let releaseStop: (() => void) | null = null;
+    const stopPromise = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [ace], events: [] };
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => {
+        await stopPromise;
+      },
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, ace);
+    const stopTask = stopPlayback(state, ui);
+    await playSource(state, ui, CHANNEL, ace, { manual: false });
+    releaseStop?.();
+    await stopTask;
+
+    assert.equal(state.activeChannelId, CHANNEL.id);
+    assert.equal(state.activeSourceId, ace.id);
+    assert.equal(state.playerState.phase, "connecting");
+  });
+
+  it("deja idle tras dos paradas seguidas sin reproducción intermedia", async () => {
+    const ace = makeSource("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "e");
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [ace], events: [] };
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => undefined,
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, ace);
+    await stopPlayback(state, ui);
+    assert.equal(state.playerState.phase, "idle");
+    assert.equal(state.activeChannelId, null);
+
+    await stopPlayback(state, ui);
+    assert.equal(state.playerState.phase, "idle");
+    assert.equal(state.activeChannelId, null);
+  });
+});
 
 describe("HLS directo manual", () => {
   it("detiene el reproductor y no reporta salud si llega playing tardío del intento anterior", async () => {

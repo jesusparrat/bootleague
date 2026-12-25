@@ -16,6 +16,7 @@ import {
   handlePlayerState,
   playSource,
   resetPlaybackRound,
+  stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
 import { createApi, redeemPairingCode } from "./api.ts";
 import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
@@ -29,6 +30,7 @@ import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
+import { applyAdminChrome, parseSessionRole } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 
 const state = createAppState();
@@ -167,6 +169,7 @@ function signOut() {
     .then(() => {
       state.player = null;
       state.api = null;
+      state.sessionRole = null;
       resetPlaybackRound(state, false);
       state.activeChannelId = null;
       state.activeSourceId = null;
@@ -346,7 +349,7 @@ dom.importForm.addEventListener("submit", (event) => {
 });
 
 dom.stopButton.addEventListener("click", () => {
-  void stopPlayback();
+  void stopPlaybackOnState(state, ui);
 });
 
 dom.fullscreenButton.addEventListener("click", () => {
@@ -425,10 +428,23 @@ async function enter(token: string) {
     return;
   }
 
+  state.sessionRole = null;
+  try {
+    const me = await state.api.me();
+    state.sessionRole = parseSessionRole(me);
+  } catch {
+    state.sessionRole = null;
+  }
+  applyAdminChrome(state.sessionRole, {
+    addForm: dom.addForm,
+    importSection: dom.importSection,
+    manageSection: dom.manageChannelsSection,
+    pairOpen: dom.pairOpen,
+  });
+
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
-  dom.pairOpen.hidden = false;
   dom.signoutButton.hidden = false;
   setDeskTab(state.activeDeskTab);
   ui.renderStage();
@@ -451,18 +467,6 @@ function openSettings() {
 
 function closeSettings() {
   if (dom.settingsDialog.open) dom.settingsDialog.close();
-}
-
-async function stopPlayback() {
-  await state.player?.stop();
-  resetPlaybackRound(state, false);
-  state.playbackRoundAt = 0;
-  state.playbackAttemptId += 1;
-  state.activeChannelId = null;
-  state.activeSourceId = null;
-  state.playerState = { phase: "idle", message: "", telemetry: null };
-  ui.renderList();
-  ui.renderStage();
 }
 
 function activeFullscreenElement(): Element | null {
@@ -509,7 +513,7 @@ async function removeChannel(id: string) {
   state.pendingRemove = null;
   try {
     if (state.activeChannelId === id) {
-      await stopPlayback();
+      await stopPlaybackOnState(state, ui);
     }
     state.catalog = await state.api.removeChannel(id);
     ui.renderList();

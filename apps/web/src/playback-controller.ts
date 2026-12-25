@@ -168,3 +168,16 @@ export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Pr
   state.failoverInFlight = false;
   await playSource(state, ui, selection.channel, next, { manual: false, keepRound: true });
 }
+
+export async function stopPlayback(state: AppState, ui: PlaybackUi): Promise<void> {
+  const stopAttempt = ++state.playbackAttemptId;
+  await state.player?.stop();
+  if (stopAttempt !== state.playbackAttemptId) return;
+  resetPlaybackRound(state, false);
+  state.playbackRoundAt = 0;
+  state.activeChannelId = null;
+  state.activeSourceId = null;
+  state.playerState = { phase: "idle", message: "", telemetry: null };
+  ui.renderList();
+  ui.renderStage();
+}

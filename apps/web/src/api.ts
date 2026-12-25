@@ -44,6 +44,8 @@ export class ApiError extends Error {
 
 export type PairingCode = { code: string; expiresAt: string };
 
+export type MeResponse = { role: "admin" | "lector"; deviceId: string };
+
 export async function createPairingCode(token: string): Promise<PairingCode> {
   const response = await fetch("/v1/pairing", {
     method: "POST",
@@ -122,6 +124,7 @@ export function createApi(token: string) {
   }
 
   return {
+    me: () => send<MeResponse>("/v1/me"),
     catalog: () => send<Catalog>("/v1/catalog"),
     addChannel: (input: { name: string; group: string; acestreamId: string; quality: string }) =>
       send<CreateChannelResponse>("/v1/channels", { method: "POST", body: JSON.stringify(input) }),
