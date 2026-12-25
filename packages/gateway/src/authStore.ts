@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { chmodSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.ts";
@@ -53,6 +54,26 @@ export function defaultAuthDbPath(catalogPath: string): string {
   return path.join(path.dirname(catalogPath), "auth.db");
 }
 
+/**
+ * En POSIX deja auth.db y los sidecars WAL en 0600. Ignora ENOENT (el sidecar
+ * puede no existir aún). Cualquier otro fallo de chmod se propaga.
+ * En `:memory:` no hay ficheros. En Windows chmod no replica el modo POSIX.
+ */
+function restrictAuthDbFiles(dbPath: string): void {
+  if (dbPath === ":memory:") return;
+  for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      chmodSync(filePath, 0o600);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error
+        ? (error as NodeJS.ErrnoException).code
+        : undefined;
+      if (code === "ENOENT") continue;
+      throw error;
+    }
+  }
+}
+
 export function createAuthStore(opts: {
   dbPath: string;
   clock: Clock;
@@ -81,6 +102,7 @@ export function createAuthStore(opts: {
 
   const secretBytes = randomBytes(32).toString("base64url");
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(META_HMAC_KEY, secretBytes);
+  restrictAuthDbFiles(opts.dbPath);
 
   const lastSeenWrites = new Map<string, number>();
 

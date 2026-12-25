@@ -59,12 +59,14 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
-    ttlMs: positive(env.SESSION_TTL_MS, 120_000),
+    ttlMs: positive(env.SESSION_TTL_MS, 120_000, MAX_TIMER_MS),
     viewerGraceMs: nonNegativeInt(
       env.SESSION_VIEWER_GRACE_MS,
       env.NODE_ENV === "test" ? 0 : 45_000,
+      MAX_TIMER_MS,
     ),
-    hlsCookieTtlSec: positive(env.HLS_COOKIE_TTL_SEC, 14_400),
+    // Cookie Max-Age y exp en ms (ttlSec * 1000); no alimenta setTimeout.
+    hlsCookieTtlSec: positive(env.HLS_COOKIE_TTL_SEC, 14_400, MAX_HLS_COOKIE_TTL_SEC),
     secureCookie: parseSecureCookie(env.BOOTLEAGUE_SECURE_COOKIE),
     corsOrigins,
     webRoot: env.WEB_ROOT ? env.WEB_ROOT : null,
@@ -82,16 +84,32 @@ function parseSecureCookie(value: string | undefined): SecureCookieMode {
   throw new Error("BOOTLEAGUE_SECURE_COOKIE solo admite auto, true o false.");
 }
 
-function positive(value: string | undefined, fallback: number): number {
+/** Tope de Node.js para retrasos de setTimeout (entero de 32 bits con signo). */
+const MAX_TIMER_MS = 2_147_483_647;
+/** Tope para que ttlSec * 1000 siga siendo un entero seguro al firmar la cookie HLS. */
+const MAX_HLS_COOKIE_TTL_SEC = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
+
+function positive(value: string | undefined, fallback: number, max?: number): number {
   if (value == null || value === "") return fallback;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) throw new Error("Límite numérico no válido.");
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error("Límite numérico no válido.");
+  }
+  if (max != null && parsed > max) {
+    throw new Error("Límite numérico no válido.");
+  }
   return parsed;
 }
 
-function nonNegativeInt(value: string | undefined, fallback: number): number {
+function nonNegativeInt(value: string | undefined, fallback: number, max?: number): number {
   if (value == null || value === "") return fallback;
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 0) throw new Error("Límite numérico no válido.");
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error("Límite numérico no válido.");
+  }
+  if (max != null && parsed > max) {
+    throw new Error("Límite numérico no válido.");
+  }
   return parsed;
 }
+
