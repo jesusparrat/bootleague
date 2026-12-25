@@ -239,10 +239,12 @@ function drawFunctionPatterns(modules: boolean[][], reserved: boolean[][], versi
   }
 
   const positions = ALIGNMENT[version];
-  for (const row of positions) {
-    for (const col of positions) {
-      if (reserved[row][col]) continue;
-      setAlignment(modules, reserved, row, col);
+  const last = positions.length - 1;
+  for (let i = 0; i < positions.length; i++) {
+    for (let j = 0; j < positions.length; j++) {
+      // Solo se omiten los centros que pisan los tres finder. Los de la fila o columna 6 sí van.
+      if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) continue;
+      setAlignment(modules, reserved, positions[i], positions[j]);
     }
   }
 
@@ -328,14 +330,19 @@ function drawFormat(modules: boolean[][], ecc: QrEcc, mask: number): void {
   const bits = formatBits(ecc, mask);
   const bit = (i: number) => ((bits >>> i) & 1) === 1;
 
-  for (let i = 0; i <= 5; i++) modules[8][i] = bit(i);
-  modules[8][7] = bit(6);
-  modules[8][8] = bit(7);
-  modules[7][8] = bit(8);
-  for (let i = 9; i <= 14; i++) modules[14 - i][8] = bit(i);
-
-  for (let i = 0; i <= 7; i++) modules[size - 1 - i][8] = bit(i);
-  for (let i = 8; i <= 14; i++) modules[8][size - 15 + i] = bit(i);
+  // ISO/IEC 18004 figura 25: bit 0 junto al finder inferior izquierdo y al borde derecho.
+  for (let i = 0; i < 15; i++) {
+    const dark = bit(i);
+    if (i < 6) modules[i][8] = dark;
+    else if (i < 8) modules[i + 1][8] = dark;
+    else modules[size - 15 + i][8] = dark;
+  }
+  for (let i = 0; i < 15; i++) {
+    const dark = bit(i);
+    if (i < 8) modules[8][size - 1 - i] = dark;
+    else if (i < 9) modules[8][7] = dark;
+    else modules[8][14 - i] = dark;
+  }
   modules[size - 8][8] = true;
 }
 
