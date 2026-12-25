@@ -1,0 +1,66 @@
+# Overlay opcional: motor Acestream detrás de NordVPN (WireGuard) con Gluetun.
+# No se carga por defecto. Requiere Docker Compose v2.24+ por depends_on.restart.
+#
+# Simulador (desarrollo):
+#   docker compose -f compose.yaml -f compose.gluetun.example.yaml up --build
+# Motor real:
+#   docker compose -f compose.yaml -f compose.engine.yaml -f compose.gluetun.example.yaml up --build
+#
+# Define WIREGUARD_PRIVATE_KEY en .env (chmod 600). Ver docs/gluetun-nordvpn.md.
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.41.1
+    container_name: bootlyga-gluetun
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      VPN_SERVICE_PROVIDER: nordvpn
+      VPN_TYPE: wireguard
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:?Define WIREGUARD_PRIVATE_KEY en .env}
+      FIREWALL: "on"
+      FIREWALL_INPUT_PORTS: "6878"
+      DNS_UPSTREAM_RESOLVER_TYPE: dot
+      DNS_UPSTREAM_IPV6: "off"
+      LOG_LEVEL: info
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - /gluetun-entrypoint
+        - healthcheck
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+    networks:
+      - bootlyga
+
+  engine:
+    network_mode: "service:gluetun"
+    networks: !reset []
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  gateway:
+    depends_on:
+      gluetun:
+        condition: service_healthy
+      engine:
+        condition: service_healthy
+    environment:
+      ACE_BASE: http://gluetun:6878
