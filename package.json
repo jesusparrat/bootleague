@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "typecheck": "tsc -p packages/domain && tsc -p packages/gateway && tsc -p packages/mock-engine && tsc -p apps/web",
-    "test": "node --import tsx --test packages/domain/test/*.test.ts packages/gateway/test/*.test.ts packages/mock-engine/test/*.test.ts",
+    "test": "node --import tsx --test packages/domain/test/*.test.ts packages/gateway/test/*.test.ts packages/mock-engine/test/*.test.ts && npm test -w @bootlyga/web",
     "build": "npm run build -w @bootlyga/web && npm run build -w @bootlyga/gateway && npm run build -w @bootlyga/mock-engine",
     "lint": "eslint .",
     "check": "make check",

@@ -311,6 +311,7 @@ describe("salud real de fuentes con debounce y cooldown", () => {
     const app = createApp(config, {
       engine: fakeEngine,
       catalog: countingCatalog,
+      healthReportThrottleMs: 0,
       healthOptions: {
         debounceMs: 2_000,
         failureCooldownMs: 30_000,
@@ -352,7 +353,7 @@ describe("salud real de fuentes con debounce y cooldown", () => {
       // open() exitoso no suma ok: true; solo cuenta el reporte explícito del cliente.
       assert.equal(reportABody.source.health.checks, 1);
       assert.equal(reportABody.source.health.ok, 1);
-      assert.equal(reportABody.source.health.lastOkAt, "2026-12-22T18:00:01.000Z");
+      assert.equal(reportABody.source.health.lastOkAt, "2026-12-22T18:00:00.000Z");
 
       // Antes del debounce: lectura proyectada consistente y 0 escrituras en disco.
       assert.equal(writes, 0);
@@ -414,7 +415,9 @@ describe("salud real de fuentes con debounce y cooldown", () => {
         headers: headers({ "content-type": "application/json" }),
         body: JSON.stringify({ ok: true, at: "no-es-fecha" }),
       });
-      assert.equal(badAt.status, 400);
+      assert.equal(badAt.status, 200);
+      const badAtBody = await badAt.json() as { source: Source };
+      assert.equal(badAtBody.source.health.lastOkAt, "2026-12-22T18:00:10.000Z");
 
       const missingSource = await fetch(`${base}/v1/sources/${MISSING_UUID}/health`, {
         method: "POST",

@@ -249,7 +249,13 @@ export function createAuthStore(opts: {
 /** Nombre de dispositivo seguro para emparejamiento. */
 export function sanitizeDeviceName(raw: unknown): string {
   if (typeof raw !== "string") return "Dispositivo";
-  const trimmed = raw.trim().replace(/\s+/g, " ");
+  const withoutControls = [...raw]
+    .filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0;
+      return code >= 0x20 && code !== 0x7f;
+    })
+    .join("");
+  const trimmed = withoutControls.trim().replace(/\s+/g, " ");
   if (!trimmed) return "Dispositivo";
   return trimmed.slice(0, 80);
 }
