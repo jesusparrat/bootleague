@@ -7,8 +7,6 @@ import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.BufferedSource
-import okio.ForwardingSource
-import okio.Source
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -63,14 +61,7 @@ class HttpsRedirectValidatorTest {
 
         override fun contentType() = null
 
-        override fun source(): BufferedSource {
-            return object : ForwardingSource(buffer) {
-                override fun close() {
-                    wasClosed = true
-                    super.close()
-                }
-            }
-        }
+        override fun source(): BufferedSource = buffer
 
         override fun close() {
             wasClosed = true
