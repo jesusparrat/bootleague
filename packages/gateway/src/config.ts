@@ -17,6 +17,7 @@ export type Config = {
   maxSessions: number;
   maxViewers: number;
   ttlMs: number;
+  viewerGraceMs: number;
   hlsCookieTtlSec: number;
   secureCookie: SecureCookieMode;
   corsOrigins: string[];
@@ -59,6 +60,10 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
     ttlMs: positive(env.SESSION_TTL_MS, 120_000),
+    viewerGraceMs: nonNegativeInt(
+      env.SESSION_VIEWER_GRACE_MS,
+      env.NODE_ENV === "test" ? 0 : 45_000,
+    ),
     hlsCookieTtlSec: positive(env.HLS_COOKIE_TTL_SEC, 14_400),
     secureCookie: parseSecureCookie(env.BOOTLEAGUE_SECURE_COOKIE),
     corsOrigins,
@@ -81,5 +86,12 @@ function positive(value: string | undefined, fallback: number): number {
   if (value == null || value === "") return fallback;
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1) throw new Error("Límite numérico no válido.");
+  return parsed;
+}
+
+function nonNegativeInt(value: string | undefined, fallback: number): number {
+  if (value == null || value === "") return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 0) throw new Error("Límite numérico no válido.");
   return parsed;
 }

@@ -8,7 +8,7 @@ gateway="${GATEWAY_URL:-http://127.0.0.1:8080}"
 project="bootleague-e2e"
 tmp_env="$(mktemp)"
 
-printf 'BOOTLEAGUE_TOKEN=%s\n' "$token" > "$tmp_env"
+printf 'BOOTLEAGUE_TOKEN=%s\nSESSION_VIEWER_GRACE_MS=0\n' "$token" > "$tmp_env"
 
 if docker info >/dev/null 2>&1; then
   compose=(docker compose)

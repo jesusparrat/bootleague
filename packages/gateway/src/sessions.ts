@@ -66,14 +66,18 @@ export type SessionManager = {
   dispose(): Promise<void>;
 };
 
+export const DEFAULT_VIEWER_GRACE_MS = 45_000;
+
 export function createSessions(opts: {
   engine: Engine;
   clock: Clock;
   maxSessions: number;
   maxViewers: number;
   ttlMs: number;
+  viewerGraceMs?: number;
   onOpenResult?: (aceId: string, ok: boolean) => void;
 }): SessionManager {
+  const viewerGraceMs = opts.viewerGraceMs ?? DEFAULT_VIEWER_GRACE_MS;
   const byAce = new Map<string, LiveSession>();
   const bySession = new Map<string, LiveSession>();
   const aceLocks = new Map<string, Promise<void>>();
@@ -93,9 +97,20 @@ export function createSessions(opts: {
 
   function arm(session: LiveSession) {
     if (session.state === "stopping") return;
+    if (session.viewers.size === 0) return;
     session.timer?.cancel();
     session.expiresAt = opts.clock.now() + opts.ttlMs;
     session.timer = opts.clock.schedule(() => expire(session.sessionId, session.aceId), opts.ttlMs);
+  }
+
+  function armViewerGrace(session: LiveSession) {
+    if (session.state === "stopping") return;
+    session.timer?.cancel();
+    session.expiresAt = opts.clock.now() + viewerGraceMs;
+    session.timer = opts.clock.schedule(
+      () => graceExpire(session.sessionId, session.aceId),
+      viewerGraceMs,
+    );
   }
 
   async function halt(session: LiveSession): Promise<void> {
@@ -121,9 +136,21 @@ export function createSessions(opts: {
     await withAceLock(aceId, async () => {
       const session = bySession.get(sessionId);
       if (!session || session.state === "stopping") return;
+      if (session.viewers.size === 0) return;
       if (opts.clock.now() < session.expiresAt) return;
       await halt(session);
       log("info", "ttl cumplido", { ace: aceId.slice(0, 6) });
+    });
+  }
+
+  async function graceExpire(sessionId: string, aceId: string): Promise<void> {
+    await withAceLock(aceId, async () => {
+      const session = bySession.get(sessionId);
+      if (!session || session.state === "stopping") return;
+      if (session.viewers.size > 0) return;
+      if (opts.clock.now() < session.expiresAt) return;
+      await halt(session);
+      log("info", "gracia de fan-out cumplida", { ace: aceId.slice(0, 6) });
     });
   }
 
@@ -206,7 +233,11 @@ export function createSessions(opts: {
         }
         session.viewers.delete(playbackId);
         if (session.viewers.size === 0) {
-          await halt(session);
+          if (viewerGraceMs <= 0) {
+            await halt(session);
+          } else {
+            armViewerGrace(session);
+          }
           return;
         }
         arm(session);

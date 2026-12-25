@@ -5,6 +5,27 @@ function requestHost(req: IncomingMessage): string {
   return host.trim().toLowerCase();
 }
 
+function defaultPort(protocol: string): string {
+  return protocol === "https:" ? "443" : "80";
+}
+
+/** Host canónico para comparar Origin con Host (puertos por defecto equivalentes). */
+export function canonicalPairingHost(protocol: "http:" | "https:", hostField: string): string | null {
+  const trimmed = hostField.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(`${protocol}//${trimmed}`);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== protocol) return null;
+  const port = parsed.port;
+  const fallback = defaultPort(protocol);
+  if (!port || port === fallback) return parsed.hostname.toLowerCase();
+  return `${parsed.hostname.toLowerCase()}:${port}`;
+}
+
 export function pairingOriginAllowed(req: IncomingMessage, origins: string[]): boolean {
   const origin = typeof req.headers.origin === "string" ? req.headers.origin : "";
   if (origin === "") return true;
@@ -21,7 +42,10 @@ export function pairingOriginAllowed(req: IncomingMessage, origins: string[]): b
     return false;
   }
   if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") return false;
-  return originUrl.host.toLowerCase() === host;
+  const originCanon = canonicalPairingHost(originUrl.protocol, originUrl.host);
+  const hostCanon = canonicalPairingHost(originUrl.protocol, host);
+  if (!originCanon || !hostCanon) return false;
+  return originCanon === hostCanon;
 }
 
 /** Rechaza orígenes presentes y no permitidos antes de leer el cuerpo. */

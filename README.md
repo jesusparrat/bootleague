@@ -98,7 +98,7 @@ CORS no lleva `*`. Si `BOOTLEAGUE_CORS_ORIGINS` está vacío, no se envía `Acce
 
 ## Sesiones y resiliencia
 
-Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/:sessionId/index.m3u8`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión por fan-out. El último espectador que suelta el canal, o el silencio durante `SESSION_TTL_MS` (2 minutos por defecto en `compose.yaml`: `120000`), llama a `command_url?method=stop`.
+Un canal abierto es una sesión del motor (`format=json` y `use_api_stop=1`). La respuesta al navegador es una ruta relativa `/v1/hls/:sessionId/index.m3u8`, nunca la URL del motor. Varios dispositivos en el mismo canal comparten esa sesión por fan-out. Cuando el último espectador suelta el canal, el gateway espera `SESSION_VIEWER_GRACE_MS` (45 s por defecto) antes de `command_url?method=stop`, para que un refresco o un corte breve de red no reinicien el motor; volver dentro de esa ventana reutiliza la sesión viva. El silencio durante `SESSION_TTL_MS` (2 minutos por defecto en `compose.yaml`: `120000`) también para la sesión.
 
 Límites por defecto: 5 sesiones P2P simultáneas (`MAX_P2P_SESSIONS`) y 10 espectadores por sesión (`MAX_VIEWERS_PER_SESSION`). Las sesiones usan locks por `aceId` y `touch()` síncrono sin lock global para que un arranque lento no corte la reproducción de otros canales.
 
@@ -112,7 +112,7 @@ Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas la
 |---|---|
 | `GET /health/live`, `/health`, `/health/ready` | Estado del proceso y del motor (sin exponer `aceId` ni estadísticas). |
 | `POST /v1/pairing` | Genera en memoria un código de 6 dígitos de un solo uso (TTL 5 min, máx. 5 activos, `201`). Exige Bearer. |
-| `POST /v1/pairing/redeem` | Canjea `{ "code": "123456" }` sin Bearer (`200 { token }`, `400 invalid_code`, `401 pairing_invalid_or_expired`, `429 too_many_attempts`). |
+| `POST /v1/pairing/redeem` | Canjea `{ "code": "123456" }` sin Bearer (`201 { token }`, `400 invalid_code`, `401 pairing_invalid_or_expired`, `429 too_many_attempts`). |
 | `GET /v1/stats` | Sesiones activas, espectadores y TTL restante. |
 | `POST /v1/sessions` | Abre o reutiliza sesión para `aceId` (`201`) y emite la cookie `bootleague_hls`. |
 | `GET /v1/sessions/:sessionId/stat` | Telemetría real del motor (`status`, `peers`, `progress`, `speedDown`) y renovación deslizante de la cookie HLS. |

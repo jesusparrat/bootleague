@@ -22,6 +22,7 @@ export async function startStack(opts: {
   maxViewers?: number;
   origins?: string;
   healthReportThrottleMs?: number;
+  viewerGraceMs?: number;
 } = {}) {
   const clock = manualClock(1_000_000);
   const mock = await startMock();
@@ -39,6 +40,7 @@ export async function startStack(opts: {
     MAX_P2P_SESSIONS: String(opts.maxSessions ?? 5),
     MAX_VIEWERS_PER_SESSION: String(opts.maxViewers ?? 10),
     BOOTLEAGUE_CORS_ORIGINS: opts.origins ?? "",
+    SESSION_VIEWER_GRACE_MS: String(opts.viewerGraceMs ?? 0),
     NODE_ENV: "test",
   }, clock);
   const server = createApp(config, {
