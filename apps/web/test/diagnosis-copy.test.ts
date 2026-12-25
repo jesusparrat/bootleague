@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { stageDiagnosisMessage } from "../src/diagnosis-copy.ts";
+import { isExplicitStageError, stageDiagnosisMessage } from "../src/diagnosis-copy.ts";
 import type { Incident } from "../src/diagnostics.ts";
-import { sanitizeDetail } from "../src/diagnostics.ts";
+import { clearIncidents, recordIncident, sanitizeDetail } from "../src/diagnostics.ts";
+import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 
 function incident(cause: Incident["cause"], detail = ""): Incident {
   return {
@@ -23,6 +24,19 @@ describe("diagnosis-copy", () => {
 
   it("usa el mensaje de reserva si no hay incidente", () => {
     assert.equal(stageDiagnosisMessage(null, "Fallo puntual."), "Fallo puntual.");
+  });
+
+  it("no pisa el aviso de HLS directo aunque haya un incidente global previo", () => {
+    clearIncidents();
+    const prev = recordIncident({
+      source: "api",
+      status: 502,
+      detail: "fallo motor",
+      now: Date.now(),
+    });
+    const line = stageDiagnosisMessage(prev, DIRECT_HLS_NOT_CONNECTED_MESSAGE);
+    assert.equal(line, DIRECT_HLS_NOT_CONNECTED_MESSAGE);
+    assert.ok(isExplicitStageError(DIRECT_HLS_NOT_CONNECTED_MESSAGE));
   });
 
   it("reutiliza sanitizeDetail en el detalle", () => {

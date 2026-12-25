@@ -113,9 +113,12 @@ test("continuar viendo pasa axe y foco por teclado", async ({ page }) => {
   await page.reload();
   await expect(page.locator("#continue-watching")).toBeVisible();
 
-  await page.keyboard.press("Tab");
-  const focused = page.locator(":focus");
-  await expect(focused).toBeVisible();
+  const continueBtn = page.locator("#continue-watching");
+  for (let i = 0; i < 40; i += 1) {
+    if (await continueBtn.evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(continueBtn).toBeFocused();
 
   const a11y = await new AxeBuilder({ page }).include("#stage").analyze();
   expect(a11y.violations).toEqual([]);

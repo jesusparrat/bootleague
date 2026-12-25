@@ -32,6 +32,10 @@ export function visibleChannels(state: AppState): { channel: Channel; primary: S
   return rows.filter((item) => normalize(item.channel.group) === targetGroup);
 }
 
+export function agendaPlaySource(sources: readonly Source[]): Source | undefined {
+  return firstPlayableSource(sources);
+}
+
 export function nextSourceForActive(state: AppState): { channel: Channel; source: Source } | null {
   const current = activeSelection(state);
   if (!current || current.sources.length <= 1) return null;

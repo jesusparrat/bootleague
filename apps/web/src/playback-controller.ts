@@ -2,8 +2,9 @@ import type { Channel, Source } from "@bootlyga/domain";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { writeLastChannel } from "./continue-watching.ts";
+import { clearIncidents } from "./diagnostics.ts";
 import { pickFailoverSource } from "./failover.ts";
-import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "./playable-source.ts";
+import { DIRECT_HLS_NOT_CONNECTED_MESSAGE, isPlayableSource } from "./playable-source.ts";
 import type { PlayerState } from "./player.ts";
 
 export type PlaybackUi = {
@@ -24,20 +25,38 @@ export function handlePlayerState(
   ui: Pick<PlaybackUi, "renderStage">,
   playerState: PlayerState,
 ): void {
+  const selection = activeSelection(state);
+  if (selection && !isPlayableSource(selection.source)) {
+    if (
+      playerState.phase === "playing"
+      || playerState.phase === "ready"
+      || playerState.phase === "connecting"
+    ) {
+      ui.renderStage();
+      return;
+    }
+    if (playerState.phase === "idle" && state.playerState.phase === "error") {
+      ui.renderStage();
+      return;
+    }
+  }
+
   state.playerState = playerState;
   if (
     playerState.phase === "playing"
     && !state.healthReportedForAttempt
     && state.activeSourceId
     && state.api
+    && selection
+    && isPlayableSource(selection.source)
   ) {
     state.healthReportedForAttempt = true;
     const reportedId = state.activeSourceId;
-    const selection = activeSelection(state);
     if (
       selection
       && state.activeChannelId === selection.channel.id
       && state.activeSourceId === selection.source.id
+      && isPlayableSource(selection.source)
     ) {
       writeLastChannel({ channelId: selection.channel.id, sourceId: selection.source.id });
     }
@@ -64,6 +83,8 @@ export async function playSource(
   const manual = options.manual ?? false;
   if (!options.keepRound) {
     resetPlaybackRound(state, manual);
+    clearIncidents();
+    state.playbackRoundAt = Date.now();
   } else {
     state.manualSourcePick = manual;
     state.healthReportedForAttempt = false;
@@ -73,6 +94,9 @@ export async function playSource(
   state.activeSourceId = source.id;
   state.attemptedSourceIds.add(source.id);
   if (source.kind === "hls" && !source.acestreamId) {
+    clearIncidents();
+    await state.player.stop();
+    state.healthReportedForAttempt = true;
     state.playerState = {
       phase: "error",
       message: DIRECT_HLS_NOT_CONNECTED_MESSAGE,
@@ -118,6 +142,7 @@ export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Pr
   });
 
   if (!next) {
+    clearIncidents();
     state.playerState = {
       phase: "error",
       message: "Ninguna fuente de este canal ha respondido.",

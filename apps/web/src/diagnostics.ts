@@ -123,6 +123,16 @@ export function getLastIncident(): Incident | null {
   return last ? { ...last } : null;
 }
 
+/** Último incidente registrado desde el inicio de la ronda de reproducción actual. */
+export function getLastIncidentSince(since: number): Incident | null {
+  if (since <= 0) return null;
+  for (let i = incidents.length - 1; i >= 0; i -= 1) {
+    const incident = incidents[i];
+    if (incident.at >= since) return { ...incident };
+  }
+  return null;
+}
+
 export function clearIncidents(): void {
   incidents = [];
   notify();

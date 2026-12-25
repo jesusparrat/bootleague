@@ -1,5 +1,15 @@
 import type { Incident } from "./diagnostics.ts";
 import { sanitizeDetail } from "./diagnostics.ts";
+import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "./playable-source.ts";
+
+const EXPLICIT_STAGE_ERRORS = new Set([
+  DIRECT_HLS_NOT_CONNECTED_MESSAGE,
+  "Ninguna fuente de este canal ha respondido.",
+]);
+
+export function isExplicitStageError(message: string): boolean {
+  return EXPLICIT_STAGE_ERRORS.has(message.trim());
+}
 
 const ACTION_BY_CAUSE: Record<Incident["cause"], string> = {
   no_peers:
@@ -18,7 +28,9 @@ const ACTION_BY_CAUSE: Record<Incident["cause"], string> = {
  * Una frase clara para el escenario, con el detalle saneado si aporta contexto.
  */
 export function stageDiagnosisMessage(incident: Incident | null, fallbackMessage: string): string {
-  const base = incident ? ACTION_BY_CAUSE[incident.cause] : fallbackMessage.trim();
+  const fallback = fallbackMessage.trim();
+  if (isExplicitStageError(fallback)) return fallback;
+  const base = incident ? ACTION_BY_CAUSE[incident.cause] : fallback;
   if (!incident?.detail) return base || ACTION_BY_CAUSE.unknown;
   const detail = sanitizeDetail(incident.detail);
   if (!detail || base.includes(detail)) return base;

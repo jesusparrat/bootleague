@@ -10,8 +10,15 @@ export type LastChannelRef = {
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+const absentStorage: StorageLike = {
+  getItem: () => null,
+  setItem: () => undefined,
+  removeItem: () => undefined,
+};
+
 function browserLocal(): StorageLike {
-  return localStorage;
+  if (typeof globalThis.localStorage === "undefined") return absentStorage;
+  return globalThis.localStorage;
 }
 
 export function readLastChannel(storage: StorageLike = browserLocal()): LastChannelRef | null {

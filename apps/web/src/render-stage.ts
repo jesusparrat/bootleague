@@ -3,8 +3,8 @@ import { formatSourceHealth, sourceHealthTierLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { readLastChannel, resolveContinueTarget } from "./continue-watching.ts";
-import { getLastIncident } from "./diagnostics.ts";
-import { stageDiagnosisMessage } from "./diagnosis-copy.ts";
+import { getLastIncidentSince } from "./diagnostics.ts";
+import { isExplicitStageError, stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
@@ -108,7 +108,11 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
   } else if (phase === "error") {
-    const diagnosis = stageDiagnosisMessage(getLastIncident(), state.playerState.message);
+    const stageMessage = state.playerState.message;
+    const incident = isExplicitStageError(stageMessage)
+      ? null
+      : getLastIncidentSince(state.playbackRoundAt);
+    const diagnosis = stageDiagnosisMessage(incident, stageMessage);
     dom.stageKicker.textContent = "Error";
     updateStagePeers(null);
     dom.stageStatus.textContent = telemetryLine ? `${diagnosis} (${telemetryLine})` : diagnosis;

@@ -29,6 +29,8 @@ export type AppState = {
   failedSourceIds: Set<string>;
   failoverInFlight: boolean;
   healthReportedForAttempt: boolean;
+  /** Marca de tiempo de la ronda de reproducción actual (nuevo canal o intento sin keepRound). */
+  playbackRoundAt: number;
 };
 
 export function createAppState(): AppState {
@@ -56,6 +58,7 @@ export function createAppState(): AppState {
     failedSourceIds: new Set(),
     failoverInFlight: false,
     healthReportedForAttempt: false,
+    playbackRoundAt: 0,
   };
 }
 
