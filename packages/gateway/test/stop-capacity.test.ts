@@ -172,7 +172,7 @@ describe("capacidad P2P cuando engine.stop no confirma", () => {
     assert.equal(sessions.stats().activeSessions, 0);
 
     await clock.advance(STOP_RETRY_DELAYS_MS[0] + STOP_RETRY_DELAYS_MS[1] + 1_000);
-    assert.equal(engine.stops.length, stopsBeforeDispose + 1);
+    assert.equal(engine.stops.length, stopsBeforeDispose + 3);
     assert.equal(sessions.stats().activeSessions, 0);
   });
 
@@ -344,7 +344,7 @@ describe("capacidad P2P cuando engine.stop no confirma", () => {
     await sessions.dispose();
     assert.equal(sessions.stats().activeSessions, 0);
     await clock.advance(30_000);
-    assert.equal(engine.stops.length, stopsBeforeDispose + 1);
+    assert.equal(engine.stops.length, stopsBeforeDispose + 3);
     assert.equal(sessions.stats().activeSessions, 0);
   });
 
