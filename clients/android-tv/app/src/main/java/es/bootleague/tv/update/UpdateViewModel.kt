@@ -40,6 +40,7 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingRemote: OtaLatest? = null
 
     private val downloadInFlight = AtomicBoolean(false)
+    private val checkInFlight = AtomicBoolean(false)
     private var downloadJob: Job? = null
 
     /**
@@ -69,6 +70,12 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun checkForUpdate() {
+        if (downloadInFlight.get() || downloadJob?.isActive == true) {
+            return
+        }
+        if (!checkInFlight.compareAndSet(false, true)) {
+            return
+        }
         viewModelScope.launch {
             val previous = _state.value
             _state.value = UpdateUiState.Checking
@@ -110,6 +117,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 pendingRemote = null
                 _state.value = UpdateUiState.Error("Error al buscar actualización.", true)
+            } finally {
+                checkInFlight.set(false)
             }
         }
     }
