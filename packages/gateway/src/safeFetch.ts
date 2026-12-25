@@ -127,7 +127,13 @@ export async function safeFetchText(
 
     while (true) {
       throwIfAborted(controller.signal, timedOut, timeoutMs);
-      const pinned = await resolveAndPinHost(currentUrl.hostname, resolver);
+      const pinned = await resolveAndPinHost(
+        currentUrl.hostname,
+        resolver,
+        controller.signal,
+        timedOut,
+        timeoutMs,
+      );
       throwIfAborted(controller.signal, timedOut, timeoutMs);
 
       const response = await executeTransport(
@@ -348,6 +354,8 @@ function isBlockedIpv6(address: string): boolean {
   if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
     return isBlockedIpv4(embeddedIpv4FromGroups(g));
   }
+  // 64:ff9b:1::/48 (NAT64 local-use prefix)
+  if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;
   // fc00::/7 (unique local / private)
   if ((g[0] & 0xfe00) === 0xfc00) return true;
   // fe80::/10 (link-local)
@@ -395,9 +403,45 @@ async function defaultResolver(hostname: string): Promise<ResolvedAddress[]> {
   }));
 }
 
+async function awaitWithAbortSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  timedOut: boolean,
+  timeoutMs: number,
+): Promise<T> {
+  throwIfAborted(signal, timedOut, timeoutMs);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      cleanup();
+      try {
+        throwIfAborted(signal, timedOut, timeoutMs);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
+    signal.addEventListener("abort", onAbort);
+  });
+}
+
 async function resolveAndPinHost(
   hostname: string,
   resolver: SafeFetchResolver,
+  signal: AbortSignal,
+  timedOut: boolean,
+  timeoutMs: number,
 ): Promise<ResolvedAddress> {
   const host = stripIpv6Zone(stripBrackets(hostname));
   const literalVersion = net.isIP(host);
@@ -410,8 +454,9 @@ async function resolveAndPinHost(
 
   let addresses: ResolvedAddress[];
   try {
-    addresses = await resolver(host);
-  } catch {
+    addresses = await awaitWithAbortSignal(resolver(host), signal, timedOut, timeoutMs);
+  } catch (error) {
+    if (error instanceof SafeFetchError) throw error;
     throw new SafeFetchError("dns_failed", `No se pudo resolver el host: ${host}`);
   }
 

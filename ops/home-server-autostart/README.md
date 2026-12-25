@@ -161,6 +161,12 @@ echo "BACKUP_DIR=${BACKUP_DIR}"
             fi
           fi
         done
+        apk add --no-cache sqlite >/dev/null
+        integrity="$(sqlite3 /backup/auth.db "PRAGMA integrity_check;")"
+        if [ "${integrity}" != "ok" ]; then
+          echo "ERROR: integrity_check de auth.db devolvió: ${integrity}" >&2
+          exit 1
+        fi
       else
         echo "No hay auth.db; se omite la copia de Track A."
       fi
@@ -372,6 +378,12 @@ En `Dockerfile`, `/data` pertenece a `node:node` y el gateway corre como `USER n
             fi
           fi
         done
+        apk add --no-cache sqlite >/dev/null
+        integrity="$(sqlite3 /data/auth.db "PRAGMA integrity_check;")"
+        if [ "${integrity}" != "ok" ]; then
+          echo "ERROR: integrity_check de auth.db devolvió: ${integrity}" >&2
+          exit 1
+        fi
       fi
     '
   # La copia terminó: el volumen ya es coherente. Si up -d falla, el trap puede rearrancar.
