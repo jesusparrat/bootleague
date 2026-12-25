@@ -12,6 +12,7 @@ import es.bootleague.tv.domain.FailoverCoordinator
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.domain.SourceOrdering
 import es.bootleague.tv.connection.ConnectionInput
+import es.bootleague.tv.connection.ValidatedConnection
 import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
@@ -244,22 +245,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val token = tokenResult.getOrThrow()
-                if (!persistPairedConnection(ui, token)) {
-                    return@launch
-                }
+                val saved = persistPairedConnection(ui, token) ?: return@launch
                 val verify = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
-                        checkCatalogAfterPairing(_connection.value.gatewayUrl, token)
+                        checkCatalogAfterPairing(saved.gatewayUrl, saved.token)
                     }
                 }
                 if (verify.isFailure) {
-                    _connection.value = _connection.value.copy(
+                    _connection.value = ui.copy(
+                        gatewayUrl = saved.gatewayUrl,
+                        token = saved.token,
+                        authMode = ConnectionAuthMode.Token,
                         busy = false,
                         status = pairingCatalogCheckFailureMessage(verify.exceptionOrNull()),
                     )
                     return@launch
                 }
-                applySavedConnection(_connection.value, token)
+                applySavedConnection(
+                    ui.copy(
+                        gatewayUrl = saved.gatewayUrl,
+                        token = saved.token,
+                        authMode = ConnectionAuthMode.Token,
+                    ),
+                    saved.token,
+                )
             } finally {
                 clearBusyIfStillSet()
             }
@@ -296,7 +305,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * Guarda URL y token en cuanto el canje responde, antes de comprobar el catálogo.
      * Así un fallo o una cancelación posteriores no dejan el dispositivo huérfano.
      */
-    private fun persistPairedConnection(ui: ConnectionUi, token: String): Boolean {
+    private fun persistPairedConnection(ui: ConnectionUi, token: String): ValidatedConnection? {
         val validated = ConnectionInput.validate(ui.gatewayUrl, token)
         if (validated.isFailure) {
             val message = when (val error = validated.exceptionOrNull()) {
@@ -304,7 +313,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 else -> error?.message
             } ?: "No se han podido validar los datos de conexión."
             _connection.value = ui.copy(busy = false, status = message)
-            return false
+            return null
         }
         val saved = validated.getOrThrow()
         prefs.save(saved.gatewayUrl, saved.token)
@@ -316,7 +325,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             status = null,
         )
         rebuildClient()
-        return true
+        return saved
     }
 
     private fun pairingCatalogCheckFailureMessage(error: Throwable?): String {

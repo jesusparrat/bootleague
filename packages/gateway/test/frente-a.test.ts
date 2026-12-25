@@ -246,6 +246,7 @@ describe("CRUD de canales y fuentes", () => {
         ["POST", "/v1/events"],
         ["POST", "/v1/events/import"],
         ["DELETE", `/v1/events/${MISSING_UUID}`],
+        ["PATCH", `/v1/devices/${MISSING_UUID}`],
       ] as const) {
         const noAuth = await fetch(`${stack.base}${urlPath}`, { method });
         assert.equal(noAuth.status, 401, `${method} ${urlPath} sin auth debe ser 401`);
@@ -602,4 +603,115 @@ describe("API de Agenda /v1/events", () => {
       await stack.close();
     }
   });
+
+  it("genera id si falta, persiste tras recarga y deja GET al lector con 403 en mutaciones", async () => {
+    const stack = await startStack();
+    try {
+      const created = await fetch(`${stack.base}/v1/events`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({
+          sport: "football",
+          competition: "Liga",
+          title: "Jornada de prueba",
+          startsAt: "2026-12-22T20:00:00.000Z",
+          timeKnown: true,
+          broadcasters: ["Canal Base"],
+        }),
+      });
+      assert.equal(created.status, 201);
+      const createdBody = await created.json() as { event: { id: string; title: string; source: string } };
+      assert.match(createdBody.event.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+      assert.equal(createdBody.event.title, "Jornada de prueba");
+      assert.equal(createdBody.event.source, "manual");
+
+      const readerToken = await redeemReader(stack.base);
+      const readerGet = await fetch(`${stack.base}/v1/events`, {
+        headers: { authorization: `Bearer ${readerToken}` },
+      });
+      assert.equal(readerGet.status, 200);
+      const readerEvents = await readerGet.json() as { events: { id: string }[] };
+      assert.equal(readerEvents.events.some((event) => event.id === createdBody.event.id), true);
+
+      const readerPost = await fetch(`${stack.base}/v1/events`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${readerToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          sport: "nba",
+          competition: "NBA",
+          title: "No permitido",
+          startsAt: "2026-12-23T01:00:00.000Z",
+          timeKnown: true,
+        }),
+      });
+      assert.equal(readerPost.status, 403);
+
+      const readerDelete = await fetch(`${stack.base}/v1/events/${createdBody.event.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${readerToken}` },
+      });
+      assert.equal(readerDelete.status, 403);
+
+      await stack.shutdown();
+      const config = loadConfig({
+        BOOTLEAGUE_TOKEN: TOKEN,
+        ACE_BASE: stack.mock.url,
+        CATALOG_PATH: stack.catalogPath,
+        BOOTLEAGUE_AUTH_DB: stack.authDbPath,
+        SESSION_TTL_MS: "300000",
+        NODE_ENV: "test",
+      }, stack.clock);
+      const server2 = createApp(config);
+      await new Promise<void>((resolve) => server2.listen(0, "127.0.0.1", resolve));
+      const port = (server2.address() as import("node:net").AddressInfo).port;
+      const base2 = `http://127.0.0.1:${port}`;
+      try {
+        const listed = await fetch(`${base2}/v1/events`, { headers: headers() });
+        assert.equal(listed.status, 200);
+        const listedBody = await listed.json() as { events: { id: string; title: string }[] };
+        assert.equal(listedBody.events.some((event) => event.id === createdBody.event.id), true);
+
+        const deleted = await fetch(`${base2}/v1/events/${createdBody.event.id}`, {
+          method: "DELETE",
+          headers: headers(),
+        });
+        assert.equal(deleted.status, 200);
+      } finally {
+        await server2.shutdown();
+      }
+
+      const server3 = createApp(config);
+      await new Promise<void>((resolve) => server3.listen(0, "127.0.0.1", resolve));
+      const port3 = (server3.address() as import("node:net").AddressInfo).port;
+      const base3 = `http://127.0.0.1:${port3}`;
+      try {
+        const afterDelete = await fetch(`${base3}/v1/events`, { headers: headers() });
+        const afterBody = await afterDelete.json() as { events: { id: string }[] };
+        assert.equal(afterBody.events.some((event) => event.id === createdBody.event.id), false);
+      } finally {
+        await server3.shutdown();
+      }
+    } finally {
+      await stack.close();
+    }
+  });
 });
+
+async function redeemReader(base: string): Promise<string> {
+  const issuedRes = await fetch(`${base}/v1/pairing`, {
+    method: "POST",
+    headers: headers(),
+  });
+  assert.equal(issuedRes.status, 201);
+  const issued = await issuedRes.json() as { code: string };
+  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: issued.code, name: "Lector" }),
+  });
+  assert.equal(redeemRes.status, 201);
+  return ((await redeemRes.json()) as { token: string }).token;
+}
