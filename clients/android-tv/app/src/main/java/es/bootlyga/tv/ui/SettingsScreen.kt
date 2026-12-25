@@ -42,6 +42,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     onCheckUpdate: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    updateDownloadInProgress: Boolean,
     onInstallUpdate: (File) -> Unit,
     onDismissUpdateStatus: () -> Unit,
 ) {
@@ -155,6 +156,7 @@ fun SettingsScreen(
             modifier = Modifier.focusRequester(updateButtonFocus),
             onCheckUpdate = onCheckUpdate,
             onDownloadUpdate = onDownloadUpdate,
+            updateDownloadInProgress = updateDownloadInProgress,
             onInstallUpdate = onInstallUpdate,
             onDismissUpdateStatus = onDismissUpdateStatus,
         )
@@ -168,6 +170,7 @@ private fun UpdateSection(
     modifier: Modifier = Modifier,
     onCheckUpdate: () -> Unit,
     onDownloadUpdate: () -> Unit,
+    updateDownloadInProgress: Boolean,
     onInstallUpdate: (File) -> Unit,
     onDismissUpdateStatus: () -> Unit,
 ) {
@@ -195,8 +198,12 @@ private fun UpdateSection(
             Text(text = "Hay una actualización: ${state.versionName}")
             Text(text = state.notes)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onDownloadUpdate, modifier = modifier) {
-                    Text("Descargar e instalar")
+                Button(
+                    onClick = onDownloadUpdate,
+                    enabled = !updateDownloadInProgress,
+                    modifier = modifier,
+                ) {
+                    Text(if (updateDownloadInProgress) "Descargando…" else "Descargar e instalar")
                 }
                 OutlinedButton(onClick = onDismissUpdateStatus) {
                     Text("Ahora no")

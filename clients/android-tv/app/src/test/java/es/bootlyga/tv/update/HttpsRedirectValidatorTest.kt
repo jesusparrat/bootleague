@@ -4,6 +4,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -26,6 +27,21 @@ class HttpsRedirectValidatorTest {
         val first = responseFor("https://seguro.test/paso", code = 302)
         val final = responseFor("https://seguro.test/final", code = 200, prior = first)
         HttpsRedirectValidator.validateResponseChain(final)
+    }
+
+    @Test
+    fun cierraRespuestaSiLaCadenaEsInvalida() {
+        val httpHop = responseFor("http://inseguro.test/paso", code = 302)
+        val final = responseFor("https://seguro.test/final", code = 200, prior = httpHop)
+        try {
+            HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
+            fail("debía fallar")
+        } catch (e: UpdateException) {
+            assertTrue(e.message?.contains("inseguro") == true || e.message?.contains("http") == true)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            final.body?.bytes()
+        }
     }
 
     private fun responseFor(

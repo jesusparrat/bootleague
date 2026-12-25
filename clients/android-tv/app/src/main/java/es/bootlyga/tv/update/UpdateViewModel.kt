@@ -1,13 +1,16 @@
 package es.bootlyga.tv.update
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed class UpdateUiState {
     data object Idle : UpdateUiState()
@@ -30,7 +33,19 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
+    private val _downloadInProgress = MutableStateFlow(false)
+    val downloadInProgress: StateFlow<Boolean> = _downloadInProgress.asStateFlow()
+
     private var pendingRemote: OtaLatest? = null
+
+    private val downloadInFlight = AtomicBoolean(false)
+    private var downloadJob: Job? = null
+
+    /**
+     * Sustituye la descarga real en tests JVM (misma firma que [OtaUpdateRepository.downloadApk]).
+     */
+    @VisibleForTesting
+    internal var downloadApkOverride: (suspend (OtaLatest, (Long, Long?) -> Unit) -> File)? = null
 
     init {
         repo.cleanupStaleCache()
@@ -42,6 +57,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun reportError(message: String, canRetry: Boolean = true) {
         _state.value = UpdateUiState.Error(message, canRetry)
+    }
+
+    @VisibleForTesting
+    internal fun setPendingRemoteForTest(remote: OtaLatest?) {
+        pendingRemote = remote
     }
 
     fun checkForUpdate() {
@@ -84,10 +104,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun downloadUpdate() {
         val remote = pendingRemote ?: return
-        viewModelScope.launch {
-            _state.value = UpdateUiState.Downloading(percent = null, label = "Descargando…")
+        val activeJob = downloadJob
+        if (activeJob?.isActive == true) {
+            return
+        }
+        if (!downloadInFlight.compareAndSet(false, true)) {
+            return
+        }
+        _downloadInProgress.value = true
+        _state.value = UpdateUiState.Downloading(percent = null, label = "Descargando…")
+        downloadJob = viewModelScope.launch {
             try {
-                val file = repo.downloadApk(remote) { received, total ->
+                val file = downloadApk(remote) { received, total ->
                     val pct = if (total != null && total > 0) {
                         ((received * 100) / total).toInt().coerceIn(0, 100)
                     } else {
@@ -104,7 +132,22 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 _state.value = UpdateUiState.Error(e.message ?: "Error en la descarga.", true)
             } catch (e: Exception) {
                 _state.value = UpdateUiState.Error("Error en la descarga.", true)
+            } finally {
+                downloadInFlight.set(false)
+                _downloadInProgress.value = false
             }
+        }
+    }
+
+    private suspend fun downloadApk(
+        remote: OtaLatest,
+        onProgress: (received: Long, total: Long?) -> Unit,
+    ): File {
+        val override = downloadApkOverride
+        return if (override != null) {
+            override(remote, onProgress)
+        } else {
+            repo.downloadApk(remote, onProgress)
         }
     }
 }
