@@ -104,6 +104,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     maxSessions: config.maxSessions,
     maxViewers: config.maxViewers,
     ttlMs: config.ttlMs,
+    viewerGraceMs: config.viewerGraceMs,
     onOpenResult: (aceId, ok) => {
       if (!ok) health.recordOpenOutcome(aceId, false);
     },
@@ -689,8 +690,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         try {
           await Promise.all([sessions.dispose(), closed]);
         } finally {
-          await health.dispose();
-          authStore.close();
+          try {
+            await health.dispose();
+          } finally {
+            authStore.close();
+          }
         }
       })();
       return shutdownPromise;
