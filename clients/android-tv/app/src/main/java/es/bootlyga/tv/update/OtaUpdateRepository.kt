@@ -135,7 +135,10 @@ class OtaUpdateRepository(
             context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
         } else {
             context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-        } ?: throw UpdateException("El APK descargado no es un paquete válido.")
+        } ?: run {
+            apkFile.delete()
+            throw UpdateException("El APK descargado no es un paquete válido.")
+        }
         archiveInfo.applicationInfo?.apply {
             sourceDir = apkFile.absolutePath
             publicSourceDir = apkFile.absolutePath
@@ -168,7 +171,7 @@ class OtaUpdateRepository(
 
     companion object {
         const val RELEASES_API =
-            "https://api.github.com/repos/jesusparrat/bootlyga/releases?per_page=30"
+            "https://api.github.com/repos/jesusparrat/bootlyga/releases?per_page=100"
         const val MAX_APK_BYTES: Long = 100L * 1024 * 1024
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()

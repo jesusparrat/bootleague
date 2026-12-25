@@ -13,7 +13,7 @@ class HttpsRedirectGuard : Interceptor {
             throw UpdateException("La petición no usa https: ${requestUrl.host}")
         }
         val response = chain.proceed(chain.request())
-        HttpsRedirectValidator.validateResponseChain(response)
+        HttpsRedirectValidator.validateResponseChainClosingOnFailure(response)
         return response
     }
 }
@@ -26,6 +26,15 @@ object HttpsRedirectValidator {
                 throw UpdateException("Redirect inseguro a ${current.request.url.scheme}://")
             }
             current = current.priorResponse
+        }
+    }
+
+    fun validateResponseChainClosingOnFailure(response: Response) {
+        try {
+            validateResponseChain(response)
+        } catch (e: UpdateException) {
+            response.close()
+            throw e
         }
     }
 }

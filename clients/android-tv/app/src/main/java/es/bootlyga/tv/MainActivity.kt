@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
                 val home by viewModel.home.collectAsState()
                 val playback by viewModel.playback.collectAsState()
                 val updateState by updateViewModel.state.collectAsState()
+                val updateDownloadInProgress by updateViewModel.downloadInProgress.collectAsState()
                 val client = viewModel.clientOrNull()
 
                 when (screen) {
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
                         onBack = if (viewModel.hasSavedConnection()) viewModel::backFromSettings else null,
                         onCheckUpdate = updateViewModel::checkForUpdate,
                         onDownloadUpdate = updateViewModel::downloadUpdate,
+                        updateDownloadInProgress = updateDownloadInProgress,
                         onInstallUpdate = { apk ->
                             when {
                                 UpdateInstaller.canRequestPackageInstalls(this@MainActivity) ->
