@@ -31,6 +31,8 @@ export type IncidentInput = {
 
 export type Incident = {
   at: number;
+  /** Ronda de reproducción en la que se registró (contador monótono de la PWA). */
+  playbackRound: number;
   cause: IncidentCause;
   source: IncidentSource;
   status?: number;
@@ -87,7 +89,12 @@ export function sanitizeDetail(text: string): string {
 }
 
 let incidents: Incident[] = [];
+let incidentPlaybackRound = 0;
 const listeners = new Set<(list: readonly Incident[]) => void>();
+
+export function setIncidentPlaybackRound(round: number): void {
+  incidentPlaybackRound = round;
+}
 
 function notify() {
   const snapshot = getIncidents();
@@ -97,6 +104,7 @@ function notify() {
 export function recordIncident(input: IncidentInput): Incident {
   const incident: Incident = {
     at: input.now ?? Date.now(),
+    playbackRound: incidentPlaybackRound,
     cause: classifyIncident(input),
     source: input.source,
     detail: sanitizeDetail(input.detail ?? ""),
@@ -123,12 +131,12 @@ export function getLastIncident(): Incident | null {
   return last ? { ...last } : null;
 }
 
-/** Último incidente registrado desde el inicio de la ronda de reproducción actual. */
-export function getLastIncidentSince(since: number): Incident | null {
-  if (since <= 0) return null;
+/** Último incidente de la ronda de reproducción indicada (contador monótono). */
+export function getLastIncidentSince(round: number): Incident | null {
+  if (round <= 0) return null;
   for (let i = incidents.length - 1; i >= 0; i -= 1) {
     const incident = incidents[i];
-    if (incident.at >= since) return { ...incident };
+    if (incident.playbackRound === round) return { ...incident };
   }
   return null;
 }

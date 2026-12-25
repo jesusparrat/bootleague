@@ -2,17 +2,24 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createAppState } from "../src/app-state.ts";
 import { isExplicitStageError, stageDiagnosisMessage } from "../src/diagnosis-copy.ts";
-import { clearIncidents, getLastIncidentSince, recordIncident } from "../src/diagnostics.ts";
+import {
+  clearIncidents,
+  getLastIncidentSince,
+  recordIncident,
+  setIncidentPlaybackRound,
+} from "../src/diagnostics.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 
 describe("diagnóstico del escenario por ronda", () => {
   it("ignora incidentes anteriores a playbackRoundAt", () => {
     clearIncidents();
+    setIncidentPlaybackRound(1);
     recordIncident({ source: "api", status: 502, detail: "viejo", now: 1000 });
     const state = createAppState();
-    state.playbackRoundAt = 5000;
+    state.playbackRoundAt = 2;
     assert.equal(getLastIncidentSince(state.playbackRoundAt), null);
 
+    setIncidentPlaybackRound(2);
     recordIncident({ source: "api", status: 503, detail: "nuevo", now: 6000 });
     const incident = getLastIncidentSince(state.playbackRoundAt);
     assert.ok(incident);

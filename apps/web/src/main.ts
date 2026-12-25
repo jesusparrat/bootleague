@@ -26,7 +26,7 @@ import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
 import { clearLastChannelFromSession, resolveContinueTarget, readLastChannel } from "./continue-watching.ts";
 import { clearToken, loadToken, saveToken } from "./session.ts";
-import { clearIncidents, getIncidents, subscribeIncidents } from "./diagnostics.ts";
+import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
@@ -456,8 +456,8 @@ function closeSettings() {
 async function stopPlayback() {
   await state.player?.stop();
   resetPlaybackRound(state, false);
-  clearIncidents();
   state.playbackRoundAt = 0;
+  state.playbackAttemptId += 1;
   state.activeChannelId = null;
   state.activeSourceId = null;
   state.playerState = { phase: "idle", message: "", telemetry: null };
