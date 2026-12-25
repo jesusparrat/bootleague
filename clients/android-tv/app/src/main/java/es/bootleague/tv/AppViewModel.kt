@@ -135,20 +135,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (ui.authMode != ConnectionAuthMode.Token) return
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
-            val tokenResult = withContext(Dispatchers.IO) {
-                runSuspendCatchingSuspend {
-                    GatewayClient.validateToken(ui.token)
-                    ui.token.trim()
+            try {
+                val tokenResult = withContext(Dispatchers.IO) {
+                    runSuspendCatchingSuspend {
+                        GatewayClient.validateToken(ui.token)
+                        ui.token.trim()
+                    }
                 }
+                if (tokenResult.isFailure) {
+                    _connection.value = ui.copy(
+                        busy = false,
+                        status = connectionFailureMessage(tokenResult.exceptionOrNull()),
+                    )
+                    return@launch
+                }
+                applySavedConnection(ui, tokenResult.getOrThrow())
+            } finally {
+                clearBusyIfStillSet()
             }
-            if (tokenResult.isFailure) {
-                _connection.value = ui.copy(
-                    busy = false,
-                    status = connectionFailureMessage(tokenResult.exceptionOrNull()),
-                )
-                return@launch
-            }
-            applySavedConnection(ui, tokenResult.getOrThrow())
         }
     }
 
@@ -183,20 +187,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (ui.authMode != ConnectionAuthMode.Token) return
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
-            val result = withContext(Dispatchers.IO) {
-                runSuspendCatchingSuspend {
-                    GatewayClient.validateToken(ui.token)
-                    val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
-                    testClient.getCatalog()
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runSuspendCatchingSuspend {
+                        GatewayClient.validateToken(ui.token)
+                        val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
+                        testClient.getCatalog()
+                    }
                 }
+                _connection.value = _connection.value.copy(
+                    busy = false,
+                    status = result.fold(
+                        onSuccess = { catalog -> "Conexión correcta, ${catalog.channels.size} canales." },
+                        onFailure = { error -> connectionFailureMessage(error) },
+                    ),
+                )
+            } finally {
+                clearBusyIfStillSet()
             }
-            _connection.value = _connection.value.copy(
-                busy = false,
-                status = result.fold(
-                    onSuccess = { catalog -> "Conexión correcta, ${catalog.channels.size} canales." },
-                    onFailure = { error -> connectionFailureMessage(error) },
-                ),
-            )
         }
     }
 
@@ -204,36 +212,46 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val ui = _connection.value
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
-            val redeem = withContext(Dispatchers.IO) {
-                runSuspendCatchingSuspend { redeemTokenForPairing(ui) }
-            }
-            val tokenResult = redeem.fold(
-                onSuccess = { token -> Result.success(token) },
-                onFailure = { error -> Result.failure(error) },
-            )
-            if (tokenResult.isFailure) {
-                _connection.value = ui.copy(
-                    busy = false,
-                    status = pairingFailureMessage(tokenResult.exceptionOrNull()),
-                )
-                return@launch
-            }
-            val token = tokenResult.getOrThrow()
-            val verify = withContext(Dispatchers.IO) {
-                runSuspendCatchingSuspend {
-                    val normalized = GatewayUrl.normalize(ui.gatewayUrl)
-                    GatewayClient(normalized, token).getCatalog()
+            try {
+                val redeem = withContext(Dispatchers.IO) {
+                    runSuspendCatchingSuspend { redeemTokenForPairing(ui) }
                 }
-            }
-            if (verify.isFailure) {
-                _connection.value = ui.copy(
-                    busy = false,
-                    status = connectionFailureMessage(verify.exceptionOrNull()),
+                val tokenResult = redeem.fold(
+                    onSuccess = { token -> Result.success(token) },
+                    onFailure = { error -> Result.failure(error) },
                 )
-                return@launch
+                if (tokenResult.isFailure) {
+                    _connection.value = ui.copy(
+                        busy = false,
+                        status = pairingFailureMessage(tokenResult.exceptionOrNull()),
+                    )
+                    return@launch
+                }
+                val token = tokenResult.getOrThrow()
+                val verify = withContext(Dispatchers.IO) {
+                    runSuspendCatchingSuspend {
+                        val normalized = GatewayUrl.normalize(ui.gatewayUrl)
+                        GatewayClient(normalized, token).getCatalog()
+                    }
+                }
+                if (verify.isFailure) {
+                    _connection.value = ui.copy(
+                        busy = false,
+                        status = connectionFailureMessage(verify.exceptionOrNull()),
+                    )
+                    return@launch
+                }
+                val savedUi = ui.copy(token = token, authMode = ConnectionAuthMode.Token)
+                applySavedConnection(savedUi, token)
+            } finally {
+                clearBusyIfStillSet()
             }
-            val savedUi = ui.copy(token = token, authMode = ConnectionAuthMode.Token)
-            applySavedConnection(savedUi, token)
+        }
+    }
+
+    private fun clearBusyIfStillSet() {
+        if (_connection.value.busy) {
+            _connection.value = _connection.value.copy(busy = false)
         }
     }
 

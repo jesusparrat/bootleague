@@ -1,6 +1,7 @@
 package es.bootleague.tv.update
 
 import android.app.Application
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.IOException
@@ -8,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -43,6 +45,25 @@ class UpdateViewModelTest {
         vm.checkForUpdate()
         advanceUntilIdle()
         assertFalse(vm.state.value is UpdateUiState.Error)
+        assertFalse(vm.state.value is UpdateUiState.Checking)
+        assertTrue(vm.state.value is UpdateUiState.Idle)
+    }
+
+    @Test
+    fun buscarActualizacion_cancelacionDuranteCheckingRestauraEstado() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        val hang = CompletableDeferred<OtaLatest>()
+        vm.fetchRemoteLatestOverride = { hang.await() }
+        vm.checkForUpdate()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is UpdateUiState.Checking)
+        vm.viewModelScope.coroutineContext.cancelChildren()
+        advanceUntilIdle()
+        assertFalse(vm.state.value is UpdateUiState.Checking)
+        assertFalse(vm.state.value is UpdateUiState.Error)
+        assertTrue(vm.state.value is UpdateUiState.Idle)
+        hang.complete(testRemote)
     }
 
     @Test
@@ -77,7 +98,31 @@ class UpdateViewModelTest {
         vm.downloadUpdate()
         advanceUntilIdle()
         assertFalse(vm.state.value is UpdateUiState.Error)
+        assertFalse(vm.state.value is UpdateUiState.Downloading)
+        assertTrue(vm.state.value is UpdateUiState.Available)
         assertFalse(vm.downloadInProgress.value)
+    }
+
+    @Test
+    fun descarga_cancelacionDuranteDownloadingVuelveAAvailable() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        val hang = CompletableDeferred<File>()
+        vm.setPendingRemoteForTest(testRemote)
+        vm.downloadApkOverride = { _, _ -> hang.await() }
+        vm.downloadUpdate()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is UpdateUiState.Downloading)
+        assertTrue(vm.downloadInProgress.value)
+        vm.viewModelScope.coroutineContext.cancelChildren()
+        advanceUntilIdle()
+        assertFalse(vm.state.value is UpdateUiState.Downloading)
+        assertFalse(vm.state.value is UpdateUiState.Error)
+        val available = vm.state.value as UpdateUiState.Available
+        assertEquals(testRemote.versionName, available.versionName)
+        assertEquals(testRemote.apkUrl, available.apkUrl)
+        assertFalse(vm.downloadInProgress.value)
+        hang.complete(File.createTempFile("ota-test", ".apk"))
     }
 
     @Test
