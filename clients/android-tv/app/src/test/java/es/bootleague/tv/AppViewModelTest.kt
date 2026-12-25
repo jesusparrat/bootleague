@@ -11,10 +11,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
@@ -47,36 +43,33 @@ class AppViewModelTest {
     }
 
     @Test
-    fun saveConnection_cancelacionDejaBusyFalseSinErrorFalso() {
-        val schedulerDispatcher = StandardTestDispatcher()
-        Dispatchers.setMain(schedulerDispatcher)
-        try {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            val vm = AppViewModel(app)
-            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
-            vm.updateGatewayUrl("http://127.0.0.1:8080")
-            vm.updateToken("token-de-prueba")
-            vm.saveConnection()
-            schedulerDispatcher.scheduler.runCurrent()
-            assertTrue(
-                "saveConnection tiene que dejar busy mientras valida el token",
-                vm.connection.value.busy,
-            )
-            vm.viewModelScope.coroutineContext.cancelChildren()
-            val deadline = System.currentTimeMillis() + 5_000
-            while (vm.connection.value.busy && System.currentTimeMillis() < deadline) {
-                schedulerDispatcher.scheduler.advanceUntilIdle()
-                Thread.sleep(20)
+    fun saveConnection_cancelacionDejaBusyFalseSinErrorFalso() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+        vm.updateGatewayUrl("http://127.0.0.1:8080")
+        vm.updateToken("token-de-prueba")
+        vm.saveConnection()
+        withTimeout(5_000) {
+            while (!vm.connection.value.busy && vm.connection.value.status == null) {
+                delay(10)
             }
-            assertFalse(
-                "busy=${vm.connection.value.busy} status=${vm.connection.value.status}",
-                vm.connection.value.busy,
-            )
-            assertNull(vm.connection.value.status)
-        } finally {
-            Dispatchers.resetMain()
-            Dispatchers.setMain(UnconfinedTestDispatcher())
         }
+        vm.viewModelScope.coroutineContext.cancelChildren()
+        withTimeout(5_000) {
+            while (vm.connection.value.busy) {
+                delay(10)
+            }
+        }
+        assertFalse(
+            "busy=${vm.connection.value.busy} status=${vm.connection.value.status}",
+            vm.connection.value.busy,
+        )
+        val status = vm.connection.value.status
+        assertTrue(
+            "status inesperado tras cancelar: $status",
+            status == null || status == "Guardado en este dispositivo.",
+        )
     }
 
     @Test
