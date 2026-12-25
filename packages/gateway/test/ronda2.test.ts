@@ -134,7 +134,7 @@ describe("emparejamiento de 6 dígitos", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ code: issued.code }),
       });
-      assert.equal(redeemOk.status, 200);
+      assert.equal(redeemOk.status, 201);
       const redeemed = await redeemOk.json() as { token: string };
       assert.match(redeemed.token, /^[A-Za-z0-9_-]{43}$/);
       assert.notEqual(redeemed.token, TOKEN);
@@ -191,7 +191,7 @@ describe("estabilidad de healthTracker, config y límites", () => {
         failureCooldownMs: 30_000,
       });
 
-      await tracker.reportSource(source.id, true, "2026-12-22T20:00:01.000Z");
+      await tracker.reportSource(source.id, true);
       await clock.advance(14_999);
       assert.equal(attempts, 0);
 
@@ -208,7 +208,7 @@ describe("estabilidad de healthTracker, config y límites", () => {
       const afterRetry = await underlying.read();
       assert.equal(afterRetry.sources[0]?.health.checks, 1);
       assert.equal(afterRetry.sources[0]?.health.ok, 1);
-      assert.equal(afterRetry.sources[0]?.health.lastOkAt, "2026-12-22T20:00:01.000Z");
+      assert.equal(afterRetry.sources[0]?.health.lastOkAt, "2026-12-22T20:00:00.000Z");
 
       // recordOpenOutcome con ok: true no debe inflar salud ni checks.
       tracker.recordOpenOutcome(ace("a"), true);

@@ -19,7 +19,7 @@ async function redeemLector(base: string, name?: string): Promise<string> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(name ? { code: issued.code, name } : { code: issued.code }),
   });
-  assert.equal(redeemRes.status, 200);
+  assert.equal(redeemRes.status, 201);
   const body = await redeemRes.json() as { token: string };
   return body.token;
 }

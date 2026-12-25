@@ -33,7 +33,7 @@ export type HealthTrackerOptions = {
 
 export type HealthTracker = {
   recordOpenOutcome(aceId: string, ok: boolean): void;
-  reportSource(sourceId: string, ok: boolean, atIso?: string): Promise<ReportSourceHealthResponse>;
+  reportSource(sourceId: string, ok: boolean): Promise<ReportSourceHealthResponse>;
   readCatalog(): Promise<Catalog>;
   pruneSources(catalog: Catalog): void;
   failureStateCount(): number;
@@ -162,12 +162,9 @@ export function createHealthTracker(opts: HealthTrackerOptions): HealthTracker {
       scheduleFlush();
     },
 
-    async reportSource(sourceId, ok, atIso) {
+    async reportSource(sourceId, ok) {
       const now = opts.clock.now();
-      if (atIso !== undefined && Number.isNaN(new Date(atIso).getTime())) {
-        throw new CatalogError("lastOkAt no es una fecha.");
-      }
-      const stamp = atIso ?? new Date(now).toISOString();
+      const stamp = new Date(now).toISOString();
 
       const current = await readCatalog();
       const existing = current.sources.find((source) => source.id === sourceId);
