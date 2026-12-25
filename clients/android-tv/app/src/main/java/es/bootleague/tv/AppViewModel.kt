@@ -15,6 +15,7 @@ import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
 import es.bootleague.tv.prefs.ConnectionPreferences
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +92,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var client: GatewayClient? = null
 
+    internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
     init {
         if (prefs.isConfigured()) {
             reloadHome()
@@ -136,7 +139,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             try {
-                val tokenResult = withContext(Dispatchers.IO) {
+                val tokenResult = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
                         GatewayClient.validateToken(ui.token)
                         ui.token.trim()
@@ -188,7 +191,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             try {
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
                         GatewayClient.validateToken(ui.token)
                         val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
@@ -213,7 +216,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             try {
-                val redeem = withContext(Dispatchers.IO) {
+                val redeem = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend { redeemTokenForPairing(ui) }
                 }
                 val tokenResult = redeem.fold(
@@ -228,7 +231,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val token = tokenResult.getOrThrow()
-                val verify = withContext(Dispatchers.IO) {
+                val verify = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
                         val normalized = GatewayUrl.normalize(ui.gatewayUrl)
                         GatewayClient(normalized, token).getCatalog()
