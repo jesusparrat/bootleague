@@ -51,6 +51,8 @@ services:
       HLS_COOKIE_TTL_SEC: ${HLS_COOKIE_TTL_SEC:-14400}
       BOOTLEAGUE_CORS_ORIGINS: ${BOOTLEAGUE_CORS_ORIGINS:-}
       CATALOG_PATH: /data/catalog.json
+      # SQLite de dispositivos. La ruta debe apuntar a almacenamiento persistente (volumen catalog en /data).
+      BOOTLEAGUE_AUTH_DB: ${BOOTLEAGUE_AUTH_DB:-/data/auth.db}
       WEB_ROOT: /app/public
     volumes:
       - catalog:/data

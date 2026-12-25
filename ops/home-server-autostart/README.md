@@ -66,34 +66,121 @@ Haz copias **antes** de recrear contenedores con el compose nuevo (`name: bootle
 
 En el despliegue actual de **MSI-Jesus** (`6d051b4`), `compose.yaml` tenía `name: bootlyga`, así que el volumen de datos suele ser **`bootlyga_catalog`**, no `bootleague_catalog`. Tras el upgrade, Compose creará **`bootleague_catalog`**.
 
-Confirma siempre el nombre con `docker volume ls | grep catalog` y ajusta `SOURCE_CATALOG_VOLUME` si difiere.
+Si el contenedor `gateway` existe, el bloque siguiente lee el volumen montado en `/data` para que confirmes o sobrescribas `SOURCE_CATALOG_VOLUME`. Si no defines la variable, se usa el volumen detectado o, si no hay contenedor, **`bootlyga_catalog`**. Confirma también con `docker volume ls`.
+
+`catalog.json` y `auth.db*` salen del **mismo** volumen, con el gateway parado. El subshell evita que un `exit` cierre la shell interactiva.
 
 ```bash
 BACKUP_DIR="${HOME}/bootleague-backup-$(date -u +%Y%m%d)"
-mkdir -p "${BACKUP_DIR}"
-SOURCE_CATALOG_VOLUME=bootlyga_catalog
+export BACKUP_DIR
 
-docker compose -f compose.yaml -f compose.engine.yaml exec gateway cat /data/catalog.json \
-  > "${BACKUP_DIR}/catalog.json"
-cp -a .env "${BACKUP_DIR}/"
-```
+(
+  set -euo pipefail
 
-Si usas emparejamiento de dispositivos (Track A), copia `auth.db` y sidecars WAL **en la misma** `${BACKUP_DIR}` (gateway parado):
+  mkdir -p "${BACKUP_DIR}"
 
-```bash
-docker compose -f compose.yaml -f compose.engine.yaml stop gateway
-if ! docker volume inspect "${SOURCE_CATALOG_VOLUME}" >/dev/null 2>&1; then
-  echo "ERROR: no existe el volumen ${SOURCE_CATALOG_VOLUME}; revisa docker volume ls" >&2
-  docker compose -f compose.yaml -f compose.engine.yaml start gateway
-  exit 1
-fi
-docker run --rm -v "${SOURCE_CATALOG_VOLUME}:/data:ro" -v "${BACKUP_DIR}:/backup" alpine \
-  sh -c 'if [ ! -f /data/auth.db ]; then echo "No hay auth.db; omite copia Track A."; exit 0; fi; \
-         cp -a /data/auth.db /backup/; \
-         test ! -f /data/auth.db-wal || cp -a /data/auth.db-wal /backup/; \
-         test ! -f /data/auth.db-shm || cp -a /data/auth.db-shm /backup/; \
-         ls -la /backup/auth.db*'
-docker compose -f compose.yaml -f compose.engine.yaml start gateway
+  COMPOSE=(docker compose -f compose.yaml -f compose.engine.yaml)
+  DETECTED_CATALOG_VOLUME=""
+  GATEWAY_ID="$("${COMPOSE[@]}" ps -aq gateway || true)"
+  if [ -n "${GATEWAY_ID}" ]; then
+    DETECTED_CATALOG_VOLUME="$(
+      docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{if eq .Type "volume"}}{{.Name}}{{end}}{{end}}{{end}}' "${GATEWAY_ID}"
+    )"
+    if [ -n "${DETECTED_CATALOG_VOLUME}" ]; then
+      echo "El contenedor gateway monta /data desde el volumen: ${DETECTED_CATALOG_VOLUME}"
+    else
+      echo "Aviso: el contenedor gateway existe, pero /data no es un volumen nombrado."
+    fi
+  else
+    echo "No hay contenedor gateway; se usará el valor por defecto o el que hayas exportado."
+  fi
+
+  if [ -z "${SOURCE_CATALOG_VOLUME:-}" ]; then
+    SOURCE_CATALOG_VOLUME="${DETECTED_CATALOG_VOLUME:-bootlyga_catalog}"
+  elif [ -n "${DETECTED_CATALOG_VOLUME}" ] && [ "${SOURCE_CATALOG_VOLUME}" != "${DETECTED_CATALOG_VOLUME}" ]; then
+    echo "Aviso: SOURCE_CATALOG_VOLUME=${SOURCE_CATALOG_VOLUME} no coincide con el montaje ${DETECTED_CATALOG_VOLUME}."
+    echo "Si el montaje detectado es el correcto, cancela y exporta SOURCE_CATALOG_VOLUME=${DETECTED_CATALOG_VOLUME}."
+  fi
+  echo "Volumen de origen: ${SOURCE_CATALOG_VOLUME}"
+  echo "Para usar otro volumen, exporta SOURCE_CATALOG_VOLUME antes de repetir este bloque."
+
+  "${COMPOSE[@]}" stop gateway
+  restart_gateway() {
+    "${COMPOSE[@]}" start gateway || true
+  }
+
+  if ! docker volume inspect "${SOURCE_CATALOG_VOLUME}" >/dev/null 2>&1; then
+    echo "ERROR: no existe el volumen ${SOURCE_CATALOG_VOLUME}; revisa docker volume ls" >&2
+    restart_gateway
+    exit 1
+  fi
+
+  if ! docker run --rm \
+    -v "${SOURCE_CATALOG_VOLUME}:/data:ro" \
+    -v "${BACKUP_DIR}:/backup" \
+    alpine \
+    sh -c 'set -eu
+      if [ ! -s /data/catalog.json ]; then
+        echo "ERROR: catalog.json no existe o está vacío en el volumen." >&2
+        exit 1
+      fi
+      cp -a /data/catalog.json /backup/catalog.json
+      if [ -f /data/auth.db ]; then
+        cp -a /data/auth.db /backup/
+        if [ -f /data/auth.db-wal ]; then cp -a /data/auth.db-wal /backup/; fi
+        if [ -f /data/auth.db-shm ]; then cp -a /data/auth.db-shm /backup/; fi
+        chmod 600 /backup/auth.db
+        if [ -f /backup/auth.db-wal ]; then chmod 600 /backup/auth.db-wal; fi
+        if [ -f /backup/auth.db-shm ]; then chmod 600 /backup/auth.db-shm; fi
+        for f in /backup/auth.db /backup/auth.db-wal /backup/auth.db-shm; do
+          if [ -f "${f}" ]; then
+            mode="$(stat -c "%a" "${f}")"
+            if [ "${mode}" != "600" ]; then
+              echo "ERROR: ${f} tiene modo ${mode}, se esperaba 600." >&2
+              exit 1
+            fi
+          fi
+        done
+      else
+        echo "No hay auth.db; se omite la copia de Track A."
+      fi
+    '; then
+    echo "ERROR: no se pudo copiar el volumen ${SOURCE_CATALOG_VOLUME}." >&2
+    restart_gateway
+    exit 1
+  fi
+
+  if [ ! -s "${BACKUP_DIR}/catalog.json" ]; then
+    echo "ERROR: catalog.json no existe o está vacío en ${BACKUP_DIR}." >&2
+    restart_gateway
+    exit 1
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    if ! python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "${BACKUP_DIR}/catalog.json"; then
+      echo "ERROR: catalog.json no es JSON válido." >&2
+      restart_gateway
+      exit 1
+    fi
+  elif command -v node >/dev/null 2>&1; then
+    if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "${BACKUP_DIR}/catalog.json"; then
+      echo "ERROR: catalog.json no es JSON válido." >&2
+      restart_gateway
+      exit 1
+    fi
+  else
+    echo "ERROR: hace falta python3 o node para validar que catalog.json es JSON." >&2
+    restart_gateway
+    exit 1
+  fi
+
+  if ! cp -a .env "${BACKUP_DIR}/"; then
+    echo "ERROR: no se pudo copiar .env a ${BACKUP_DIR}." >&2
+    restart_gateway
+    exit 1
+  fi
+  "${COMPOSE[@]}" start gateway
+  echo "Respaldo listo en ${BACKUP_DIR}"
+)
 ```
 
 ### 2. Renombrar variables en `.env`
@@ -103,7 +190,7 @@ docker compose -f compose.yaml -f compose.engine.yaml start gateway
 | `BOOTLYGA_TOKEN` | `BOOTLEAGUE_TOKEN` |
 | `BOOTLYGA_SECURE_COOKIE` (si existía) | `BOOTLEAGUE_SECURE_COOKIE` |
 | `BOOTLYGA_CORS_ORIGINS` (si existía) | `BOOTLEAGUE_CORS_ORIGINS` |
-| `BOOTLYGA_AUTH_DB` (si existía) | `BOOTLEAGUE_AUTH_DB` (opcional: por defecto `auth.db` junto a `CATALOG_PATH`, en compose `/data/auth.db`) |
+| `BOOTLYGA_AUTH_DB` (si existía) | `BOOTLEAGUE_AUTH_DB` (opcional). `compose.yaml` la transmite al gateway; por defecto `/data/auth.db`. La ruta debe estar en almacenamiento persistente (el volumen `catalog` montado en `/data`). |
 
 Otras claves del gateway en compose: `HLS_COOKIE_TTL_SEC`, `ACE_BASE`, `CATALOG_PATH` (no llevan prefijo BOOTLEAGUE en el fichero compose).
 
@@ -131,16 +218,50 @@ Tras el paso 4, el volumen destino es **`bootleague_catalog`** (vacío hasta que
 **Opción A (recomendada si tienes backup del paso 1):** gateway parado, copia al volumen nuevo:
 
 ```bash
-DEST_CATALOG_VOLUME=bootleague_catalog
-# BACKUP_DIR igual que en el paso 1
-docker compose -f compose.yaml -f compose.engine.yaml stop gateway
-docker run --rm -v "${DEST_CATALOG_VOLUME}:/data" -v "${BACKUP_DIR}:/backup:ro" alpine \
-  sh -c 'set -e; test -f /backup/catalog.json; cp -a /backup/catalog.json /data/catalog.json; \
-         if [ -f /backup/auth.db ]; then cp -a /backup/auth.db /data/; \
-           test ! -f /backup/auth.db-wal || cp -a /backup/auth.db-wal /data/; \
-           test ! -f /backup/auth.db-shm || cp -a /backup/auth.db-shm /data/; \
-         fi; ls -la /data/catalog.json /data/auth.db 2>/dev/null || ls -la /data/catalog.json'
-docker compose -f compose.yaml -f compose.engine.yaml up -d
+(
+  set -euo pipefail
+
+  DEST_CATALOG_VOLUME=bootleague_catalog
+  # BACKUP_DIR igual que en el paso 1 (queda exportada al terminar aquel bloque).
+  COMPOSE=(docker compose -f compose.yaml -f compose.engine.yaml)
+
+  if [ -z "${BACKUP_DIR:-}" ]; then
+    echo "ERROR: exporta BACKUP_DIR con la ruta del paso 1." >&2
+    exit 1
+  fi
+  if [ ! -s "${BACKUP_DIR}/catalog.json" ]; then
+    echo "ERROR: falta catalog.json válido en ${BACKUP_DIR}." >&2
+    exit 1
+  fi
+
+  "${COMPOSE[@]}" stop gateway
+  docker run --rm \
+    -v "${DEST_CATALOG_VOLUME}:/data" \
+    -v "${BACKUP_DIR}:/backup:ro" \
+    alpine \
+    sh -c 'set -eu
+      test -s /backup/catalog.json
+      cp -a /backup/catalog.json /data/catalog.json
+      if [ -f /backup/auth.db ]; then
+        cp -a /backup/auth.db /data/
+        if [ -f /backup/auth.db-wal ]; then cp -a /backup/auth.db-wal /data/; fi
+        if [ -f /backup/auth.db-shm ]; then cp -a /backup/auth.db-shm /data/; fi
+        chmod 600 /data/auth.db
+        if [ -f /data/auth.db-wal ]; then chmod 600 /data/auth.db-wal; fi
+        if [ -f /data/auth.db-shm ]; then chmod 600 /data/auth.db-shm; fi
+        for f in /data/auth.db /data/auth.db-wal /data/auth.db-shm; do
+          if [ -f "${f}" ]; then
+            mode="$(stat -c "%a" "${f}")"
+            if [ "${mode}" != "600" ]; then
+              echo "ERROR: ${f} tiene modo ${mode}, se esperaba 600." >&2
+              exit 1
+            fi
+          fi
+        done
+      fi
+    '
+  "${COMPOSE[@]}" up -d
+)
 ```
 
 **Opción B:** importa el catálogo por la API con el stack arriba y **reempareja** cada dispositivo familiar como **`lector`** (códigos de 6 dígitos). No recuperas `auth.db` antiguo en SQLite.
