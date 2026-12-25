@@ -97,7 +97,10 @@ describe("auth y cors", () => {
 
       const authStats = await stats(stack.base);
       assert.equal(authStats.activeSessions, 1);
-      assert.equal(authStats.sessions[0]?.aceId, id);
+      assert.equal(authStats.sessions[0]?.aceId, id.slice(0, 6));
+      const statsRaw = JSON.stringify(authStats);
+      assert.equal(statsRaw.includes(id), false);
+      assert.match(authStats.sessions[0]?.aceId ?? "", /^[a-f0-9]{6}$/);
     } finally {
       await stack.close();
     }

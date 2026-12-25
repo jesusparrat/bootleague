@@ -1,6 +1,33 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import type { SecureCookieMode } from "./config.ts";
 
 const QUERY_KEYS = new Set(["token", "access_token", "api_key", "apikey"]);
+
+export type SecureCookieRequest = {
+  encrypted?: boolean;
+  remoteAddress?: string | null;
+  forwardedProto?: string | null;
+};
+
+/** Solo proxies locales de confianza (p. ej. Tailscale Serve en el mismo host). */
+export function isTrustedProxyAddress(remoteAddress: string | null | undefined): boolean {
+  if (!remoteAddress) return false;
+  const host = remoteAddress.includes(":") && remoteAddress.includes(".")
+    ? remoteAddress.slice(remoteAddress.lastIndexOf(":") + 1)
+    : remoteAddress;
+  if (host === "127.0.0.1" || host === "::1" || host === "localhost") return true;
+  if (remoteAddress === "::ffff:127.0.0.1") return true;
+  return false;
+}
+
+export function resolveSecureCookie(mode: SecureCookieMode, req: SecureCookieRequest): boolean {
+  if (mode === "true") return true;
+  if (mode === "false") return false;
+  if (req.encrypted) return true;
+  if (!isTrustedProxyAddress(req.remoteAddress ?? null)) return false;
+  const forwarded = req.forwardedProto?.split(",")[0]?.trim().toLowerCase();
+  return forwarded === "https";
+}
 export const HLS_COOKIE_NAME = "bootlyga_hls";
 
 export type AuthResult =

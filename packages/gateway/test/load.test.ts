@@ -30,7 +30,7 @@ describe("iptv-player#1", () => {
       assert.ok(Date.now() - started < 10_000);
       const body = await stats(stack.base);
       assert.equal(body.activeSessions, 1);
-      assert.equal(body.sessions[0]?.aceId, ids[4]);
+      assert.equal(body.sessions[0]?.aceId, ids[4]!.slice(0, 6));
       const snap = stack.mock.snapshot();
       assert.deepEqual(snap.active, [ids[4]]);
       assert.equal(snap.stops.length, 4);

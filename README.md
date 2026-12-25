@@ -75,7 +75,7 @@ La imagen es linux/amd64. Un mini PC N100 entra. ARM no.
 ### Cómo conectar dispositivos
 
 - **En el propio PC:** abre `http://127.0.0.1:8080` en Chrome, Edge, Firefox o Safari. En `compose.yaml`, `BOOTLYGA_SECURE_COOKIE` viene en `auto` (detecta HTTP local sin `Secure` y HTTPS con `Secure`).
-- **Por Tailscale Serve (opción principal):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Desde iPhone, portátil o TV dentro de la tailnet accede a `https://<maquina>.<tailnet>.ts.net`. `tailscale serve` envía `X-Forwarded-Proto: https`, lo que activa el flag `Secure` en la cookie `bootlyga_hls` automáticamente (puedes forzar `BOOTLYGA_SECURE_COOKIE=true` en `.env`). No uses `tailscale funnel`.
+- **Por Tailscale Serve (opción principal):** ejecuta `tailscale serve --bg 8080` en el equipo que corre Docker. Desde iPhone, portátil o TV dentro de la tailnet accede a `https://<maquina>.<tailnet>.ts.net`. Pon `BOOTLYGA_SECURE_COOKIE=true` en `.env` para que la cookie `bootlyga_hls` lleve siempre `Secure` (recomendado en HTTPS). En `auto`, solo se confía en `X-Forwarded-Proto` si la petición llega desde un proxy local de confianza (p. ej. el propio `tailscale serve` en `127.0.0.1`), no desde clientes de la LAN que envíen esa cabecera a mano. No uses `tailscale funnel`.
 - **Por LAN doméstica (override opcional):** por defecto `compose.yaml` ata el gateway a `127.0.0.1:8080`. Si necesitas acceso directo sin Tailscale desde la red local, añade el override `compose.lan.yaml`:
 
 ```bash

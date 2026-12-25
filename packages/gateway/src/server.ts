@@ -22,6 +22,7 @@ import {
   createHlsCookieSigner,
   formatHlsSetCookie,
   queryCarriesToken,
+  resolveSecureCookie,
 } from "./auth.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
@@ -146,10 +147,18 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return catalog.change(fn);
   }
 
+  function secureCookieFor(req: IncomingMessage): boolean {
+    return resolveSecureCookie(config.secureCookie, {
+      encrypted: (req.socket as { encrypted?: boolean }).encrypted,
+      remoteAddress: req.socket.remoteAddress ?? null,
+      forwardedProto: headerOne(req.headers["x-forwarded-proto"]),
+    });
+  }
+
   function issueHlsCookie(req: IncomingMessage): string {
     return formatHlsSetCookie(
       hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec),
-      { maxAge: config.hlsCookieTtlSec, secure: useSecureCookie(req, config.secureCookie) },
+      { maxAge: config.hlsCookieTtlSec, secure: secureCookieFor(req) },
     );
   }
 
@@ -276,7 +285,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "DELETE" && url.pathname === "/v1/hls/auth") {
-      res.setHeader("set-cookie", clearHlsSetCookie(useSecureCookie(req, config.secureCookie)));
+      res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req)));
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -721,14 +730,4 @@ function clientGone(req: IncomingMessage, res: ServerResponse): AbortSignal {
 function isHlsReadRequest(method: string | undefined, pathname: string): boolean {
   if (method !== "GET") return false;
   return /^\/v1\/hls\/[^/]+\/(index\.m3u8|media)$/.test(pathname);
-}
-
-function useSecureCookie(req: IncomingMessage, mode: Config["secureCookie"]): boolean {
-  if (mode === "true") return true;
-  if (mode === "false") return false;
-  if ((req.socket as { encrypted?: boolean }).encrypted) return true;
-  const forwarded = headerOne(req.headers["x-forwarded-proto"]);
-  if (!forwarded) return false;
-  const first = forwarded.split(",")[0]?.trim().toLowerCase();
-  return first === "https";
 }
