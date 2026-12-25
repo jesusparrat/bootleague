@@ -1,6 +1,7 @@
 package es.bootleague.tv
 
 import android.app.Application
+import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import es.bootleague.tv.domain.AgendaEvent
@@ -93,6 +94,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var client: GatewayClient? = null
 
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    /**
+     * Sustituye el canje HTTP en tests JVM.
+     */
+    @VisibleForTesting
+    internal var redeemPairingOverride: (suspend (gatewayUrl: String, pairingCode: String) -> String)? = null
+
+    /**
+     * Sustituye la comprobación de catálogo posterior al canje en tests JVM.
+     */
+    @VisibleForTesting
+    internal var pairingCatalogCheckOverride: (suspend (gatewayUrl: String, token: String) -> Unit)? = null
 
     init {
         if (prefs.isConfigured()) {
@@ -231,21 +244,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
                 val token = tokenResult.getOrThrow()
+                if (!persistPairedConnection(ui, token)) {
+                    return@launch
+                }
                 val verify = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
-                        val normalized = GatewayUrl.normalize(ui.gatewayUrl)
-                        GatewayClient(normalized, token).getCatalog()
+                        checkCatalogAfterPairing(_connection.value.gatewayUrl, token)
                     }
                 }
                 if (verify.isFailure) {
-                    _connection.value = ui.copy(
+                    _connection.value = _connection.value.copy(
                         busy = false,
-                        status = connectionFailureMessage(verify.exceptionOrNull()),
+                        status = pairingCatalogCheckFailureMessage(verify.exceptionOrNull()),
                     )
                     return@launch
                 }
-                val savedUi = ui.copy(token = token, authMode = ConnectionAuthMode.Token)
-                applySavedConnection(savedUi, token)
+                applySavedConnection(_connection.value, token)
             } finally {
                 clearBusyIfStillSet()
             }
@@ -259,9 +273,55 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun redeemTokenForPairing(ui: ConnectionUi): String {
+        val override = redeemPairingOverride
+        if (override != null) {
+            return override(ui.gatewayUrl, ui.pairingCode)
+        }
         val normalized = GatewayUrl.normalize(ui.gatewayUrl)
         val client = GatewayClient(normalized, "")
         return client.redeemPairingCode(ui.pairingCode)
+    }
+
+    private suspend fun checkCatalogAfterPairing(gatewayUrl: String, token: String) {
+        val override = pairingCatalogCheckOverride
+        if (override != null) {
+            override(gatewayUrl, token)
+            return
+        }
+        val normalized = GatewayUrl.normalize(gatewayUrl)
+        GatewayClient(normalized, token).getCatalog()
+    }
+
+    /**
+     * Guarda URL y token en cuanto el canje responde, antes de comprobar el catálogo.
+     * Así un fallo o una cancelación posteriores no dejan el dispositivo huérfano.
+     */
+    private fun persistPairedConnection(ui: ConnectionUi, token: String): Boolean {
+        val validated = ConnectionInput.validate(ui.gatewayUrl, token)
+        if (validated.isFailure) {
+            val message = when (val error = validated.exceptionOrNull()) {
+                is GatewayException -> error.message
+                else -> error?.message
+            } ?: "No se han podido validar los datos de conexión."
+            _connection.value = ui.copy(busy = false, status = message)
+            return false
+        }
+        val saved = validated.getOrThrow()
+        prefs.save(saved.gatewayUrl, saved.token)
+        _connection.value = ui.copy(
+            gatewayUrl = saved.gatewayUrl,
+            token = saved.token,
+            authMode = ConnectionAuthMode.Token,
+            busy = true,
+            status = null,
+        )
+        rebuildClient()
+        return true
+    }
+
+    private fun pairingCatalogCheckFailureMessage(error: Throwable?): String {
+        val detail = connectionFailureMessage(error)
+        return "El dispositivo se ha vinculado y el token se ha guardado, pero ha fallado la comprobación inicial del catálogo. $detail Puedes reintentar sin pedir otro código."
     }
 
     private fun applySavedConnection(ui: ConnectionUi, token: String) {

@@ -184,4 +184,68 @@ class UpdateViewModelTest {
         assertEquals(2, invocations.get())
         assertTrue(vm.state.value is UpdateUiState.Ready)
     }
+
+    @Test
+    fun cancelDownload_sinDescargaActivaEsNoOp() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        vm.setPendingRemoteForTest(testRemote)
+        vm.cancelDownload()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is UpdateUiState.Idle)
+        assertFalse(vm.downloadInProgress.value)
+    }
+
+    @Test
+    fun cancelDownload_cancelaDescargaLimpiaPartYPermiteReintento() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = UpdateViewModel(app)
+        val hang = CompletableDeferred<File>()
+        val part = File(
+            File(app.cacheDir, "updates"),
+            "bootleague-tv-${testRemote.versionName}.apk.part",
+        )
+        val invocations = AtomicInteger(0)
+        vm.setPendingRemoteForTest(testRemote)
+        vm.downloadApkOverride = { _, _ ->
+            val n = invocations.incrementAndGet()
+            part.parentFile?.mkdirs()
+            part.writeText("parcial")
+            try {
+                if (n == 1) {
+                    hang.await()
+                } else {
+                    part.delete()
+                    File.createTempFile("ota-test", ".apk")
+                }
+            } catch (e: CancellationException) {
+                part.delete()
+                throw e
+            }
+        }
+        vm.cancelDownload()
+        vm.downloadUpdate()
+        advanceUntilIdle()
+        assertTrue(vm.state.value is UpdateUiState.Downloading)
+        assertTrue(vm.downloadInProgress.value)
+        assertTrue("el .part tiene que existir durante la descarga", part.exists())
+        assertEquals(1, invocations.get())
+
+        vm.cancelDownload()
+        advanceUntilIdle()
+        assertFalse("el .part tiene que borrarse al cancelar", part.exists())
+        assertFalse(vm.state.value is UpdateUiState.Downloading)
+        assertFalse(vm.state.value is UpdateUiState.Error)
+        val available = vm.state.value as UpdateUiState.Available
+        assertEquals(testRemote.versionName, available.versionName)
+        assertEquals(testRemote.apkUrl, available.apkUrl)
+        assertFalse(vm.downloadInProgress.value)
+
+        vm.downloadUpdate()
+        advanceUntilIdle()
+        assertEquals(2, invocations.get())
+        assertTrue(vm.state.value is UpdateUiState.Ready)
+        assertFalse(vm.downloadInProgress.value)
+        hang.complete(File.createTempFile("ota-test", ".apk"))
+    }
 }
