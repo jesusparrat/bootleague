@@ -22,11 +22,16 @@ sudo systemctl enable --now bootleague.service
 sudo systemctl status bootleague.service
 ```
 
-Comprobación rápida sin mostrar secretos:
+Comprobación rápida sin mostrar secretos (el script ya viene ejecutable en el repo):
 
 ```bash
-chmod 755 ops/home-server-autostart/check-stack.sh
 BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
+```
+
+Con overlay VPN del motor, añade `USE_GLUETUN=1` (carga `compose.gluetun.example.yaml`; no uses `COMPOSE_FILE_*` del watchdog, es otra convención):
+
+```bash
+USE_GLUETUN=1 BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
 ```
 
 El gateway publica en **`127.0.0.1:8080`**. Readiness:
@@ -55,29 +60,41 @@ Mientras el stack viva en el portátil **MSI-Jesus** con **Docker Desktop** y mo
 
 ## Checklist: actualizar de bootlyga (`6d051b4`) a BootLeague (`main`)
 
-Haz copias **antes** de recrear contenedores.
+Haz copias **antes** de recrear contenedores con el compose nuevo (`name: bootleague`).
 
 ### 1. Respaldo del volumen `catalog` y de `.env`
 
-Nombre habitual del volumen: `bootleague_catalog` (proyecto Compose `bootleague`). Confirma con `docker volume ls | grep catalog`.
+En el despliegue actual de **MSI-Jesus** (`6d051b4`), `compose.yaml` tenía `name: bootlyga`, así que el volumen de datos suele ser **`bootlyga_catalog`**, no `bootleague_catalog`. Tras el upgrade, Compose creará **`bootleague_catalog`**.
+
+Confirma siempre el nombre con `docker volume ls | grep catalog` y ajusta `SOURCE_CATALOG_VOLUME` si difiere.
 
 ```bash
-mkdir -p ~/bootleague-backup-$(date -u +%Y%m%d)
+BACKUP_DIR="${HOME}/bootleague-backup-$(date -u +%Y%m%d)"
+mkdir -p "${BACKUP_DIR}"
+SOURCE_CATALOG_VOLUME=bootlyga_catalog
+
 docker compose -f compose.yaml -f compose.engine.yaml exec gateway cat /data/catalog.json \
-  > ~/bootleague-backup-$(date -u +%Y%m%d)/catalog.json
-cp -a .env ~/bootleague-backup-$(date -u +%Y%m%d)/
+  > "${BACKUP_DIR}/catalog.json"
+cp -a .env "${BACKUP_DIR}/"
 ```
 
-Si usas emparejamiento de dispositivos (Track A), incluye `auth.db` y sidecars WAL si existen:
+Si usas emparejamiento de dispositivos (Track A), copia `auth.db` y sidecars WAL **en la misma** `${BACKUP_DIR}` (gateway parado):
 
 ```bash
 docker compose -f compose.yaml -f compose.engine.yaml stop gateway
-docker run --rm -v bootleague_catalog:/data -v "$PWD/backup-auth:/backup" alpine \
-  sh -c 'cp -a /data/auth.db* /backup/ 2>/dev/null; ls -la /backup'
+if ! docker volume inspect "${SOURCE_CATALOG_VOLUME}" >/dev/null 2>&1; then
+  echo "ERROR: no existe el volumen ${SOURCE_CATALOG_VOLUME}; revisa docker volume ls" >&2
+  docker compose -f compose.yaml -f compose.engine.yaml start gateway
+  exit 1
+fi
+docker run --rm -v "${SOURCE_CATALOG_VOLUME}:/data:ro" -v "${BACKUP_DIR}:/backup" alpine \
+  sh -c 'if [ ! -f /data/auth.db ]; then echo "No hay auth.db; omite copia Track A."; exit 0; fi; \
+         cp -a /data/auth.db /backup/; \
+         test ! -f /data/auth.db-wal || cp -a /data/auth.db-wal /backup/; \
+         test ! -f /data/auth.db-shm || cp -a /data/auth.db-shm /backup/; \
+         ls -la /backup/auth.db*'
 docker compose -f compose.yaml -f compose.engine.yaml start gateway
 ```
-
-(Ajusta el nombre del volumen si difiere.)
 
 ### 2. Renombrar variables en `.env`
 
@@ -100,13 +117,35 @@ Otras claves del gateway en compose: `HLS_COOKIE_TTL_SEC`, `ACE_BASE`, `CATALOG_
 
 ```bash
 git fetch origin main
-git checkout main   # o la revisión deseada
+git checkout main
+git pull --ff-only origin main
 docker compose -f compose.yaml -f compose.engine.yaml up -d --build --force-recreate
 ```
 
 Si usas VPN solo en el motor, añade `-f compose.gluetun.example.yaml` en los mismos comandos (ver `docs/gluetun-nordvpn.md`).
 
-### 5. Verificación
+### 5. Restaurar catálogo y auth en el volumen nuevo
+
+Tras el paso 4, el volumen destino es **`bootleague_catalog`** (vacío hasta que restaures). Más contexto en [Migrar de máquina](docs/mini-pc-migration.md#migrar-de-máquina) de `docs/mini-pc-migration.md`.
+
+**Opción A (recomendada si tienes backup del paso 1):** gateway parado, copia al volumen nuevo:
+
+```bash
+DEST_CATALOG_VOLUME=bootleague_catalog
+# BACKUP_DIR igual que en el paso 1
+docker compose -f compose.yaml -f compose.engine.yaml stop gateway
+docker run --rm -v "${DEST_CATALOG_VOLUME}:/data" -v "${BACKUP_DIR}:/backup:ro" alpine \
+  sh -c 'set -e; test -f /backup/catalog.json; cp -a /backup/catalog.json /data/catalog.json; \
+         if [ -f /backup/auth.db ]; then cp -a /backup/auth.db /data/; \
+           test ! -f /backup/auth.db-wal || cp -a /backup/auth.db-wal /data/; \
+           test ! -f /backup/auth.db-shm || cp -a /backup/auth.db-shm /data/; \
+         fi; ls -la /data/catalog.json /data/auth.db 2>/dev/null || ls -la /data/catalog.json'
+docker compose -f compose.yaml -f compose.engine.yaml up -d
+```
+
+**Opción B:** importa el catálogo por la API con el stack arriba y **reempareja** cada dispositivo familiar como **`lector`** (códigos de 6 dígitos). No recuperas `auth.db` antiguo en SQLite.
+
+### 6. Verificación
 
 ```bash
 curl -fsS http://127.0.0.1:8080/health/ready
@@ -115,12 +154,13 @@ curl -fsS http://127.0.0.1:8080/health/ready
 
 Desde fuera, abre la URL HTTPS de Tailscale Serve y comprueba la PWA.
 
-### 6. Dispositivos de la familia
+### 7. Dispositivos de la familia
 
-- Vuelve a emparejar móviles, portátiles y TV con **código de 6 dígitos** (`POST /v1/pairing` desde un admin, `POST /v1/pairing/redeem` en el nuevo dispositivo). Los dispositivos canjeados reciben rol **`lector`** (lectura y reproducción; sin gestión de catálogo).
+- Si restauraste `auth.db` en el paso 5, los tokens de dispositivo ya emparejados pueden seguir válidos; comprueba login en cada cliente.
+- Si usaste la opción B, o un dispositivo falla, vuelve a emparejar con **código de 6 dígitos** (`POST /v1/pairing` desde un admin, `POST /v1/pairing/redeem` en el nuevo dispositivo). Los canjeados reciben rol **`lector`**.
 - El token largo del servidor sigue siendo el de administrador principal si lo usas así en la PWA.
 
-### 7. Android TV y releases firmadas
+### 8. Android TV y releases firmadas
 
 1. **Desinstala una vez** el APK antiguo con `applicationId` **`es.bootlyga.tv`** antes de instalar **`es.bootleague.tv`**.
 2. En GitHub Actions, confirma los cuatro secretos de firma OTA (nombres actuales):
