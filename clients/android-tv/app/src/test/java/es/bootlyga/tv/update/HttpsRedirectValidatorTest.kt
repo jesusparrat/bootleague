@@ -32,15 +32,21 @@ class HttpsRedirectValidatorTest {
     @Test
     fun cierraRespuestaSiLaCadenaEsInvalida() {
         val httpHop = responseFor("http://inseguro.test/paso", code = 302)
-        val final = responseFor("https://seguro.test/final", code = 200, prior = httpHop)
+        val final = responseFor(
+            url = "https://seguro.test/final",
+            code = 200,
+            prior = httpHop,
+            body = "payload".toResponseBody(null),
+        )
         try {
             HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
             fail("debía fallar")
         } catch (e: UpdateException) {
             assertTrue(e.message?.contains("inseguro") == true || e.message?.contains("http") == true)
         }
+        val body = requireNotNull(final.body) { "la respuesta debe incluir cuerpo" }
         assertThrows(IllegalStateException::class.java) {
-            final.body?.bytes()
+            body.string()
         }
     }
 
@@ -48,6 +54,7 @@ class HttpsRedirectValidatorTest {
         url: String,
         code: Int,
         prior: Response? = null,
+        body: okhttp3.ResponseBody? = null,
     ): Response {
         val builder = Response.Builder()
             .request(Request.Builder().url(url).build())
@@ -55,7 +62,7 @@ class HttpsRedirectValidatorTest {
             .code(code)
             .message("OK")
         if (code == 200) {
-            builder.body("".toResponseBody(null))
+            builder.body(body ?: "".toResponseBody(null))
         }
         if (prior != null) {
             builder.priorResponse(prior)
