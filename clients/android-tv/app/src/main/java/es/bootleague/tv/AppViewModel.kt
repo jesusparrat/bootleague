@@ -136,7 +136,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val tokenResult = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatchingSuspend {
                     GatewayClient.validateToken(ui.token)
                     ui.token.trim()
                 }
@@ -184,7 +184,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatchingSuspend {
                     GatewayClient.validateToken(ui.token)
                     val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
                     testClient.getCatalog()
@@ -205,7 +205,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             val redeem = withContext(Dispatchers.IO) {
-                runCatching { redeemTokenForPairing(ui) }
+                runSuspendCatchingSuspend { redeemTokenForPairing(ui) }
             }
             val tokenResult = redeem.fold(
                 onSuccess = { token -> Result.success(token) },
@@ -220,7 +220,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val token = tokenResult.getOrThrow()
             val verify = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatchingSuspend {
                     val normalized = GatewayUrl.normalize(ui.gatewayUrl)
                     GatewayClient(normalized, token).getCatalog()
                 }
@@ -279,9 +279,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
             val result = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatchingSuspend {
                     val catalog = gateway.getCatalog()
-                    val events = runCatching { gateway.getEvents() }.getOrElse { catalog.events }
+                    val events = runSuspendCatchingSuspend { gateway.getEvents() }
+                        .getOrElse { catalog.events }
                     catalog to events
                 }
             }
@@ -355,7 +356,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
             )
-            runCatching {
+            runSuspendCatchingSuspend {
                 gateway?.releaseViewer(sessionId, playbackId)
             }
         }
@@ -370,7 +371,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
             )
-            runCatching {
+            runSuspendCatchingSuspend {
                 gateway?.reportSourceHealth(sourceId, ok)
             }
         }
@@ -382,7 +383,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
             )
-            runCatching {
+            runSuspendCatchingSuspend {
                 gateway?.reportSourceHealth(sourceId, false)
             }
         }
