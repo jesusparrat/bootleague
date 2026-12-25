@@ -3,15 +3,16 @@ import { describe, it } from "node:test";
 import type { Source } from "@bootlyga/domain";
 import { pickFailoverSource } from "../src/failover.ts";
 
-function source(id: string, priority = 0): Source {
+function source(id: string, priority = 0, overrides: Partial<Source> = {}): Source {
   return {
     id,
     channelId: "ch-1",
-    acestreamId: "0123456789abcdef0123456789abcdef01234567",
+    acestreamId: "a".repeat(40),
     label: null,
     quality: "HD",
     priority,
     health: { checks: 0, ok: 0, lastOkAt: null },
+    ...overrides,
   };
 }
 
@@ -36,6 +37,22 @@ describe("failover entre fuentes", () => {
       manualSourcePick: false,
     });
     assert.equal(next, null);
+  });
+
+  it("omite HLS directo sin identificador en el failover automático", () => {
+    const direct = source("hls", 0, {
+      kind: "hls",
+      acestreamId: "",
+      hlsUrl: "https://example.test/stream.m3u8",
+    });
+    const ace = source("ace", 1);
+    const next = pickFailoverSource({
+      sources: [direct, ace],
+      attemptedSourceIds: new Set(["fail"]),
+      failedSourceIds: new Set(["fail"]),
+      manualSourcePick: false,
+    });
+    assert.equal(next?.id, "ace");
   });
 
   it("respeta elección manual sin saltar de fuente", () => {

@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import type { Channel, Source } from "@bootlyga/domain";
 import type { Api } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
+import { clearIncidents } from "../src/diagnostics.ts";
+import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 import { handlePlayerState, playSource, resetPlaybackRound } from "../src/playback-controller.ts";
 import type { Player } from "../src/player.ts";
 
@@ -27,6 +29,61 @@ function makeSource(id: string, aceChar: string): Source {
   };
 }
 
+function directHlsSource(id: string): Source {
+  return {
+    id,
+    channelId: CHANNEL.id,
+    acestreamId: "",
+    kind: "hls",
+    hlsUrl: "https://example.test/x.m3u8",
+    quality: null,
+    label: null,
+    priority: 1,
+    health: { checks: 0, ok: 0, lastOkAt: null },
+  };
+}
+
+describe("HLS directo manual", () => {
+  it("detiene el reproductor y no reporta salud si llega playing tardío del intento anterior", async () => {
+    clearIncidents();
+    const reports: { sourceId: string; ok: boolean }[] = [];
+    const ace = makeSource("44444444-4444-4444-8444-444444444444", "a");
+    const hls = directHlsSource("55555555-5555-4555-8555-555555555555");
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [ace, hls], events: [] };
+    let stopCalls = 0;
+    state.api = {
+      reportSourceHealth: async (sourceId: string, ok: boolean) => {
+        reports.push({ sourceId, ok });
+      },
+    } as unknown as Api;
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => {
+        stopCalls += 1;
+      },
+      destroy: async () => undefined,
+      currentAce: () => "a".repeat(40),
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, ace);
+    handlePlayerState(state, ui, { phase: "playing", message: "En directo", telemetry: null });
+    assert.equal(reports.length, 1);
+
+    await playSource(state, ui, CHANNEL, hls, { manual: true });
+    assert.equal(stopCalls, 1);
+    assert.equal(state.playerState.phase, "error");
+    assert.equal(state.playerState.message, DIRECT_HLS_NOT_CONNECTED_MESSAGE);
+
+    handlePlayerState(state, ui, { phase: "playing", message: "Fantasma", telemetry: null });
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0]?.sourceId, ace.id);
+    assert.equal(state.playerState.phase, "error");
+  });
+});
+
 describe("reporte de salud en playback-controller", () => {
   it("reporta salud positiva solo una vez por intento aunque lleguen múltiples emisiones de playing", async () => {
     const reports: { sourceId: string; ok: boolean }[] = [];
@@ -34,6 +91,7 @@ describe("reporte de salud en playback-controller", () => {
     const srcA = makeSource("22222222-2222-4222-8222-222222222222", "a");
     const srcB = makeSource("33333333-3333-4333-8333-333333333333", "b");
 
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [srcA, srcB], events: [] };
     state.api = {
       reportSourceHealth: async (sourceId: string, ok: boolean) => {
         reports.push({ sourceId, ok });

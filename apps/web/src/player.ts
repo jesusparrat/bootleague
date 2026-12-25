@@ -368,10 +368,11 @@ export function createPlayer(
     },
 
     async stop() {
-      generation += 1;
+      const mine = ++generation;
       stableStatPolls = 0;
       hlsRecovery = createHlsRecoveryCounters();
       await releaseCurrent();
+      if (mine !== generation) return;
       emit({ phase: "idle", message: "", telemetry: null });
     },
 

@@ -1,6 +1,7 @@
 import { channelSection, matchesQuery, normalize, type Catalog, type Channel, type Source } from "@bootlyga/domain";
 import type { ActiveSelection, AppState } from "./app-state.ts";
 import { sourcesForChannel } from "./failover.ts";
+import { firstPlayableSource } from "./playable-source.ts";
 
 export function channelSources(catalog: Catalog, channelId: string, failedIds?: Iterable<string>): Source[] {
   return sourcesForChannel(catalog.sources, channelId, failedIds);
@@ -11,7 +12,8 @@ export function activeSelection(state: AppState): ActiveSelection | null {
   const channel = state.catalog.channels.find((item) => item.id === state.activeChannelId);
   if (!channel) return null;
   const sources = channelSources(state.catalog, channel.id, state.failedSourceIds);
-  const source = sources.find((item) => item.id === state.activeSourceId) ?? sources[0];
+  const pinned = sources.find((item) => item.id === state.activeSourceId);
+  const source = pinned ?? firstPlayableSource(sources) ?? sources[0];
   if (!source) return null;
   return { channel, source, sources };
 }
@@ -19,7 +21,7 @@ export function activeSelection(state: AppState): ActiveSelection | null {
 export function visibleChannels(state: AppState): { channel: Channel; primary: Source; sources: Source[] }[] {
   let rows = state.catalog.channels.flatMap((channel) => {
     const sources = channelSources(state.catalog, channel.id);
-    const primary = sources[0];
+    const primary = firstPlayableSource(sources) ?? sources[0];
     return primary ? [{ channel, primary, sources }] : [];
   }).filter((item) => matchesQuery(item.channel, state.query));
   if (state.section !== "all") {
@@ -28,6 +30,10 @@ export function visibleChannels(state: AppState): { channel: Channel; primary: S
   if (state.group === "Todos") return rows;
   const targetGroup = normalize(state.group);
   return rows.filter((item) => normalize(item.channel.group) === targetGroup);
+}
+
+export function agendaPlaySource(sources: readonly Source[]): Source | undefined {
+  return firstPlayableSource(sources);
 }
 
 export function nextSourceForActive(state: AppState): { channel: Channel; source: Source } | null {

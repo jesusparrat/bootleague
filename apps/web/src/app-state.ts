@@ -29,6 +29,10 @@ export type AppState = {
   failedSourceIds: Set<string>;
   failoverInFlight: boolean;
   healthReportedForAttempt: boolean;
+  /** Contador monótono de la ronda de reproducción actual (nuevo canal o intento sin keepRound). */
+  playbackRoundAt: number;
+  /** Identificador del intento de playSource en curso (evita carreras con stop() lento). */
+  playbackAttemptId: number;
 };
 
 export function createAppState(): AppState {
@@ -56,6 +60,8 @@ export function createAppState(): AppState {
     failedSourceIds: new Set(),
     failoverInFlight: false,
     healthReportedForAttempt: false,
+    playbackRoundAt: 0,
+    playbackAttemptId: 0,
   };
 }
 

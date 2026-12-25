@@ -1,0 +1,125 @@
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+
+const TOKEN = process.env.BOOTLYGA_TOKEN ?? "";
+if (!TOKEN) throw new Error("Falta BOOTLYGA_TOKEN");
+const ACE_GUARDAR = "d".repeat(40);
+const CHANNEL_GUARDAR = "Continuar guardar e2e";
+const ACE_OCULTO = "e".repeat(40);
+const CHANNEL_OCULTO = "Continuar oculto e2e";
+const ACE_A11Y = "f".repeat(40);
+const CHANNEL_A11Y = "Continuar a11y e2e";
+
+async function openGate(page: Page) {
+  await page.goto("/");
+  await page.evaluate(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  await page.goto("/");
+  await expect(page.locator("#gate")).toBeVisible();
+}
+
+async function login(page: Page) {
+  await openGate(page);
+  await page.locator("#gate input[name=token]").fill(TOKEN);
+  await page.locator("#gate").getByRole("button", { name: "Entrar" }).click();
+  await expect(page.locator("#app")).toBeVisible();
+}
+
+async function addChannel(page: Page, name: string, ace: string) {
+  await page.locator("#settings-open").click();
+  const add = page.locator("#add");
+  await add.locator('input[name="name"]').fill(name);
+  await add.locator('input[name="ace"]').fill(ace);
+  await add.getByRole("button", { name: "Añadir canal" }).click();
+  await expect(page.locator("#add-error")).toContainText("Canal añadido");
+  await page.locator("#settings-close").click();
+}
+
+async function waitPlaying(page: Page) {
+  await page.waitForFunction(
+    () => {
+      const video = document.querySelector("video");
+      if (!video) return false;
+      return video.readyState >= 2 && !video.paused && video.currentTime > 0;
+    },
+    { timeout: 60_000 },
+  );
+}
+
+async function signOut(page: Page) {
+  await page.locator("#settings-open").click();
+  await expect(page.locator("#settings-dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Salir" }).click();
+  await expect(page.locator("#gate")).toBeVisible();
+}
+
+test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión", async ({ page }) => {
+  await login(page);
+  await addChannel(page, CHANNEL_GUARDAR, ACE_GUARDAR);
+
+  const play = page.locator(".channel-play", { hasText: CHANNEL_GUARDAR });
+  await play.click();
+  await waitPlaying(page);
+
+  const saved = await page.evaluate(() => localStorage.getItem("bootlyga.lastChannel"));
+  expect(saved).toBeTruthy();
+  const parsed = JSON.parse(saved!) as { channelId: string; sourceId: string };
+  expect(parsed.channelId).toBeTruthy();
+  expect(parsed.sourceId).toBeTruthy();
+
+  await page.reload();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#stage-overlay")).toBeVisible();
+
+  const continueBtn = page.locator("#continue-watching");
+  await expect(continueBtn).toBeVisible();
+  await expect(continueBtn).toContainText(`Continuar viendo: ${CHANNEL_GUARDAR}`);
+  await expect(page.locator("video")).toHaveJSProperty("paused", true);
+
+  await continueBtn.focus();
+  await continueBtn.click();
+  await waitPlaying(page);
+
+  await signOut(page);
+  const cleared = await page.evaluate(() => localStorage.getItem("bootlyga.lastChannel"));
+  expect(cleared).toBeNull();
+});
+
+test("oculta continuar viendo si el canal ya no existe", async ({ page }) => {
+  await login(page);
+  await addChannel(page, CHANNEL_OCULTO, ACE_OCULTO);
+  await page.locator(".channel-play", { hasText: CHANNEL_OCULTO }).click();
+  await waitPlaying(page);
+
+  await page.evaluate(() => {
+    const raw = localStorage.getItem("bootlyga.lastChannel");
+    if (!raw) return;
+    const ref = JSON.parse(raw) as { channelId: string; sourceId: string };
+    localStorage.setItem("bootlyga.lastChannel", JSON.stringify({ ...ref, channelId: "00000000-0000-4000-8000-000000000099" }));
+  });
+
+  await page.reload();
+  await expect(page.locator("#app")).toBeVisible();
+  await expect(page.locator("#continue-watching")).toBeHidden();
+});
+
+test("continuar viendo pasa axe y foco por teclado", async ({ page }) => {
+  await login(page);
+  await addChannel(page, CHANNEL_A11Y, ACE_A11Y);
+  await page.locator(".channel-play", { hasText: CHANNEL_A11Y }).click();
+  await waitPlaying(page);
+  await page.reload();
+  await expect(page.locator("#continue-watching")).toBeVisible();
+
+  const continueBtn = page.locator("#continue-watching");
+  for (let i = 0; i < 40; i += 1) {
+    if (await continueBtn.evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(continueBtn).toBeFocused();
+
+  const a11y = await new AxeBuilder({ page }).include("#stage").analyze();
+  expect(a11y.violations).toEqual([]);
+});

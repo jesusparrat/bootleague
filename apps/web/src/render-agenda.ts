@@ -6,7 +6,7 @@ import {
   sportLabel,
 } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
-import { channelSources } from "./catalog-view.ts";
+import { agendaPlaySource, channelSources } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 
 export type AgendaActions = {
@@ -89,7 +89,8 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
       const matched = matchChannelsForEvent(event, state.catalog.channels)
         .map((channel) => {
           const sources = channelSources(state.catalog, channel.id);
-          return sources[0] ? { channel, primary: sources[0] } : null;
+          const primary = agendaPlaySource(sources);
+          return primary ? { channel, primary } : null;
         })
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
