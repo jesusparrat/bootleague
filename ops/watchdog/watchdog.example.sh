@@ -105,7 +105,7 @@ init_gluetun_overlay() {
     GLUETUN_OVERLAY_ACTIVE=0
     return
   fi
-  if compose_cmd_with_gluetun ps -a -q gluetun 2>/dev/null | grep -q .; then
+  if grep -q . < <(compose_cmd_with_gluetun ps -a -q gluetun 2>/dev/null); then
     GLUETUN_OVERLAY_ACTIVE=1
     return
   fi
