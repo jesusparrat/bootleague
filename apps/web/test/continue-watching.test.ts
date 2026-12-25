@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Catalog, Channel, Source } from "@bootlyga/domain";
+import type { Catalog, Channel, Source } from "@bootleague/domain";
 import { LAST_CHANNEL_KEY } from "../src/constants.ts";
 import {
   clearLastChannel,

@@ -4,7 +4,7 @@ import {
   recordSourceHealth,
   type Catalog,
   type ReportSourceHealthResponse,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 import type { CatalogStore } from "./catalogStore.ts";
 import type { Clock } from "./clock.ts";
 import { log } from "./log.ts";

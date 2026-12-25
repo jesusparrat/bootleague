@@ -1,4 +1,4 @@
-import type { SessionTelemetry } from "@bootlyga/domain";
+import type { SessionTelemetry } from "@bootleague/domain";
 
 export type IncidentCause =
   | "no_peers"
@@ -15,7 +15,7 @@ export type IncidentInput = {
   status?: number;
   /** Campo `code` del JSON de error del gateway. */
   code?: string;
-  /** Cabecera `X-Bootlyga-Upstream-Reason`. */
+  /** Cabecera `X-BootLeague-Upstream-Reason`. */
   upstreamReason?: string;
   /** Campo `statError` de `/stat`. */
   statError?: string;
@@ -167,14 +167,14 @@ export function formatIncidentLabel(incident: Incident): string {
   return extra ? `${base} (${extra})` : base;
 }
 
-/** Lee `X-Bootlyga-Upstream-Reason` de una Response, XHR o cualquier objeto parecido. */
+/** Lee `X-BootLeague-Upstream-Reason` de una Response, XHR o cualquier objeto parecido. */
 export function readUpstreamReason(details: unknown): string | undefined {
   if (!details || typeof details !== "object") return undefined;
   const candidate = details as {
     headers?: { get?: (name: string) => string | null };
     getResponseHeader?: (name: string) => string | null;
   };
-  const name = "X-Bootlyga-Upstream-Reason";
+  const name = "X-BootLeague-Upstream-Reason";
   try {
     const value = candidate.headers?.get?.(name) ?? candidate.getResponseHeader?.(name) ?? null;
     return value ? value : undefined;

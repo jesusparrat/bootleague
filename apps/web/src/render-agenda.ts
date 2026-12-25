@@ -1,4 +1,4 @@
-import { formatMadrid, matchChannelsForEvent, SPORTS, type Sport } from "@bootlyga/domain";
+import { formatMadrid, matchChannelsForEvent, SPORTS, type Sport } from "@bootleague/domain";
 import {
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,

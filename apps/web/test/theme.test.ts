@@ -87,8 +87,8 @@ describe("tema oscuro por defecto", () => {
     toggleStoredTheme();
     assert.equal(htmlEl.dataset.theme, "light");
     assert.equal(htmlEl.dataset.palette, "dia-de-grada");
-    assert.equal(store.get("bootlyga.theme"), "light");
-    assert.equal(store.get("bootlyga.palette"), "dia-de-grada");
+    assert.equal(store.get("bootleague.theme"), "light");
+    assert.equal(store.get("bootleague.palette"), "dia-de-grada");
     assert.equal(themeButton.textContent, "Pasar a oscuro");
     assert.equal(themeMeta.content, LIGHT_BG);
 
@@ -99,7 +99,7 @@ describe("tema oscuro por defecto", () => {
     toggleStoredTheme();
     assert.equal(htmlEl.dataset.theme, "dark");
     assert.equal(htmlEl.dataset.palette, "foco-estadio");
-    assert.equal(store.get("bootlyga.theme"), "dark");
+    assert.equal(store.get("bootleague.theme"), "dark");
     assert.equal(themeButton.textContent, "Pasar a claro");
     assert.equal(themeMeta.content, "#0D0E10");
   });

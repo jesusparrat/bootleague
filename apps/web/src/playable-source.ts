@@ -1,4 +1,4 @@
-import type { Source } from "@bootlyga/domain";
+import type { Source } from "@bootleague/domain";
 
 /** Mensaje cuando el usuario elige a mano un HLS directo sin Acestream. */
 export const DIRECT_HLS_NOT_CONNECTED_MESSAGE =

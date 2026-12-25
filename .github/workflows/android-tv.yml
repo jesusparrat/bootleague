@@ -56,7 +56,7 @@ jobs:
       - name: Subir APK debug
         uses: actions/upload-artifact@v4
         with:
-          name: bootlyga-android-tv-debug
+          name: bootleague-android-tv-debug
           path: clients/android-tv/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -95,14 +95,14 @@ jobs:
 
       - name: Comprobar secretos de firma
         env:
-          BOOTLYGA_KEYSTORE_BASE64: ${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}
-          BOOTLYGA_STORE_PASSWORD: ${{ secrets.BOOTLYGA_STORE_PASSWORD }}
-          BOOTLYGA_KEY_ALIAS: ${{ secrets.BOOTLYGA_KEY_ALIAS }}
-          BOOTLYGA_KEY_PASSWORD: ${{ secrets.BOOTLYGA_KEY_PASSWORD }}
+          BOOTLEAGUE_KEYSTORE_BASE64: ${{ secrets.BOOTLEAGUE_KEYSTORE_BASE64 }}
+          BOOTLEAGUE_STORE_PASSWORD: ${{ secrets.BOOTLEAGUE_STORE_PASSWORD }}
+          BOOTLEAGUE_KEY_ALIAS: ${{ secrets.BOOTLEAGUE_KEY_ALIAS }}
+          BOOTLEAGUE_KEY_PASSWORD: ${{ secrets.BOOTLEAGUE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           missing=0
-          for name in BOOTLYGA_KEYSTORE_BASE64 BOOTLYGA_STORE_PASSWORD BOOTLYGA_KEY_ALIAS BOOTLYGA_KEY_PASSWORD; do
+          for name in BOOTLEAGUE_KEYSTORE_BASE64 BOOTLEAGUE_STORE_PASSWORD BOOTLEAGUE_KEY_ALIAS BOOTLEAGUE_KEY_PASSWORD; do
             if [[ -z "${!name:-}" ]]; then
               echo "Falta el secret ${name}"
               missing=1
@@ -116,11 +116,11 @@ jobs:
       - name: Preparar keystore
         id: keystore
         env:
-          BOOTLYGA_KEYSTORE_BASE64: ${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}
+          BOOTLEAGUE_KEYSTORE_BASE64: ${{ secrets.BOOTLEAGUE_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           KEYSTORE="${RUNNER_TEMP}/release.jks"
-          printf '%s' "${BOOTLYGA_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE}"
+          printf '%s' "${BOOTLEAGUE_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE}"
           echo "path=${KEYSTORE}" >> "${GITHUB_OUTPUT}"
 
       - name: Comprobar versionCode frente a release anterior
@@ -131,7 +131,7 @@ jobs:
           set -euo pipefail
           PREV=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/jesusparrat/bootlyga/releases?per_page=30" \
+            "https://api.github.com/repos/jesusparrat/bootleague/releases?per_page=30" \
             | VERSION_CODE="${VERSION_CODE}" TAG="${TAG}" python3 -c "
           import json, os, sys, urllib.request
           tag = os.environ['TAG']
@@ -184,10 +184,10 @@ jobs:
 
       - name: Tests y APK release firmado
         env:
-          BOOTLYGA_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          BOOTLYGA_STORE_PASSWORD: ${{ secrets.BOOTLYGA_STORE_PASSWORD }}
-          BOOTLYGA_KEY_ALIAS: ${{ secrets.BOOTLYGA_KEY_ALIAS }}
-          BOOTLYGA_KEY_PASSWORD: ${{ secrets.BOOTLYGA_KEY_PASSWORD }}
+          BOOTLEAGUE_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          BOOTLEAGUE_STORE_PASSWORD: ${{ secrets.BOOTLEAGUE_STORE_PASSWORD }}
+          BOOTLEAGUE_KEY_ALIAS: ${{ secrets.BOOTLEAGUE_KEY_ALIAS }}
+          BOOTLEAGUE_KEY_PASSWORD: ${{ secrets.BOOTLEAGUE_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Generar latest.json y renombrar APK
@@ -200,11 +200,11 @@ jobs:
         run: |
           set -euo pipefail
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          APK_NAME="bootlyga-tv-${VERSION_NAME}.apk"
+          APK_NAME="bootleague-tv-${VERSION_NAME}.apk"
           cp "${APK_SRC}" "${APK_NAME}"
           SHA256=$(sha256sum "${APK_NAME}" | awk '{print tolower($1)}')
-          APK_URL="https://github.com/jesusparrat/bootlyga/releases/download/${TAG}/${APK_NAME}"
-          NOTES="Bootlyga TV ${VERSION_NAME}"
+          APK_URL="https://github.com/jesusparrat/bootleague/releases/download/${TAG}/${APK_NAME}"
+          NOTES="BootLeague TV ${VERSION_NAME}"
           export APK_URL SHA256 NOTES
           python3 - <<'PY'
           import json, os

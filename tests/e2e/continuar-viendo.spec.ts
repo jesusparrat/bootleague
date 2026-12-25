@@ -1,8 +1,8 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 
-const TOKEN = process.env.BOOTLYGA_TOKEN ?? "";
-if (!TOKEN) throw new Error("Falta BOOTLYGA_TOKEN");
+const TOKEN = process.env.BOOTLEAGUE_TOKEN ?? "";
+if (!TOKEN) throw new Error("Falta BOOTLEAGUE_TOKEN");
 const ACE_GUARDAR = "d".repeat(40);
 const CHANNEL_GUARDAR = "Continuar guardar e2e";
 const ACE_OCULTO = "e".repeat(40);
@@ -63,7 +63,7 @@ test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión",
   await play.click();
   await waitPlaying(page);
 
-  const saved = await page.evaluate(() => localStorage.getItem("bootlyga.lastChannel"));
+  const saved = await page.evaluate(() => localStorage.getItem("bootleague.lastChannel"));
   expect(saved).toBeTruthy();
   const parsed = JSON.parse(saved!) as { channelId: string; sourceId: string };
   expect(parsed.channelId).toBeTruthy();
@@ -83,7 +83,7 @@ test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión",
   await waitPlaying(page);
 
   await signOut(page);
-  const cleared = await page.evaluate(() => localStorage.getItem("bootlyga.lastChannel"));
+  const cleared = await page.evaluate(() => localStorage.getItem("bootleague.lastChannel"));
   expect(cleared).toBeNull();
 });
 
@@ -94,10 +94,10 @@ test("oculta continuar viendo si el canal ya no existe", async ({ page }) => {
   await waitPlaying(page);
 
   await page.evaluate(() => {
-    const raw = localStorage.getItem("bootlyga.lastChannel");
+    const raw = localStorage.getItem("bootleague.lastChannel");
     if (!raw) return;
     const ref = JSON.parse(raw) as { channelId: string; sourceId: string };
-    localStorage.setItem("bootlyga.lastChannel", JSON.stringify({ ...ref, channelId: "00000000-0000-4000-8000-000000000099" }));
+    localStorage.setItem("bootleague.lastChannel", JSON.stringify({ ...ref, channelId: "00000000-0000-4000-8000-000000000099" }));
   });
 
   await page.reload();

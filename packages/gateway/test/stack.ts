@@ -25,20 +25,20 @@ export async function startStack(opts: {
 } = {}) {
   const clock = manualClock(1_000_000);
   const mock = await startMock();
-  const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "bootleague-"));
   const catalogPath = path.join(dir, "catalog.json");
   const authDbPath = path.join(dir, "auth.db");
   const config = loadConfig({
-    BOOTLYGA_TOKEN: TOKEN,
+    BOOTLEAGUE_TOKEN: TOKEN,
     ACE_BASE: mock.url,
     CATALOG_PATH: catalogPath,
-    BOOTLYGA_AUTH_DB: authDbPath,
+    BOOTLEAGUE_AUTH_DB: authDbPath,
     SESSION_TTL_MS: String(opts.ttlMs ?? 300_000),
     HLS_COOKIE_TTL_SEC: String(opts.hlsCookieTtlSec ?? 14_400),
-    BOOTLYGA_SECURE_COOKIE: opts.secureCookie ?? "auto",
+    BOOTLEAGUE_SECURE_COOKIE: opts.secureCookie ?? "auto",
     MAX_P2P_SESSIONS: String(opts.maxSessions ?? 5),
     MAX_VIEWERS_PER_SESSION: String(opts.maxViewers ?? 10),
-    BOOTLYGA_CORS_ORIGINS: opts.origins ?? "",
+    BOOTLEAGUE_CORS_ORIGINS: opts.origins ?? "",
     NODE_ENV: "test",
   }, clock);
   const server = createApp(config, {

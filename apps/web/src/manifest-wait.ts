@@ -81,7 +81,7 @@ export async function waitForPlayableManifest(
           signal: inner,
         });
         lastStatus = response.status;
-        lastReason = response.headers?.get?.("x-bootlyga-upstream-reason") ?? lastReason;
+        lastReason = response.headers?.get?.("x-bootleague-upstream-reason") ?? lastReason;
         if (response.status === 200) {
           const text = await response.text();
           if (hasPlayableSegment(text)) return true;

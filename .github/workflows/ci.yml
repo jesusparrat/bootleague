@@ -28,4 +28,4 @@ jobs:
       - run: npm ci
       - run: node --import tsx --test packages/mock-engine/test/*.test.ts
       - run: node --import tsx scripts/soak.mjs
-      - run: BOOTLYGA_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config
+      - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config

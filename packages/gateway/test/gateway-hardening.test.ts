@@ -198,14 +198,14 @@ describe("endurecimiento del gateway (A2, A3, pairing)", () => {
 
   it("shutdown drena POST /v1/pairing/redeem con cuerpo lento antes de cerrar SQLite", async () => {
     const clock = manualClock(1_000_000);
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-shutdown-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-shutdown-"));
     const catalogPath = path.join(dir, "catalog.json");
     const authDbPath = path.join(dir, "auth.db");
     const config = loadConfig({
-      BOOTLYGA_TOKEN: TOKEN,
+      BOOTLEAGUE_TOKEN: TOKEN,
       ACE_BASE: "http://127.0.0.1:9",
       CATALOG_PATH: catalogPath,
-      BOOTLYGA_AUTH_DB: authDbPath,
+      BOOTLEAGUE_AUTH_DB: authDbPath,
       NODE_ENV: "test",
     }, clock);
     const app = createApp(config);

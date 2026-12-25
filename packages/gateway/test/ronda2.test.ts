@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { addChannel, type Source } from "@bootlyga/domain";
+import { addChannel, type Source } from "@bootleague/domain";
 import { createCatalogStore, type CatalogStore } from "../src/catalogStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
@@ -158,9 +158,9 @@ describe("emparejamiento de 6 dígitos", () => {
 describe("estabilidad de healthTracker, config y límites", () => {
   it("usa debounce por defecto entre 15 y 20 s, TTL por defecto de 2 min y reencola lotes si flush falla", async () => {
     assert.ok(DEFAULT_HEALTH_DEBOUNCE_MS >= 15_000 && DEFAULT_HEALTH_DEBOUNCE_MS <= 20_000);
-    assert.equal(loadConfig({ BOOTLYGA_TOKEN: TOKEN }).ttlMs, 120_000);
+    assert.equal(loadConfig({ BOOTLEAGUE_TOKEN: TOKEN }).ttlMs, 120_000);
 
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-ht-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-ht-"));
     const catalogPath = path.join(dir, "catalog.json");
     const underlying = createCatalogStore(catalogPath);
     const clock = manualClock(Date.parse("2026-12-22T20:00:00.000Z"));
@@ -235,7 +235,7 @@ describe("estabilidad de healthTracker, config y límites", () => {
     }
   });
 
-  it("renueva de forma deslizante la cookie bootlyga_hls en GET /v1/hls/:sessionId/index.m3u8", async () => {
+  it("renueva de forma deslizante la cookie bootleague_hls en GET /v1/hls/:sessionId/index.m3u8", async () => {
     const stack = await startStack({ hlsCookieTtlSec: 60 });
     try {
       const opened = await fetch(`${stack.base}/v1/sessions`, {
@@ -262,7 +262,7 @@ describe("estabilidad de healthTracker, config y límites", () => {
       });
       assert.equal(renewedManifest.status, 200);
       const renewedSetCookie = renewedManifest.headers.get("set-cookie") ?? "";
-      assert.equal(renewedSetCookie.includes("bootlyga_hls="), true);
+      assert.equal(renewedSetCookie.includes("bootleague_hls="), true);
       const renewedPair = renewedSetCookie.split(";")[0] ?? "";
 
       // La cookie antigua caduca, pero la renovada sigue funcionando.

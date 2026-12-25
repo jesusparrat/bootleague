@@ -1,4 +1,4 @@
-name: bootlyga
+name: bootleague
 
 services:
   engine:
@@ -6,7 +6,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: mock
-    image: bootlyga-mock-engine
+    image: bootleague-mock-engine
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -23,14 +23,14 @@ services:
       retries: 10
       start_period: 5s
     networks:
-      - bootlyga
+      - bootleague
 
   gateway:
     build:
       context: .
       dockerfile: Dockerfile
       target: gateway
-    image: bootlyga-gateway
+    image: bootleague-gateway
     restart: unless-stopped
     depends_on:
       engine:
@@ -41,14 +41,14 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8080"
-      BOOTLYGA_TOKEN: ${BOOTLYGA_TOKEN:?Define BOOTLYGA_TOKEN en .env}
+      BOOTLEAGUE_TOKEN: ${BOOTLEAGUE_TOKEN:?Define BOOTLEAGUE_TOKEN en .env}
       ACE_BASE: http://engine:6878
       MAX_P2P_SESSIONS: "5"
       MAX_VIEWERS_PER_SESSION: "10"
       SESSION_TTL_MS: "120000"
-      BOOTLYGA_SECURE_COOKIE: ${BOOTLYGA_SECURE_COOKIE:-auto}
+      BOOTLEAGUE_SECURE_COOKIE: ${BOOTLEAGUE_SECURE_COOKIE:-auto}
       HLS_COOKIE_TTL_SEC: ${HLS_COOKIE_TTL_SEC:-14400}
-      BOOTLYGA_CORS_ORIGINS: ${BOOTLYGA_CORS_ORIGINS:-}
+      BOOTLEAGUE_CORS_ORIGINS: ${BOOTLEAGUE_CORS_ORIGINS:-}
       CATALOG_PATH: /data/catalog.json
       WEB_ROOT: /app/public
     volumes:
@@ -64,10 +64,10 @@ services:
       retries: 12
       start_period: 8s
     networks:
-      - bootlyga
+      - bootleague
 
 networks:
-  bootlyga:
+  bootleague:
     driver: bridge
 
 volumes:

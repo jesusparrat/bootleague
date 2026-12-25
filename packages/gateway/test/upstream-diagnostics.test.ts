@@ -83,7 +83,7 @@ describe("diagnóstico upstream P0-A", () => {
     }
   });
 
-  it("cada X-Bootlyga-Upstream-Reason en 503 transitorios HLS", async () => {
+  it("cada X-BootLeague-Upstream-Reason en 503 transitorios HLS", async () => {
     const playlist = "#EXTM3U\n#EXTINF:2.0,\n/ace/c/x/0.ts\n";
     const cases: Array<{ reason: UpstreamReason; setup: (engine: MutableEngine) => void; path: "manifest" | "media" }> = [
       {
@@ -173,7 +173,7 @@ describe("diagnóstico upstream P0-A", () => {
         const res = await fetch(url, { headers: headers() });
         assert.equal(res.status, 503, item.reason);
         assert.equal(res.headers.get("retry-after"), "1", item.reason);
-        assert.equal(res.headers.get("x-bootlyga-upstream-reason"), item.reason, item.reason);
+        assert.equal(res.headers.get("x-bootleague-upstream-reason"), item.reason, item.reason);
       } finally {
         await app.shutdown();
       }
@@ -199,14 +199,14 @@ describe("diagnóstico upstream P0-A", () => {
         },
       });
       assert.equal(res.status, 200);
-      assert.equal(res.headers.get("access-control-expose-headers"), "X-Bootlyga-Upstream-Reason");
+      assert.equal(res.headers.get("access-control-expose-headers"), "X-BootLeague-Upstream-Reason");
     } finally {
       await stack.close();
     }
   });
 
   it("createEngine.stat distingue fallos reales frente a telemetría con ceros", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-stat-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-stat-"));
     const { createServer } = await import("node:http");
     let mode: "ok" | "http" | "badjson" | "error_json" | "timeout" = "ok";
     const server = createServer((req, res) => {
@@ -324,9 +324,9 @@ function okPlaylist(body: string) {
 }
 
 async function listenApp(engine: Engine) {
-  const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-up-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "bootleague-up-"));
   const config = loadConfig({
-    BOOTLYGA_TOKEN: TOKEN,
+    BOOTLEAGUE_TOKEN: TOKEN,
     ACE_BASE: "http://engine.local:6878",
     CATALOG_PATH: path.join(dir, "catalog.json"),
     NODE_ENV: "test",

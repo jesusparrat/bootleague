@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Channel, Source } from "@bootlyga/domain";
+import type { Channel, Source } from "@bootleague/domain";
 import type { Api } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
 import {

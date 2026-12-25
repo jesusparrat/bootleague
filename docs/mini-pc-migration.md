@@ -1,6 +1,6 @@
 # Migración a un mini PC dedicado
 
-Guía para mover Bootlyga de un portátil o VM a un **mini PC x86-64** que quede encendido en casa. No sustituye al README del repo; recoge decisiones de despliegue largo plazo.
+Guía para mover BootLeague de un portátil o VM a un **mini PC x86-64** que quede encendido en casa. No sustituye al README del repo; recoge decisiones de despliegue largo plazo.
 
 ## Checklist de hardware y SO
 
@@ -31,12 +31,12 @@ Los servicios del compose pueden repetir `logging` (como en `compose.gluetun.exa
 
 ## Primer arranque y variables
 
-1. Clona el repo, copia `.env.example` a `.env`, genera un `BOOTLYGA_TOKEN` largo.
+1. Clona el repo, copia `.env.example` a `.env`, genera un `BOOTLEAGUE_TOKEN` largo.
 2. **`chmod 600 .env`** en el host.
 3. Con **Tailscale Serve** (u otro terminador HTTPS delante de `127.0.0.1:8080`), define:
 
    ```env
-   BOOTLYGA_SECURE_COOKIE=true
+   BOOTLEAGUE_SECURE_COOKIE=true
    ```
 
 4. Arranque con motor real:
@@ -55,7 +55,7 @@ Los servicios del compose pueden repetir `logging` (como en `compose.gluetun.exa
 
 Docker publica puertos **por delante de UFW/iptables del host**. Con la compose por defecto el gateway escucha en **`127.0.0.1:8080`**: solo procesos en el mini PC (y lo que enrutes, p. ej. Tailscale) llegan ahí.
 
-Si usas `compose.lan.yaml`, el gateway pasa a **`0.0.0.0:8080`**: cualquier dispositivo en la LAN puede intentar conectar. Ajusta reglas del router y confía en `BOOTLYGA_TOKEN` y en el auth de dispositivos (Track A: SQLite en el volumen `catalog`).
+Si usas `compose.lan.yaml`, el gateway pasa a **`0.0.0.0:8080`**: cualquier dispositivo en la LAN puede intentar conectar. Ajusta reglas del router y confía en `BOOTLEAGUE_TOKEN` y en el auth de dispositivos (Track A: SQLite en el volumen `catalog`).
 
 Documentación de referencia: [Packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
 
@@ -90,7 +90,7 @@ Opciones seguras:
 
    ```bash
    docker compose -f compose.yaml -f compose.engine.yaml stop gateway
-   docker run --rm -v bootlyga_catalog:/data -v "$PWD/backup:/backup" alpine \
+   docker run --rm -v bootleague_catalog:/data -v "$PWD/backup:/backup" alpine \
      sh -c 'cp -a /data/auth.db* /backup/ 2>/dev/null; ls -la /backup'
    docker compose -f compose.yaml -f compose.engine.yaml start gateway
    ```
@@ -116,7 +116,7 @@ Sin otro servidor físico puedes convivir en el mismo host:
 - **Widgets CRTM Madrid** (página estática o contenedor nginx con HTML que ya uses).
 - **Panel Kindle** o dashboard de bajo consumo apuntando a URLs internas o a Tailscale.
 
-Separa volúmenes y backups por servicio. Bootlyga solo necesita Docker, el volumen `catalog`, `.env` y (si aplica) `engine-state` del motor.
+Separa volúmenes y backups por servicio. BootLeague solo necesita Docker, el volumen `catalog`, `.env` y (si aplica) `engine-state` del motor.
 
 ## Vigilancia en el host
 

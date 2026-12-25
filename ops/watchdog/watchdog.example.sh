@@ -9,13 +9,13 @@ if [[ "${1:-}" == "--dry-run" ]]; then
   DRY_RUN=1
 fi
 
-resolve_bootlyga_dir() {
-  if [[ -n "${BOOTLYGA_DIR:-}" ]]; then
-    if [[ ! -f "${BOOTLYGA_DIR}/compose.yaml" ]]; then
-      echo "BOOTLYGA_DIR=${BOOTLYGA_DIR} no contiene compose.yaml" >&2
+resolve_bootleague_dir() {
+  if [[ -n "${BOOTLEAGUE_DIR:-}" ]]; then
+    if [[ ! -f "${BOOTLEAGUE_DIR}/compose.yaml" ]]; then
+      echo "BOOTLEAGUE_DIR=${BOOTLEAGUE_DIR} no contiene compose.yaml" >&2
       exit 1
     fi
-    printf '%s' "${BOOTLYGA_DIR}"
+    printf '%s' "${BOOTLEAGUE_DIR}"
     return
   fi
   local candidate
@@ -24,21 +24,21 @@ resolve_bootlyga_dir() {
     printf '%s' "${candidate}"
     return
   fi
-  echo "No se encontró compose.yaml. Si copiaste el script fuera del repo, define BOOTLYGA_DIR (ruta al clon de Bootlyga)." >&2
+  echo "No se encontró compose.yaml. Si copiaste el script fuera del repo, define BOOTLEAGUE_DIR (ruta al clon de BootLeague)." >&2
   exit 1
 }
 
-BOOTLYGA_DIR="$(resolve_bootlyga_dir)"
-COMPOSE_FILE_BASE="${COMPOSE_FILE_BASE:-${BOOTLYGA_DIR}/compose.yaml}"
-COMPOSE_FILE_ENGINE="${COMPOSE_FILE_ENGINE:-${BOOTLYGA_DIR}/compose.engine.yaml}"
-COMPOSE_FILE_GLUETUN="${COMPOSE_FILE_GLUETUN:-${BOOTLYGA_DIR}/compose.gluetun.example.yaml}"
+BOOTLEAGUE_DIR="$(resolve_bootleague_dir)"
+COMPOSE_FILE_BASE="${COMPOSE_FILE_BASE:-${BOOTLEAGUE_DIR}/compose.yaml}"
+COMPOSE_FILE_ENGINE="${COMPOSE_FILE_ENGINE:-${BOOTLEAGUE_DIR}/compose.engine.yaml}"
+COMPOSE_FILE_GLUETUN="${COMPOSE_FILE_GLUETUN:-${BOOTLEAGUE_DIR}/compose.gluetun.example.yaml}"
 GATEWAY_READY_URL="${GATEWAY_READY_URL:-http://127.0.0.1:8080/health/ready}"
-LOCK_FILE="${LOCK_FILE:-/var/run/bootlyga-watchdog.lock}"
-LOG_FILE="${LOG_FILE:-/var/log/bootlyga-watchdog.log}"
+LOCK_FILE="${LOCK_FILE:-/var/run/bootleague-watchdog.lock}"
+LOG_FILE="${LOG_FILE:-/var/log/bootleague-watchdog.log}"
 COOLDOWN_SEC="${COOLDOWN_SEC:-300}"
 MAX_RESTARTS="${MAX_RESTARTS:-3}"
 RESTART_WINDOW_SEC="${RESTART_WINDOW_SEC:-3600}"
-STATE_DIR="${STATE_DIR:-/var/lib/bootlyga-watchdog}"
+STATE_DIR="${STATE_DIR:-/var/lib/bootleague-watchdog}"
 LAST_RESTART_FILE="${STATE_DIR}/last_restart_epoch"
 RESTART_COUNT_FILE="${STATE_DIR}/restart_count"
 WINDOW_START_FILE="${STATE_DIR}/window_start_epoch"

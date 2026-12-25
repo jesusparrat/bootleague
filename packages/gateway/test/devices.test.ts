@@ -169,7 +169,7 @@ describe("dispositivos y roles (Track A)", () => {
       const exp = stack.clock.now() + 3_600_000;
       const payload = Buffer.from(JSON.stringify({ exp }), "utf8").toString("base64url");
       const sig = createHmac("sha256", secret).update(payload).digest("base64url");
-      const legacyPair = `bootlyga_hls=${payload}.${sig}`;
+      const legacyPair = `bootleague_hls=${payload}.${sig}`;
 
       const opened = await openSession(stack.base, ace("d"));
       const session = opened.body;
@@ -207,10 +207,10 @@ describe("dispositivos y roles (Track A)", () => {
 
       const clock = stack.clock;
       const config = loadConfig({
-        BOOTLYGA_TOKEN: TOKEN,
+        BOOTLEAGUE_TOKEN: TOKEN,
         ACE_BASE: stack.mock.url,
         CATALOG_PATH: stack.catalogPath,
-        BOOTLYGA_AUTH_DB: stack.authDbPath,
+        BOOTLEAGUE_AUTH_DB: stack.authDbPath,
         SESSION_TTL_MS: "300000",
         NODE_ENV: "test",
       }, clock);

@@ -1,4 +1,4 @@
-import { channelSection, groupCounts, sourceHealthTier, type Section } from "@bootlyga/domain";
+import { channelSection, groupCounts, sourceHealthTier, type Section } from "@bootleague/domain";
 import { formatDial, formatSourceHealth, signalBarSegments } from "./agenda-helpers.ts";
 import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";

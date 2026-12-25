@@ -1,4 +1,4 @@
-# DESIGN.md, Bootlyga
+# DESIGN.md, BootLeague
 
 Hereda el sistema aprobado en ensemblitz (papel, Archivo, IBM Plex Mono, Doto, un amarillo de bandera). Un cambio de dirección lo decide Jesús. Esto solo dice cómo se usa ese sistema en un reproductor, no en un panel de pronósticos.
 

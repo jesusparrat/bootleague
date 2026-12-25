@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Source } from "@bootlyga/domain";
+import type { Source } from "@bootleague/domain";
 import { pickFailoverSource } from "../src/failover.ts";
 
 function source(id: string, priority = 0, overrides: Partial<Source> = {}): Source {

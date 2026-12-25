@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "bootlyga-tv"
+rootProject.name = "bootleague-tv"
 include(":app")

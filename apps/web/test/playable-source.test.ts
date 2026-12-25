@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Source } from "@bootlyga/domain";
+import type { Source } from "@bootleague/domain";
 import {
   DIRECT_HLS_NOT_CONNECTED_MESSAGE,
   firstPlayableSource,

@@ -1,6 +1,6 @@
 # Gluetun y NordVPN (opcional)
 
-Bootlyga funciona sin VPN: `compose.yaml` conecta el gateway al motor por la red Docker `bootlyga`. Este overlay es para quien quiera que **solo el tráfico del motor Acestream** salga por NordVPN, manteniendo el gateway en la red local (Tailscale Serve, `127.0.0.1:8080`, etc.).
+BootLeague funciona sin VPN: `compose.yaml` conecta el gateway al motor por la red Docker `bootleague`. Este overlay es para quien quiera que **solo el tráfico del motor Acestream** salga por NordVPN, manteniendo el gateway en la red local (Tailscale Serve, `127.0.0.1:8080`, etc.).
 
 ## Cuándo usarlo
 
@@ -27,11 +27,11 @@ Nunca subas `.env` al repositorio.
 
 Archivo: `compose.gluetun.example.yaml`.
 
-1. **`gluetun`** (`qmcgaw/gluetun`) se une a `bootlyga`, con `NET_ADMIN` y `/dev/net/tun`.
-2. **`engine`** usa `network_mode: "service:gluetun"`: comparte la pila de red del contenedor VPN. Deja de tener IP propia en `bootlyga`; el gateway lo alcanza como `http://gluetun:6878` (puerto escuchado dentro del netns compartido).
+1. **`gluetun`** (`qmcgaw/gluetun`) se une a `bootleague`, con `NET_ADMIN` y `/dev/net/tun`.
+2. **`engine`** usa `network_mode: "service:gluetun"`: comparte la pila de red del contenedor VPN. Deja de tener IP propia en `bootleague`; el gateway lo alcanza como `http://gluetun:6878` (puerto escuchado dentro del netns compartido).
 3. **Kill-switch**: `FIREWALL=on` (valor por defecto de Gluetun). Si la VPN cae, el tráfico del motor no debe salir por la interfaz doméstica.
 4. **DNS**: `DNS_UPSTREAM_RESOLVER_TYPE=dot` (DNS sobre TLS, valor por defecto de Gluetun) y `DNS_UPSTREAM_IPV6=off` para no resolver AAAA por el resolvedor interno.
-5. **`FIREWALL_INPUT_PORTS=6878`**: permite que otros contenedores en `bootlyga` (el gateway) conecten al API HTTP del motor en el namespace de Gluetun.
+5. **`FIREWALL_INPUT_PORTS=6878`**: permite que otros contenedores en `bootleague` (el gateway) conecten al API HTTP del motor en el namespace de Gluetun.
 6. **Sin `FIREWALL_OUTBOUND_SUBNETS`**: no se abre atajo a la LAN. El egress del motor queda acotado al túnel VPN (salvo lo que Gluetun permita por defecto para su propio funcionamiento).
 
 No se publica el puerto `6878` en el host: el motor sigue siendo interno a Docker.

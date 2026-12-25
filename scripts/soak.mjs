@@ -23,10 +23,10 @@ const { createApp } = await import("../packages/gateway/src/server.ts");
 
 const token = randomBytes(24).toString("hex");
 const authHeaders = { authorization: `Bearer ${token}` };
-const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-soak-"));
+const dir = await mkdtemp(path.join(tmpdir(), "bootleague-soak-"));
 const mock = await startMock();
 const config = loadConfig({
-  BOOTLYGA_TOKEN: token,
+  BOOTLEAGUE_TOKEN: token,
   ACE_BASE: mock.url,
   CATALOG_PATH: path.join(dir, "catalog.json"),
   MAX_P2P_SESSIONS: "5",

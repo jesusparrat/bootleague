@@ -10,7 +10,7 @@ import {
   type Catalog,
   type Channel,
   type Source,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 import { createCatalogStore, type CatalogStore } from "../src/catalogStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
@@ -23,7 +23,7 @@ const MISSING_UUID = "11111111-1111-4111-8111-111111111111";
 
 describe("catalogStore copia .bak y recuperación", () => {
   it("guarda .bak antes de sobrescribir y recupera el catálogo si catalog.json está corrupto", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-bak-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-bak-"));
     const catalogPath = path.join(dir, "catalog.json");
     const backupPath = `${catalogPath}.bak`;
     try {
@@ -263,7 +263,7 @@ describe("CRUD de canales y fuentes", () => {
 
 describe("salud real de fuentes con debounce y cooldown", () => {
   it("coalesce escrituras en disco, registra éxito/fallo de open() y aplica cooldown ante fallos encadenados", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-health-"));
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-health-"));
     const catalogPath = path.join(dir, "catalog.json");
     const clock = manualClock(Date.parse("2026-12-22T18:00:00.000Z"));
     const underlying = createCatalogStore(catalogPath);
@@ -303,7 +303,7 @@ describe("salud real de fuentes con debounce y cooldown", () => {
     };
 
     const config = loadConfig({
-      BOOTLYGA_TOKEN: TOKEN,
+      BOOTLEAGUE_TOKEN: TOKEN,
       ACE_BASE: "http://engine.local:6878",
       CATALOG_PATH: catalogPath,
       NODE_ENV: "test",

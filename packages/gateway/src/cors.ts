@@ -56,7 +56,7 @@ export function applyCors(req: IncomingMessage, res: ServerResponse, origins: st
     res.setHeader("vary", "Origin");
     res.setHeader("access-control-allow-headers", "Authorization, Content-Type");
     res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-    res.setHeader("access-control-expose-headers", "X-Bootlyga-Upstream-Reason");
+    res.setHeader("access-control-expose-headers", "X-BootLeague-Upstream-Reason");
     res.setHeader("access-control-max-age", "600");
   }
   if (req.method === "OPTIONS") {

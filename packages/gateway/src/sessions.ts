@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { normalizeAceId, type SessionResponse, type SessionStats } from "@bootlyga/domain";
+import { normalizeAceId, type SessionResponse, type SessionStats } from "@bootleague/domain";
 import type { Clock } from "./clock.ts";
 import type { Engine, PlaybackHandle } from "./engine.ts";
 import { HttpError } from "./errors.ts";

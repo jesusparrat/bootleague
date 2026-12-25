@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Source } from "@bootlyga/domain";
+import type { Source } from "@bootleague/domain";
 import { agendaPlaySource } from "../src/catalog-view.ts";
 
 const ACE = "a".repeat(40);

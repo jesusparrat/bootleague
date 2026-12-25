@@ -4,7 +4,7 @@ import { systemClock, type Clock } from "./clock.ts";
 const EXAMPLE_TOKENS = new Set([
   "cambia-esto-por-una-clave-larga",
   "changeme-dev-token",
-  "ci-bootlyga-token-018",
+  "ci-bootleague-token-018",
 ]);
 
 export type SecureCookieMode = "auto" | "true" | "false";
@@ -28,18 +28,18 @@ export type Config = {
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock()): Config {
-  const token = env.BOOTLYGA_TOKEN ?? "";
-  if (!token) throw new Error("BOOTLYGA_TOKEN es obligatorio.");
+  const token = env.BOOTLEAGUE_TOKEN ?? "";
+  if (!token) throw new Error("BOOTLEAGUE_TOKEN es obligatorio.");
   const nodeEnv = env.NODE_ENV ?? "development";
   if (nodeEnv === "production") {
-    if (token.length < 16) throw new Error("BOOTLYGA_TOKEN es demasiado corto para producción.");
-    if (EXAMPLE_TOKENS.has(token)) throw new Error("BOOTLYGA_TOKEN de ejemplo no vale en producción.");
+    if (token.length < 16) throw new Error("BOOTLEAGUE_TOKEN es demasiado corto para producción.");
+    if (EXAMPLE_TOKENS.has(token)) throw new Error("BOOTLEAGUE_TOKEN de ejemplo no vale en producción.");
   }
-  const corsOrigins = (env.BOOTLYGA_CORS_ORIGINS ?? "")
+  const corsOrigins = (env.BOOTLEAGUE_CORS_ORIGINS ?? "")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean);
-  if (corsOrigins.includes("*")) throw new Error("BOOTLYGA_CORS_ORIGINS no admite *.");
+  if (corsOrigins.includes("*")) throw new Error("BOOTLEAGUE_CORS_ORIGINS no admite *.");
   for (const origin of corsOrigins) {
     let parsed: URL;
     try {
@@ -60,11 +60,11 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
     ttlMs: positive(env.SESSION_TTL_MS, 120_000),
     hlsCookieTtlSec: positive(env.HLS_COOKIE_TTL_SEC, 14_400),
-    secureCookie: parseSecureCookie(env.BOOTLYGA_SECURE_COOKIE),
+    secureCookie: parseSecureCookie(env.BOOTLEAGUE_SECURE_COOKIE),
     corsOrigins,
     webRoot: env.WEB_ROOT ? env.WEB_ROOT : null,
     catalogPath: env.CATALOG_PATH ?? "data/catalog.json",
-    authDbPath: env.BOOTLYGA_AUTH_DB ?? defaultAuthDbPath(env.CATALOG_PATH ?? "data/catalog.json"),
+    authDbPath: env.BOOTLEAGUE_AUTH_DB ?? defaultAuthDbPath(env.CATALOG_PATH ?? "data/catalog.json"),
     nodeEnv,
     clock,
   };
@@ -74,7 +74,7 @@ function parseSecureCookie(value: string | undefined): SecureCookieMode {
   if (value == null || value === "") return "auto";
   const normalized = value.trim().toLowerCase();
   if (normalized === "auto" || normalized === "true" || normalized === "false") return normalized;
-  throw new Error("BOOTLYGA_SECURE_COOKIE solo admite auto, true o false.");
+  throw new Error("BOOTLEAGUE_SECURE_COOKIE solo admite auto, true o false.");
 }
 
 function positive(value: string | undefined, fallback: number): number {

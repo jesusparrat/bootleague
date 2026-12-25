@@ -19,7 +19,7 @@ build:
 	npm run build
 
 integration:
-	BOOTLYGA_TOKEN=$(BOOTLYGA_TOKEN) GATEWAY_URL=$(GATEWAY_URL) node scripts/smoke.mjs
+	BOOTLEAGUE_TOKEN=$(BOOTLEAGUE_TOKEN) GATEWAY_URL=$(GATEWAY_URL) node scripts/smoke.mjs
 
 e2e:
 	./scripts/e2e-stack.sh

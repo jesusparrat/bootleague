@@ -28,7 +28,7 @@ export function resolveSecureCookie(mode: SecureCookieMode, req: SecureCookieReq
   const forwarded = req.forwardedProto?.split(",")[0]?.trim().toLowerCase();
   return forwarded === "https";
 }
-export const HLS_COOKIE_NAME = "bootlyga_hls";
+export const HLS_COOKIE_NAME = "bootleague_hls";
 
 export type HlsCookieSigner = {
   issue(nowMs: number, ttlSec: number, deviceId: string): string;

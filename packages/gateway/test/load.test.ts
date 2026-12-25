@@ -122,7 +122,7 @@ describe("iptv-player#1", () => {
       const first = await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       assert.equal(first.status, 503);
       assert.equal(first.headers.get("retry-after"), "1");
-      assert.equal(first.headers.get("x-bootlyga-upstream-reason"), "manifest_not_ready");
+      assert.equal(first.headers.get("x-bootleague-upstream-reason"), "manifest_not_ready");
       await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       const third = await fetch(`${stack.base}${opened.body.manifestUrl}`, { headers: headers() });
       assert.equal(third.status, 200);

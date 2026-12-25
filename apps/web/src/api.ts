@@ -21,7 +21,7 @@ import type {
   UpdateChannelResponse,
   UpdateSourceRequest,
   UpdateSourceResponse,
-} from "@bootlyga/domain";
+} from "@bootleague/domain";
 
 export type { SessionResponse, SessionStatResponse, SessionTelemetry };
 
@@ -117,7 +117,7 @@ export function createApi(token: string) {
         data.error ?? "La petición ha fallado.",
         response.status,
         typeof data.code === "string" ? data.code : undefined,
-        response.headers.get("x-bootlyga-upstream-reason") ?? undefined,
+        response.headers.get("x-bootleague-upstream-reason") ?? undefined,
       );
     }
     return data as T;

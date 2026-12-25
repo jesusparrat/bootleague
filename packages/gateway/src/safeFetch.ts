@@ -136,7 +136,7 @@ export async function safeFetchText(
           url: currentUrl,
           pinned,
           headers: {
-            "user-agent": "Bootlyga-Gateway/1.0",
+            "user-agent": "BootLeague-Gateway/1.0",
             ...options.headers,
           },
           signal: controller.signal,

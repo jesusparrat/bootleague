@@ -1,4 +1,4 @@
-import type { Channel, Source } from "@bootlyga/domain";
+import type { Channel, Source } from "@bootleague/domain";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
 import { writeLastChannel } from "./continue-watching.ts";

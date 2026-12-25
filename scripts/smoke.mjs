@@ -1,6 +1,6 @@
 const base = process.env.GATEWAY_URL ?? "http://127.0.0.1:8080";
-const token = process.env.BOOTLYGA_TOKEN;
-if (!token) throw new Error("Falta BOOTLYGA_TOKEN");
+const token = process.env.BOOTLEAGUE_TOKEN;
+if (!token) throw new Error("Falta BOOTLEAGUE_TOKEN");
 
 const aceId = "0123456789abcdef0123456789abcdef01234567";
 
@@ -22,7 +22,7 @@ await waitReady();
 const page = await fetch(base);
 if (!page.ok) throw new Error(`la pwa no responde: ${page.status}`);
 const html = await page.text();
-if (!html.includes("Bootlyga")) throw new Error("la pwa no es la esperada");
+if (!html.includes("BootLeague")) throw new Error("la pwa no es la esperada");
 
 const query = await fetch(`${base}/v1/stats?token=${encodeURIComponent(token)}`, {
   headers: { authorization: `Bearer ${token}` },
@@ -36,7 +36,7 @@ const opened = await fetch(`${base}/v1/sessions`, {
 });
 if (!opened.ok) throw new Error(await opened.text());
 const setCookie = opened.headers.get("set-cookie") ?? "";
-if (!setCookie.includes("bootlyga_hls=") || !setCookie.includes("HttpOnly")) {
+if (!setCookie.includes("bootleague_hls=") || !setCookie.includes("HttpOnly")) {
   throw new Error("falta cookie HttpOnly de reproducción HLS");
 }
 const hlsCookie = setCookie.split(";")[0];

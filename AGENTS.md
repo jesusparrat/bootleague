@@ -1,6 +1,6 @@
 # Instrucciones para agentes
 
-Bootlyga es el reproductor de directos de Jesús. El motor Acestream va aparte. Este repo no es una lista de canales.
+BootLeague es el reproductor de directos de Jesús. El motor Acestream va aparte. Este repo no es una lista de canales.
 
 ## Qué no se hace
 
@@ -35,7 +35,7 @@ make check
 
 `make check` encadena: typecheck, lint, tests unitarios (`npm test`), build, integración y extremo a extremo (Playwright con la PWA contra el gateway con el motor simulado en Docker: reproducción del stream, CRUD de canales y fuentes, Agenda y barrido de accesibilidad con axe). La integración HTTP usa `scripts/smoke.mjs` antes del navegador.
 
-Los tests unitarios propios de la PWA se ejecutan con `npm test -w @bootlyga/web`. En CI (`.github/workflows/ci.yml`), además del job `check`, corre el job `resilience` con los tests de fallos de `packages/mock-engine`, el script `scripts/soak.mjs` y la validación de sintaxis de `compose.yaml` + `compose.engine.yaml`.
+Los tests unitarios propios de la PWA se ejecutan con `npm test -w @bootleague/web`. En CI (`.github/workflows/ci.yml`), además del job `check`, corre el job `resilience` con los tests de fallos de `packages/mock-engine`, el script `scripts/soak.mjs` y la validación de sintaxis de `compose.yaml` + `compose.engine.yaml`.
 
 Los tests de carga y concurrencia viven en `packages/gateway/test/load.test.ts` y hablan con el simulador en proceso. No hace falta el binario Acestream.
 
