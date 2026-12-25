@@ -3,6 +3,7 @@ dist/
 *.tsbuildinfo
 .env
 data/catalog.json
+data/auth.db*
 coverage/
 .DS_Store
 *.log

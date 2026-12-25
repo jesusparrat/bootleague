@@ -305,17 +305,17 @@ describe("proxy", () => {
       });
       assert.equal(tampered.status, 401);
 
-      await stack.clock.advance(40_000);
-      const renewedStat = await fetch(`${stack.base}/v1/sessions/${session.sessionId}/stat`, {
-        headers: headers({ "x-forwarded-proto": "https" }),
+      await stack.clock.advance(35_000);
+      const renewedManifest = await fetch(`${stack.base}${session.manifestUrl}`, {
+        headers: { cookie: cookiePair, "x-forwarded-proto": "https" },
       });
-      assert.equal(renewedStat.status, 200);
-      const renewedSetCookie = renewedStat.headers.get("set-cookie") ?? "";
+      assert.equal(renewedManifest.status, 200);
+      const renewedSetCookie = renewedManifest.headers.get("set-cookie") ?? "";
       assert.equal(renewedSetCookie.includes("bootlyga_hls="), true);
       assert.equal(renewedSetCookie.includes("Secure"), true);
       const renewedPair = renewedSetCookie.split(";")[0] ?? "";
 
-      await stack.clock.advance(25_000);
+      await stack.clock.advance(30_000);
       const expiredOld = await fetch(`${stack.base}${session.manifestUrl}`, {
         headers: { cookie: cookiePair },
       });

@@ -3,6 +3,7 @@ node_modules
 .git
 .env
 data/catalog.json
+data/auth.db*
 coverage
 *.log
 *.tsbuildinfo
