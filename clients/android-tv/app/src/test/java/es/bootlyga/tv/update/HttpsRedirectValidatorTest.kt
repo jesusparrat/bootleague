@@ -3,8 +3,12 @@ package es.bootlyga.tv.update
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
-import org.junit.Assert.assertThrows
+import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.Source
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -32,11 +36,12 @@ class HttpsRedirectValidatorTest {
     @Test
     fun cierraRespuestaSiLaCadenaEsInvalida() {
         val httpHop = responseFor("http://inseguro.test/paso", code = 302)
+        val trackingBody = TrackingCloseResponseBody("payload")
         val final = responseFor(
             url = "https://seguro.test/final",
             code = 200,
             prior = httpHop,
-            body = "payload".toResponseBody(null),
+            body = trackingBody,
         )
         try {
             HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
@@ -44,9 +49,32 @@ class HttpsRedirectValidatorTest {
         } catch (e: UpdateException) {
             assertTrue(e.message?.contains("inseguro") == true || e.message?.contains("http") == true)
         }
-        val body = requireNotNull(final.body) { "la respuesta debe incluir cuerpo" }
-        assertThrows(IllegalStateException::class.java) {
-            body.string()
+        assertTrue("la respuesta debe cerrarse ante cadena inválida", trackingBody.wasClosed)
+    }
+
+    private class TrackingCloseResponseBody(
+        payload: String,
+    ) : ResponseBody() {
+        private val buffer: Buffer = Buffer().writeUtf8(payload)
+        var wasClosed: Boolean = false
+            private set
+
+        override fun contentLength(): Long = buffer.size
+
+        override fun contentType() = null
+
+        override fun source(): BufferedSource {
+            return object : ForwardingSource(buffer) {
+                override fun close() {
+                    wasClosed = true
+                    super.close()
+                }
+            }
+        }
+
+        override fun close() {
+            wasClosed = true
+            super.close()
         }
     }
 
