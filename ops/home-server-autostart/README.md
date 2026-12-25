@@ -202,8 +202,8 @@ echo "BACKUP_DIR=${BACKUP_DIR}"
 Anota la ruta que imprime `Respaldo listo en ...`. `BACKUP_DIR` queda exportada en esta shell. Si más tarde abres otra sesión, exporta **esa carpeta exacta** (fecha y hora UTC), no una ruta solo con el día, y comprueba el contenido antes del paso 5:
 
 ```bash
-printf 'BACKUP_DIR=%s\n' "${BACKUP_DIR}"
-ls -la "${BACKUP_DIR}"
+printf 'BACKUP_DIR=%s\n' "${BACKUP_DIR:?Define BACKUP_DIR antes de comprobar el respaldo}"
+ls -la "${BACKUP_DIR:?Define BACKUP_DIR antes de comprobar el respaldo}"
 ```
 
 ### 2. Renombrar variables en `.env`
@@ -261,6 +261,8 @@ El bloque valida que `catalog.json` existe, no está vacío y es JSON válido **
 - Si falla **antes** de empezar a escribir en `/data`, intenta rearrancar `gateway`: todavía no se ha sobrescrito el volumen.
 - Si falla **después** de empezar a copiar a `/data`, **no** rearranca. El catálogo o `auth.db*` podrían quedar a medias; arrancar el proceso `node` en ese estado puede servir datos rotos o un SQLite inconsistente. El mensaje imprime el código de salida, el volumen y el comando de recuperación. El gateway se queda parado a propósito.
 - Si la copia termina bien, levanta la pila con `up -d`.
+
+En `Dockerfile`, `/data` pertenece a `node:node` y el gateway corre como `USER node`. En `node:22-alpine` ese usuario es UID/GID `1000:1000`. Si el backup se copia con `cp -a` desde ficheros `root:root` y luego solo se hace `chmod 600`, el proceso `node` no puede abrir `/data/auth.db`. Por eso, tras copiar, el bloque normaliza propietario a `1000:1000`. Antes de copiar `auth.db` borra `/data/auth.db-wal` y `/data/auth.db-shm` del volumen destino: si el backup no trae sidecars, SQLite no debe aplicar un WAL antiguo sobre el `auth.db` restaurado.
 
 ```bash
 (
@@ -333,18 +335,37 @@ El bloque valida que `catalog.json` existe, no está vacío y es JSON válido **
         exit 1
       fi
       cp -a /backup/catalog.json /data/catalog.json
+      chown 1000:1000 /data/catalog.json
+      catalog_owner="$(stat -c "%u:%g" /data/catalog.json)"
+      if [ "${catalog_owner}" != "1000:1000" ]; then
+        echo "ERROR: /data/catalog.json tiene propietario ${catalog_owner}, se esperaba 1000:1000." >&2
+        exit 1
+      fi
       if [ -f /backup/auth.db ]; then
+        rm -f /data/auth.db-wal /data/auth.db-shm
         cp -a /backup/auth.db /data/
         if [ -f /backup/auth.db-wal ]; then cp -a /backup/auth.db-wal /data/; fi
         if [ -f /backup/auth.db-shm ]; then cp -a /backup/auth.db-shm /data/; fi
         chmod 600 /data/auth.db
-        if [ -f /data/auth.db-wal ]; then chmod 600 /data/auth.db-wal; fi
-        if [ -f /data/auth.db-shm ]; then chmod 600 /data/auth.db-shm; fi
+        chown 1000:1000 /data/auth.db
+        if [ -f /data/auth.db-wal ]; then
+          chmod 600 /data/auth.db-wal
+          chown 1000:1000 /data/auth.db-wal
+        fi
+        if [ -f /data/auth.db-shm ]; then
+          chmod 600 /data/auth.db-shm
+          chown 1000:1000 /data/auth.db-shm
+        fi
         for f in /data/auth.db /data/auth.db-wal /data/auth.db-shm; do
           if [ -f "${f}" ]; then
             mode="$(stat -c "%a" "${f}")"
             if [ "${mode}" != "600" ]; then
               echo "ERROR: ${f} tiene modo ${mode}, se esperaba 600." >&2
+              exit 1
+            fi
+            owner="$(stat -c "%u:%g" "${f}")"
+            if [ "${owner}" != "1000:1000" ]; then
+              echo "ERROR: ${f} tiene propietario ${owner}, se esperaba 1000:1000." >&2
               exit 1
             fi
           fi
@@ -359,13 +380,33 @@ El bloque valida que `catalog.json` existe, no está vacío y es JSON válido **
 )
 ```
 
-Tras restaurar con `cp -a`, comprueba dentro del volumen que `auth.db*` tiene modo `600` y que no queda ilegible para el usuario `node` del contenedor:
+Tras restaurar con `cp -a`, comprueba dentro del volumen que `catalog.json` y `auth.db*` quedan legibles para el usuario `node` del contenedor y que `auth.db*` tiene modo `600`. En la salida de `alpine ls -la /data` el usuario `node` aparece como UID/GID `1000:1000` (Alpine no muestra el nombre `node`):
 
 ```bash
 docker run --rm -v bootleague_catalog:/data:ro alpine ls -la /data
 ```
 
-Si `auth.db` aparece con modo distinto de `600`, o como `root` u otro usuario distinto del que usa `node`, corrige permisos y propietario con el gateway parado antes de dar el servicio por bueno.
+Si `auth.db*` aparece con modo distinto de `600`, o si `catalog.json` o `auth.db*` no son `1000:1000`, para el gateway y repara propietario y modo antes de dar el servicio por bueno:
+
+```bash
+docker compose -f compose.yaml -f compose.engine.yaml stop gateway
+docker run --rm \
+  -v bootleague_catalog:/data \
+  alpine \
+  sh -c 'set -eu
+    if [ -f /data/catalog.json ]; then
+      chown 1000:1000 /data/catalog.json
+    fi
+    for f in /data/auth.db /data/auth.db-wal /data/auth.db-shm; do
+      if [ -f "${f}" ]; then
+        chown 1000:1000 "${f}"
+        chmod 600 "${f}"
+      fi
+    done
+    ls -la /data
+  '
+docker compose -f compose.yaml -f compose.engine.yaml start gateway
+```
 
 **Opción B:** importa el catálogo por la API con el stack arriba y **reempareja** cada dispositivo familiar como **`lector`** (códigos de 6 dígitos). No recuperas `auth.db` antiguo en SQLite.
 
