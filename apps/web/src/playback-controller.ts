@@ -175,6 +175,7 @@ export async function stopPlayback(state: AppState, ui: PlaybackUi): Promise<voi
   if (stopAttempt !== state.playbackAttemptId) return;
   resetPlaybackRound(state, false);
   state.playbackRoundAt = 0;
+  setIncidentPlaybackRound(0);
   state.activeChannelId = null;
   state.activeSourceId = null;
   state.playerState = { phase: "idle", message: "", telemetry: null };

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { Channel, Source } from "@bootleague/domain";
 import type { Api } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
-import { clearIncidents } from "../src/diagnostics.ts";
+import { clearIncidents, getIncidentPlaybackRound, setIncidentPlaybackRound } from "../src/diagnostics.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 import {
   handlePlayerState,
@@ -151,6 +151,68 @@ describe("stopPlayback y carreras con stop() lento", () => {
     await stopPlayback(state, ui);
     assert.equal(state.playerState.phase, "idle");
     assert.equal(state.activeChannelId, null);
+  });
+
+  it("stopPlayback reinicia la ronda de incidentes a 0", async () => {
+    clearIncidents();
+    const ace = makeSource("ffffffff-ffff-4fff-8fff-ffffffffffff", "f");
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [ace], events: [] };
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => undefined,
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, ace);
+    assert.ok(state.playbackRoundAt > 0);
+    assert.equal(getIncidentPlaybackRound(), state.playbackRoundAt);
+
+    await stopPlayback(state, ui);
+    assert.equal(state.playbackRoundAt, 0);
+    assert.equal(getIncidentPlaybackRound(), 0);
+    assert.equal(state.playerState.phase, "idle");
+  });
+
+  it("un stop lento no pone a 0 la ronda de un play posterior", async () => {
+    clearIncidents();
+    setIncidentPlaybackRound(0);
+    const ace = makeSource("99999999-9999-4999-8999-999999999999", "a");
+    let releaseStop: (() => void) | null = null;
+    const stopPromise = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [ace], events: [] };
+    state.player = {
+      play: async () => undefined,
+      resume: async () => undefined,
+      stop: async () => {
+        await stopPromise;
+      },
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, ace);
+    const firstRound = getIncidentPlaybackRound();
+    assert.ok(firstRound > 0);
+
+    const stopTask = stopPlayback(state, ui);
+    await playSource(state, ui, CHANNEL, ace);
+    const nextRound = getIncidentPlaybackRound();
+    assert.ok(nextRound > firstRound);
+
+    releaseStop?.();
+    await stopTask;
+
+    assert.equal(state.activeChannelId, CHANNEL.id);
+    assert.equal(getIncidentPlaybackRound(), nextRound);
+    assert.equal(state.playbackRoundAt, nextRound);
   });
 });
 
