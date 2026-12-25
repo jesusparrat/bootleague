@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { manualClock } from "../src/clock.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
 import { HttpError } from "../src/errors.ts";
-import { createSessions } from "../src/sessions.ts";
+import { createSessions, STOP_RETRY_DELAYS_MS } from "../src/sessions.ts";
 import { ace, headers, openSession, startStack, stats } from "./stack.ts";
 
 describe("iptv-player#1", () => {
@@ -282,14 +282,15 @@ describe("concurrencia H2 en sessions", () => {
     }
   });
 
-  it("fallo de engine.stop() no secuestra el slot ni reañade el espectador", async () => {
+  it("fallo de engine.stop() no reañade el espectador y retiene la plaza hasta reconciliar", async () => {
     const clock = manualClock(1_000_000);
+    let stopShouldFail = true;
     const engine: Engine = {
       async open(aceId) {
         return makeHandle(aceId);
       },
       async stop() {
-        throw new HttpError(502, "El motor ha fallado al parar.");
+        if (stopShouldFail) throw new HttpError(502, "El motor ha fallado al parar.");
       },
       async stat() {
         return { ok: false, reason: "no_stat_url" };
@@ -312,7 +313,6 @@ describe("concurrencia H2 en sessions", () => {
     try {
       const first = await sessions.open(ace("a"));
       await sessions.release(first.sessionId, first.playbackId);
-      assert.equal(sessions.stats().activeSessions, 0);
       assert.equal(sessions.touch(first.sessionId), null);
 
       await assert.rejects(
@@ -320,6 +320,15 @@ describe("concurrencia H2 en sessions", () => {
         (error: unknown) => error instanceof HttpError && error.status === 404,
       );
 
+      await assert.rejects(
+        () => sessions.open(ace("b")),
+        (error: unknown) =>
+          error instanceof HttpError && error.status === 503 && error.code === "p2p_capacity",
+      );
+      assert.equal(sessions.stats().activeSessions, 1);
+
+      stopShouldFail = false;
+      await clock.advance(STOP_RETRY_DELAYS_MS[0]);
       const next = await sessions.open(ace("b"));
       assert.ok(next.sessionId);
       assert.equal(sessions.stats().activeSessions, 1);

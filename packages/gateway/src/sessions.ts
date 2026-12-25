@@ -8,6 +8,10 @@ import { log } from "./log.ts";
 export const MAX_ALLOWED_PLAYLISTS = 16;
 export const MAX_ALLOWED_SEGMENTS = 256;
 
+export const STOP_RETRY_DELAYS_MS = [100, 200, 400, 800] as const;
+export const STOP_RETRY_LIMIT = 4;
+export const STOP_DRAIN_TTL_MS = 5_000;
+
 export type PublicSession = SessionResponse;
 export type { SessionStats };
 
@@ -69,6 +73,14 @@ export type SessionManager = {
 
 export const DEFAULT_VIEWER_GRACE_MS = 45_000;
 
+type Drain = {
+  session: LiveSession;
+  attempts: number;
+  startedAt: number;
+  timer: { cancel(): void } | null;
+  inflight: Promise<void> | null;
+};
+
 export function createSessions(opts: {
   engine: Engine;
   clock: Clock;
@@ -85,7 +97,10 @@ export function createSessions(opts: {
   const opening = new Set<string>();
   const inflight = new Map<string, Promise<void>>();
   const evicting = new Set<string>();
+  const draining = new Map<string, Drain>();
   const evictionWaiters: Array<() => void> = [];
+  const reconcileInflight = new Set<Promise<void>>();
+  const recheckTimers = new Set<ReturnType<typeof setImmediate>>();
   let capacityTail: Promise<void> = Promise.resolve();
   let nextOrder = 1;
   let disposed = false;
@@ -108,7 +123,7 @@ export function createSessions(opts: {
   }
 
   function occupied(): number {
-    return byAce.size + opening.size;
+    return byAce.size + opening.size + draining.size;
   }
 
   function notifyEvictionWaiters() {
@@ -119,6 +134,25 @@ export function createSessions(opts: {
   function waitForEviction(): Promise<void> {
     return new Promise((resolve) => {
       evictionWaiters.push(resolve);
+    });
+  }
+
+  function recheckAfterBusyEviction(): Promise<void> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      evictionWaiters.push(done);
+      const handle = setImmediate(() => {
+        recheckTimers.delete(handle);
+        const index = evictionWaiters.indexOf(done);
+        if (index >= 0) evictionWaiters.splice(index, 1);
+        done();
+      });
+      recheckTimers.add(handle);
     });
   }
 
@@ -140,23 +174,111 @@ export function createSessions(opts: {
     );
   }
 
-  async function halt(session: LiveSession): Promise<void> {
-    if (session.state === "stopping") return;
+  function cancelDrainTimer(drain: Drain) {
+    drain.timer?.cancel();
+    drain.timer = null;
+  }
+
+  function releaseDrain(aceId: string) {
+    const drain = draining.get(aceId);
+    if (!drain) return;
+    cancelDrainTimer(drain);
+    draining.delete(aceId);
+  }
+
+  async function stopEngine(session: LiveSession): Promise<boolean> {
+    try {
+      await opts.engine.stop(session.handle);
+      log("info", "sesión parada", { ace: session.aceId.slice(0, 6) });
+      return true;
+    } catch (error) {
+      log("warn", "no se pudo parar sesión en el motor", {
+        ace: session.aceId.slice(0, 6),
+        message: error instanceof Error ? error.message : "error",
+      });
+      return false;
+    }
+  }
+
+  function drainExpired(drain: Drain): boolean {
+    return drain.attempts >= STOP_RETRY_LIMIT || opts.clock.now() - drain.startedAt >= STOP_DRAIN_TTL_MS;
+  }
+
+  function finishDrain(aceId: string, reason: "stopped" | "gave-up") {
+    const drain = draining.get(aceId);
+    if (!drain) return;
+    if (reason === "gave-up") {
+      log("warn", "se libera la plaza tras agotar reintentos de parada", {
+        ace: aceId.slice(0, 6),
+        attempts: drain.attempts,
+      });
+    }
+    releaseDrain(aceId);
+    notifyEvictionWaiters();
+  }
+
+  function scheduleReconcile(aceId: string) {
+    const drain = draining.get(aceId);
+    if (!drain || disposed) return;
+    cancelDrainTimer(drain);
+    if (drainExpired(drain)) {
+      finishDrain(aceId, "gave-up");
+      return;
+    }
+    const delayIndex = Math.min(Math.max(drain.attempts - 1, 0), STOP_RETRY_DELAYS_MS.length - 1);
+    const delay = STOP_RETRY_DELAYS_MS[delayIndex] ?? STOP_RETRY_DELAYS_MS[0];
+    drain.timer = opts.clock.schedule(() => reconcile(aceId), delay);
+  }
+
+  async function reconcile(aceId: string): Promise<void> {
+    const drain = draining.get(aceId);
+    if (!drain || disposed) return;
+    drain.timer = null;
+    const run = (async () => {
+      drain.attempts += 1;
+      const stopped = await stopEngine(drain.session);
+      if (disposed) return;
+      if (!draining.has(aceId)) return;
+      if (stopped) {
+        finishDrain(aceId, "stopped");
+        log("info", "parada reconciliada", { ace: aceId.slice(0, 6) });
+        return;
+      }
+      scheduleReconcile(aceId);
+    })();
+    drain.inflight = run;
+    reconcileInflight.add(run);
+    try {
+      await run;
+    } finally {
+      if (drain.inflight === run) drain.inflight = null;
+      reconcileInflight.delete(run);
+    }
+  }
+
+  async function halt(session: LiveSession): Promise<boolean> {
+    if (session.state === "stopping") return !draining.has(session.aceId);
     session.state = "stopping";
     session.timer?.cancel();
     session.timer = null;
     session.controller.abort();
     byAce.delete(session.aceId);
     bySession.delete(session.sessionId);
-    try {
-      await opts.engine.stop(session.handle);
-      log("info", "sesión parada", { ace: session.aceId.slice(0, 6) });
-    } catch (error) {
-      log("warn", "no se pudo parar sesión en el motor", {
-        ace: session.aceId.slice(0, 6),
-        message: error instanceof Error ? error.message : "error",
-      });
+    const drain: Drain = {
+      session,
+      attempts: 1,
+      startedAt: opts.clock.now(),
+      timer: null,
+      inflight: null,
+    };
+    draining.set(session.aceId, drain);
+    const stopped = await stopEngine(session);
+    if (stopped) {
+      releaseDrain(session.aceId);
+      return true;
     }
+    if (!disposed) scheduleReconcile(session.aceId);
+    return false;
   }
 
   async function expire(sessionId: string, aceId: string): Promise<void> {
@@ -166,6 +288,7 @@ export function createSessions(opts: {
       if (session.viewers.size === 0) return;
       if (opts.clock.now() < session.expiresAt) return;
       await halt(session);
+      notifyEvictionWaiters();
       log("info", "ttl cumplido", { ace: aceId.slice(0, 6) });
     });
   }
@@ -177,6 +300,7 @@ export function createSessions(opts: {
       if (session.viewers.size > 0) return;
       if (opts.clock.now() < session.expiresAt) return;
       await halt(session);
+      notifyEvictionWaiters();
       log("info", "gracia de fan-out cumplida", { ace: aceId.slice(0, 6) });
     });
   }
@@ -195,15 +319,13 @@ export function createSessions(opts: {
     return view(existing, playbackId);
   }
 
-  function oldestGrace(exceptAceId: string, skipped: Set<string>): LiveSession | null {
+  function oldestGrace(exceptAceId: string): LiveSession | null {
     let best: LiveSession | null = null;
     for (const session of byAce.values()) {
       if (session.aceId === exceptAceId) continue;
       if (session.state === "stopping") continue;
       if (session.viewers.size > 0) continue;
-      if (opening.has(session.aceId)) continue;
       if (evicting.has(session.sessionId)) continue;
-      if (skipped.has(session.sessionId)) continue;
       if (!bySession.has(session.sessionId)) continue;
       if (
         !best ||
@@ -216,26 +338,45 @@ export function createSessions(opts: {
     return best;
   }
 
-  async function evictGrace(victim: LiveSession): Promise<void> {
-    try {
-      await withAceLock(victim.aceId, async () => {
-        const current = bySession.get(victim.sessionId);
-        if (!current || current.sessionId !== victim.sessionId) return;
-        if (!byAce.has(current.aceId)) return;
-        if (current.state === "stopping") return;
-        if (current.viewers.size > 0) return;
-        if (opening.has(current.aceId)) return;
-        await halt(current);
+  async function evictGrace(victim: LiveSession): Promise<boolean> {
+    let freed = false;
+    await withAceLock(victim.aceId, async () => {
+      const current = bySession.get(victim.sessionId);
+      if (!current || current.sessionId !== victim.sessionId) {
+        freed = !draining.has(victim.aceId) && !byAce.has(victim.aceId);
+        return;
+      }
+      if (!byAce.has(current.aceId)) {
+        freed = !draining.has(current.aceId);
+        return;
+      }
+      if (current.state === "stopping") {
+        freed = !draining.has(current.aceId);
+        return;
+      }
+      if (current.viewers.size > 0) return;
+      freed = await halt(current);
+      if (freed) {
         log("info", "sesión en gracia desalojada", { ace: current.aceId.slice(0, 6) });
-      });
-    } finally {
-      evicting.delete(victim.sessionId);
-      notifyEvictionWaiters();
+      }
+    });
+    return freed;
+  }
+
+  function tryReserve(id: string): boolean {
+    if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+    const existing = byAce.get(id);
+    if (existing && existing.state === "active") return false;
+    if (opening.has(id)) return false;
+    if (draining.has(id)) return false;
+    if (occupied() < opts.maxSessions) {
+      opening.add(id);
+      return true;
     }
+    return false;
   }
 
   async function reserveSlot(id: string): Promise<boolean> {
-    const skipped = new Set<string>();
     const maxAttempts = opts.maxSessions * 4 + 8;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
@@ -251,11 +392,12 @@ export function createSessions(opts: {
         const existing = byAce.get(id);
         if (existing && existing.state === "active") return { kind: "retry" };
         if (opening.has(id)) return { kind: "retry" };
+        if (draining.has(id)) return { kind: "wait", pending: waitForEviction() };
         if (occupied() < opts.maxSessions) {
           opening.add(id);
           return { kind: "reserved" };
         }
-        const victim = oldestGrace(id, skipped);
+        const victim = oldestGrace(id);
         if (victim) {
           evicting.add(victim.sessionId);
           return { kind: "evict", victim };
@@ -273,8 +415,25 @@ export function createSessions(opts: {
         await decision.pending;
         continue;
       }
-      skipped.add(decision.victim.sessionId);
-      await evictGrace(decision.victim);
+
+      let reserved = false;
+      let busy = false;
+      try {
+        const freed = await evictGrace(decision.victim);
+        if (freed) {
+          reserved = await withCapacityLock(() => tryReserve(id));
+        } else {
+          const live = byAce.get(decision.victim.aceId);
+          busy = Boolean(live && live.state === "active");
+        }
+      } finally {
+        evicting.delete(decision.victim.sessionId);
+        notifyEvictionWaiters();
+      }
+      if (busy) await recheckAfterBusyEviction();
+      if (reserved) return true;
+      const existing = byAce.get(id);
+      if (existing && existing.state === "active") return false;
     }
     throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
   }
@@ -385,6 +544,22 @@ export function createSessions(opts: {
     throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
   }
 
+  function statsSessions() {
+    const live = [...byAce.values()].map((session) => ({
+      aceId: session.aceId.slice(0, 6),
+      sessionId: session.sessionId,
+      viewers: session.viewers.size,
+      expiresIn: Math.max(0, Math.round((session.expiresAt - opts.clock.now()) / 1000)),
+    }));
+    const held = [...draining.values()].map((drain) => ({
+      aceId: drain.session.aceId.slice(0, 6),
+      sessionId: drain.session.sessionId,
+      viewers: 0,
+      expiresIn: 0,
+    }));
+    return [...live, ...held];
+  }
+
   return {
     open(aceId) {
       const id = normalizeAceId(aceId);
@@ -407,8 +582,10 @@ export function createSessions(opts: {
         if (session.viewers.size === 0) {
           if (viewerGraceMs <= 0) {
             await halt(session);
+            notifyEvictionWaiters();
           } else {
             armViewerGrace(session);
+            notifyEvictionWaiters();
           }
           return;
         }
@@ -423,6 +600,7 @@ export function createSessions(opts: {
         const session = bySession.get(sessionId);
         if (!session || session.state === "stopping") return;
         await halt(session);
+        notifyEvictionWaiters();
       });
     },
 
@@ -441,36 +619,40 @@ export function createSessions(opts: {
 
     stats() {
       return {
-        activeSessions: byAce.size,
+        activeSessions: byAce.size + draining.size,
         maxP2PSessions: opts.maxSessions,
         maxViewersPerSession: opts.maxViewers,
-        sessions: [...byAce.values()].map((session) => ({
-          aceId: session.aceId.slice(0, 6),
-          sessionId: session.sessionId,
-          viewers: session.viewers.size,
-          expiresIn: Math.max(0, Math.round((session.expiresAt - opts.clock.now()) / 1000)),
-        })),
+        sessions: statsSessions(),
       };
     },
 
     async dispose() {
       disposed = true;
       notifyEvictionWaiters();
+      for (const handle of recheckTimers) clearImmediate(handle);
+      recheckTimers.clear();
+      for (const drain of draining.values()) cancelDrainTimer(drain);
       const pending = [...aceLocks.values()];
       if (pending.length > 0) {
         await Promise.allSettled(pending);
       }
+      if (reconcileInflight.size > 0) {
+        await Promise.allSettled([...reconcileInflight]);
+      }
       const active = [...byAce.values()];
+      const held = [...draining.values()].map((drain) => drain.session);
       byAce.clear();
       bySession.clear();
-      for (const session of active) {
+      for (const drain of draining.values()) cancelDrainTimer(drain);
+      draining.clear();
+      for (const session of [...active, ...held]) {
         session.state = "stopping";
         session.timer?.cancel();
         session.timer = null;
         session.controller.abort();
       }
       await Promise.allSettled(
-        active.map(async (session) => {
+        [...active, ...held].map(async (session) => {
           try {
             await opts.engine.stop(session.handle);
             log("info", "sesión parada al cerrar", { ace: session.aceId.slice(0, 6) });
