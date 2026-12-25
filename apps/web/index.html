@@ -27,6 +27,7 @@
 
     <main>
       <p id="boot" class="boot">Abriendo la mesa.</p>
+      <p id="pair-landing-notice" class="form-note pair-landing-notice" role="status" hidden></p>
 
       <section id="gate-panel" class="gate-panel" aria-labelledby="gate-title" hidden>
         <h1 id="gate-title">Entrar a BootLeague</h1>
@@ -299,11 +300,14 @@
         <button type="button" id="pair-close" class="btn-outline">Cerrar</button>
       </div>
       <div class="settings-body">
-        <p class="session-note">Escribe este código en la pantalla de acceso del otro dispositivo.</p>
+        <p class="session-note">Escribe este código, abre el enlace o apunta la cámara al QR en el otro dispositivo.</p>
         <p id="pair-code" class="pair-code" aria-live="polite"></p>
+        <div id="pair-qr" class="pair-qr" hidden></div>
+        <p id="pair-link" class="pair-link"></p>
         <p id="pair-countdown" class="form-note" role="timer"></p>
         <div class="pair-actions">
           <button type="button" id="pair-copy" class="btn-solid">Copiar código</button>
+          <button type="button" id="pair-copy-link" class="btn-outline" disabled>Copiar enlace</button>
           <button type="button" id="pair-renew" class="btn-outline" hidden>Generar otro</button>
         </div>
         <p id="pair-status" class="form-note" role="status"></p>

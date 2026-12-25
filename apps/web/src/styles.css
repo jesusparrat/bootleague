@@ -1529,6 +1529,44 @@ label.check {
   flex-wrap: wrap;
 }
 
+.pair-qr {
+  display: grid;
+  justify-items: center;
+  padding: 12px;
+  background: #ffffff;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.pair-qr[hidden] { display: none; }
+
+.pair-qr svg {
+  display: block;
+  width: min(220px, 100%);
+  height: auto;
+  background: #ffffff;
+}
+
+.pair-link {
+  margin: 0;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-all;
+  color: var(--ink-2);
+}
+
+.pair-landing-notice {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface-tint);
+  color: var(--ink);
+}
+
+.pair-landing-notice[hidden] { display: none; }
+
 .agenda-add-wrap { margin: 12px 0 0; }
 
 .link-quiet {
