@@ -47,6 +47,7 @@ export type LiveSession = {
   viewers: Set<string>;
   handle: PlaybackHandle;
   expiresAt: number;
+  order: number;
   timer: { cancel(): void } | null;
   controller: AbortController;
   allowedPlaylists: BoundedSet;
@@ -82,6 +83,11 @@ export function createSessions(opts: {
   const bySession = new Map<string, LiveSession>();
   const aceLocks = new Map<string, Promise<void>>();
   const opening = new Set<string>();
+  const inflight = new Map<string, Promise<void>>();
+  const evicting = new Set<string>();
+  const evictionWaiters: Array<() => void> = [];
+  let capacityTail: Promise<void> = Promise.resolve();
+  let nextOrder = 1;
   let disposed = false;
 
   function withAceLock<T>(aceId: string, fn: () => Promise<T>): Promise<T> {
@@ -93,6 +99,27 @@ export function createSessions(opts: {
       if (aceLocks.get(aceId) === settled) aceLocks.delete(aceId);
     });
     return run;
+  }
+
+  function withCapacityLock<T>(fn: () => T): Promise<T> {
+    const run = capacityTail.then(fn, fn);
+    capacityTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  function occupied(): number {
+    return byAce.size + opening.size;
+  }
+
+  function notifyEvictionWaiters() {
+    const waiters = evictionWaiters.splice(0, evictionWaiters.length);
+    for (const waiter of waiters) waiter();
+  }
+
+  function waitForEviction(): Promise<void> {
+    return new Promise((resolve) => {
+      evictionWaiters.push(resolve);
+    });
   }
 
   function arm(session: LiveSession) {
@@ -154,71 +181,216 @@ export function createSessions(opts: {
     });
   }
 
+  function attachViewer(id: string): PublicSession | null {
+    if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+    const existing = byAce.get(id);
+    if (!existing || existing.state !== "active") return null;
+    if (existing.viewers.size >= opts.maxViewers) {
+      throw new HttpError(429, "Demasiados espectadores en este canal.", "viewers_capacity");
+    }
+    const playbackId = randomUUID();
+    existing.viewers.add(playbackId);
+    arm(existing);
+    log("info", "fan-out", { ace: id.slice(0, 6), viewers: existing.viewers.size });
+    return view(existing, playbackId);
+  }
+
+  function oldestGrace(exceptAceId: string, skipped: Set<string>): LiveSession | null {
+    let best: LiveSession | null = null;
+    for (const session of byAce.values()) {
+      if (session.aceId === exceptAceId) continue;
+      if (session.state === "stopping") continue;
+      if (session.viewers.size > 0) continue;
+      if (opening.has(session.aceId)) continue;
+      if (evicting.has(session.sessionId)) continue;
+      if (skipped.has(session.sessionId)) continue;
+      if (!bySession.has(session.sessionId)) continue;
+      if (
+        !best ||
+        session.expiresAt < best.expiresAt ||
+        (session.expiresAt === best.expiresAt && session.order < best.order)
+      ) {
+        best = session;
+      }
+    }
+    return best;
+  }
+
+  async function evictGrace(victim: LiveSession): Promise<void> {
+    try {
+      await withAceLock(victim.aceId, async () => {
+        const current = bySession.get(victim.sessionId);
+        if (!current || current.sessionId !== victim.sessionId) return;
+        if (!byAce.has(current.aceId)) return;
+        if (current.state === "stopping") return;
+        if (current.viewers.size > 0) return;
+        if (opening.has(current.aceId)) return;
+        await halt(current);
+        log("info", "sesión en gracia desalojada", { ace: current.aceId.slice(0, 6) });
+      });
+    } finally {
+      evicting.delete(victim.sessionId);
+      notifyEvictionWaiters();
+    }
+  }
+
+  async function reserveSlot(id: string): Promise<boolean> {
+    const skipped = new Set<string>();
+    const maxAttempts = opts.maxSessions * 4 + 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+      type Decision =
+        | { kind: "reserved" }
+        | { kind: "retry" }
+        | { kind: "wait"; pending: Promise<void> }
+        | { kind: "evict"; victim: LiveSession }
+        | { kind: "full" };
+
+      const decision = await withCapacityLock((): Decision => {
+        if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+        const existing = byAce.get(id);
+        if (existing && existing.state === "active") return { kind: "retry" };
+        if (opening.has(id)) return { kind: "retry" };
+        if (occupied() < opts.maxSessions) {
+          opening.add(id);
+          return { kind: "reserved" };
+        }
+        const victim = oldestGrace(id, skipped);
+        if (victim) {
+          evicting.add(victim.sessionId);
+          return { kind: "evict", victim };
+        }
+        if (evicting.size > 0) return { kind: "wait", pending: waitForEviction() };
+        return { kind: "full" };
+      });
+
+      if (decision.kind === "reserved") return true;
+      if (decision.kind === "retry") return false;
+      if (decision.kind === "full") {
+        throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
+      }
+      if (decision.kind === "wait") {
+        await decision.pending;
+        continue;
+      }
+      skipped.add(decision.victim.sessionId);
+      await evictGrace(decision.victim);
+    }
+    throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
+  }
+
+  async function startReservedSession(id: string): Promise<PublicSession> {
+    return withAceLock(id, async () => {
+      if (disposed) {
+        opening.delete(id);
+        throw new HttpError(503, "El gateway se está cerrando.");
+      }
+      try {
+        const attached = attachViewer(id);
+        if (attached) {
+          opening.delete(id);
+          return attached;
+        }
+      } catch (error) {
+        opening.delete(id);
+        throw error;
+      }
+
+      let handle: PlaybackHandle;
+      try {
+        handle = await opts.engine.open(id);
+      } catch (error) {
+        opening.delete(id);
+        opts.onOpenResult?.(id, false);
+        throw error;
+      }
+      if (disposed) {
+        opening.delete(id);
+        await opts.engine.stop(handle).catch(() => undefined);
+        throw new HttpError(503, "El gateway se está cerrando.");
+      }
+      const playbackId = randomUUID();
+      const allowedPlaylists = createBoundedSet(MAX_ALLOWED_PLAYLISTS);
+      const allowedSegments = createBoundedSet(MAX_ALLOWED_SEGMENTS);
+      const session: LiveSession = {
+        aceId: id,
+        sessionId: randomUUID(),
+        state: "active",
+        viewers: new Set([playbackId]),
+        handle,
+        expiresAt: 0,
+        order: nextOrder,
+        timer: null,
+        controller: new AbortController(),
+        allowedPlaylists,
+        allowedSegments,
+        allowPlaylists(paths) {
+          for (const item of paths) allowedPlaylists.add(item);
+        },
+        allowSegments(paths) {
+          for (const item of paths) allowedSegments.add(item);
+        },
+        isMediaAllowed(mediaPath) {
+          return allowedPlaylists.has(mediaPath) || allowedSegments.has(mediaPath);
+        },
+      };
+      nextOrder += 1;
+      byAce.set(id, session);
+      bySession.set(session.sessionId, session);
+      opening.delete(id);
+      arm(session);
+      log("info", "sesión abierta", { ace: id.slice(0, 6), viewers: 1 });
+      return view(session, playbackId);
+    });
+  }
+
+  async function openSession(id: string): Promise<PublicSession> {
+    const maxAttempts = opts.maxSessions * 4 + 8;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+
+      type Gate =
+        | { kind: "reused"; session: PublicSession }
+        | { kind: "wait"; pending: Promise<void> }
+        | { kind: "claimed"; finish: () => void };
+
+      const gate = await withAceLock(id, async (): Promise<Gate> => {
+        const reused = attachViewer(id);
+        if (reused) return { kind: "reused", session: reused };
+        const pending = inflight.get(id);
+        if (pending) return { kind: "wait", pending };
+        let finish!: () => void;
+        const flight = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        inflight.set(id, flight);
+        return { kind: "claimed", finish };
+      });
+
+      if (gate.kind === "reused") return gate.session;
+      if (gate.kind === "wait") {
+        await gate.pending;
+        continue;
+      }
+
+      try {
+        const reserved = await reserveSlot(id);
+        if (!reserved) continue;
+        return await startReservedSession(id);
+      } finally {
+        inflight.delete(id);
+        gate.finish();
+      }
+    }
+    throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
+  }
+
   return {
     open(aceId) {
       const id = normalizeAceId(aceId);
       if (!id) throw new HttpError(400, "El identificador tiene que ser 40 caracteres hexadecimales.");
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
-      return withAceLock(id, async () => {
-        if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
-        const existing = byAce.get(id);
-        if (existing && existing.state === "active") {
-          if (existing.viewers.size >= opts.maxViewers) {
-            throw new HttpError(429, "Demasiados espectadores en este canal.", "viewers_capacity");
-          }
-          const playbackId = randomUUID();
-          existing.viewers.add(playbackId);
-          arm(existing);
-          log("info", "fan-out", { ace: id.slice(0, 6), viewers: existing.viewers.size });
-          return view(existing, playbackId);
-        }
-        if (byAce.size + opening.size >= opts.maxSessions) {
-          throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
-        }
-        opening.add(id);
-        let handle: PlaybackHandle;
-        try {
-          handle = await opts.engine.open(id);
-        } catch (error) {
-          opts.onOpenResult?.(id, false);
-          throw error;
-        } finally {
-          opening.delete(id);
-        }
-        if (disposed) {
-          await opts.engine.stop(handle).catch(() => undefined);
-          throw new HttpError(503, "El gateway se está cerrando.");
-        }
-        const playbackId = randomUUID();
-        const allowedPlaylists = createBoundedSet(MAX_ALLOWED_PLAYLISTS);
-        const allowedSegments = createBoundedSet(MAX_ALLOWED_SEGMENTS);
-        const session: LiveSession = {
-          aceId: id,
-          sessionId: randomUUID(),
-          state: "active",
-          viewers: new Set([playbackId]),
-          handle,
-          expiresAt: 0,
-          timer: null,
-          controller: new AbortController(),
-          allowedPlaylists,
-          allowedSegments,
-          allowPlaylists(paths) {
-            for (const item of paths) allowedPlaylists.add(item);
-          },
-          allowSegments(paths) {
-            for (const item of paths) allowedSegments.add(item);
-          },
-          isMediaAllowed(mediaPath) {
-            return allowedPlaylists.has(mediaPath) || allowedSegments.has(mediaPath);
-          },
-        };
-        byAce.set(id, session);
-        bySession.set(session.sessionId, session);
-        arm(session);
-        log("info", "sesión abierta", { ace: id.slice(0, 6), viewers: 1 });
-        return view(session, playbackId);
-      });
+      return openSession(id);
     },
 
     release(sessionId, playbackId) {
@@ -283,6 +455,7 @@ export function createSessions(opts: {
 
     async dispose() {
       disposed = true;
+      notifyEvictionWaiters();
       const pending = [...aceLocks.values()];
       if (pending.length > 0) {
         await Promise.allSettled(pending);
