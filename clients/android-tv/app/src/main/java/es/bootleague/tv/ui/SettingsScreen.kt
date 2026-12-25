@@ -50,11 +50,15 @@ fun SettingsScreen(
     var tokenVisible by remember { mutableStateOf(false) }
     val updateButtonFocus = remember { FocusRequester() }
 
-    LaunchedEffect(updateState) {
+    // Solo la clase de estado: un tick de porcentaje en Downloading no debe
+    // volver a pedir foco si el usuario se ha movido con el D-pad.
+    LaunchedEffect(updateState::class) {
         when (updateState) {
+            is UpdateUiState.Available,
             is UpdateUiState.UpToDate,
             is UpdateUiState.Error,
             is UpdateUiState.Downloading,
+            is UpdateUiState.Ready,
             -> runCatching { updateButtonFocus.requestFocus() }
             else -> Unit
         }
