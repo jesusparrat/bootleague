@@ -242,7 +242,7 @@ export function createSessions(opts: {
         maxP2PSessions: opts.maxSessions,
         maxViewersPerSession: opts.maxViewers,
         sessions: [...byAce.values()].map((session) => ({
-          aceId: session.aceId,
+          aceId: session.aceId.slice(0, 6),
           sessionId: session.sessionId,
           viewers: session.viewers.size,
           expiresIn: Math.max(0, Math.round((session.expiresAt - opts.clock.now()) / 1000)),

@@ -55,7 +55,8 @@ describe("emparejamiento de 6 dígitos", () => {
       error: "pairing_invalid_or_expired",
     });
 
-    // Rate-limit ante intentos fallidos repetidos.
+    // Rate-limit ante intentos fallidos repetidos (ventana global y por IP renovada).
+    void clock.advance(60_000);
     const ip = "10.0.0.9";
     assert.deepEqual(pairing.redeem("999999", ip), { ok: false, status: 401, error: "pairing_invalid_or_expired" });
     assert.deepEqual(pairing.redeem("888888", ip), { ok: false, status: 401, error: "pairing_invalid_or_expired" });
@@ -66,6 +67,32 @@ describe("emparejamiento de 6 dígitos", () => {
     void clock.advance(60_000);
     const fresh = pairing.issue();
     assert.deepEqual(pairing.redeem(fresh.code, ip), { ok: true, token: TOKEN });
+  });
+
+  it("rate-limit global: no se elude cambiando clientKey", () => {
+    const clock = manualClock(Date.parse("2026-12-22T21:00:00.000Z"));
+    const pairing = createPairingManager({
+      token: TOKEN,
+      clock,
+      maxFailures: 2,
+      rateWindowMs: 60_000,
+    });
+
+    assert.deepEqual(pairing.redeem("111111", "10.0.0.1"), {
+      ok: false,
+      status: 401,
+      error: "pairing_invalid_or_expired",
+    });
+    assert.deepEqual(pairing.redeem("222222", "10.0.0.2"), {
+      ok: false,
+      status: 401,
+      error: "pairing_invalid_or_expired",
+    });
+    assert.deepEqual(pairing.redeem("333333", "10.0.0.3"), {
+      ok: false,
+      status: 429,
+      error: "too_many_attempts",
+    });
   });
 
   it("HTTP: POST /v1/pairing exige Bearer y no loguea el token; POST /v1/pairing/redeem canjea sin Bearer", async () => {

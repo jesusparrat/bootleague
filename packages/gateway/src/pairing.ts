@@ -8,6 +8,8 @@ export const DEFAULT_PAIRING_MAX_FAILURES = 5;
 export const DEFAULT_PAIRING_RATE_WINDOW_MS = 60_000;
 
 const CODE_RE = /^\d{6}$/;
+/** Límite de fallos compartido; no depende de IP ni cabeceras reenviadas. */
+export const PAIRING_GLOBAL_RATE_KEY = "\0global";
 
 export type PairingIssueResult = {
   code: string;
@@ -111,7 +113,7 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       const now = opts.clock.now();
       prune(now);
       const key = clientKey || "unknown";
-      if (isRateLimited(key, now)) {
+      if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
         return { ok: false, status: 429, error: "too_many_attempts" };
       }
       if (typeof rawCode !== "string" || !CODE_RE.test(rawCode)) {
@@ -128,8 +130,9 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       }
 
       if (!matchedCode) {
-        const exceeded = recordFailure(key, now);
-        if (exceeded) {
+        const exceededPerClient = recordFailure(key, now);
+        const exceededGlobal = recordFailure(PAIRING_GLOBAL_RATE_KEY, now);
+        if (exceededPerClient || exceededGlobal) {
           return { ok: false, status: 429, error: "too_many_attempts" };
         }
         return { ok: false, status: 401, error: "pairing_invalid_or_expired" };
@@ -137,6 +140,7 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
 
       active.delete(matchedCode);
       attempts.delete(key);
+      attempts.delete(PAIRING_GLOBAL_RATE_KEY);
       return { ok: true, token: opts.token };
     },
 
