@@ -5,6 +5,10 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 import type { AgendaEvent } from "@bootleague/domain";
+import type { Api } from "../src/api.ts";
+import type { AppState } from "../src/app-state.ts";
+import type { SessionRole } from "../src/session-role.ts";
+
 const testDir = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(testDir, "../index.html"), "utf8");
 
@@ -16,9 +20,31 @@ type DomGlobals = {
   HTMLDetailsElement: typeof HTMLDetailsElement;
   HTMLFormElement: typeof HTMLFormElement;
   customElements: CustomElementRegistry;
+  Event: typeof Event;
+  FormData: typeof FormData;
 };
 
 let saved: Partial<DomGlobals> = {};
+
+/** linkedom no rellena FormData a partir de un formulario; el handler de Agenda lo usa. */
+class FormDataFromForm {
+  private readonly data = new Map<string, string>();
+
+  constructor(form?: HTMLFormElement) {
+    if (!form) return;
+    for (const field of form.querySelectorAll("input, select, textarea")) {
+      const name = field.getAttribute("name");
+      if (!name) continue;
+      const input = field as HTMLInputElement;
+      if ((input.type === "checkbox" || input.type === "radio") && !input.checked) continue;
+      this.data.set(name, String(input.value ?? ""));
+    }
+  }
+
+  get(name: string): string | null {
+    return this.data.has(name) ? this.data.get(name)! : null;
+  }
+}
 
 function installDom() {
   const { document, window, HTMLElement, HTMLButtonElement, HTMLDetailsElement, HTMLFormElement } = parseHTML(html);
@@ -30,6 +56,8 @@ function installDom() {
     HTMLDetailsElement: globalThis.HTMLDetailsElement,
     HTMLFormElement: globalThis.HTMLFormElement,
     customElements: globalThis.customElements,
+    Event: globalThis.Event,
+    FormData: globalThis.FormData,
   };
   globalThis.document = document as unknown as Document;
   globalThis.window = window as unknown as Window & typeof globalThis;
@@ -38,6 +66,8 @@ function installDom() {
   globalThis.HTMLDetailsElement = HTMLDetailsElement;
   globalThis.HTMLFormElement = HTMLFormElement;
   globalThis.customElements = window.customElements as CustomElementRegistry;
+  globalThis.Event = window.Event as typeof Event;
+  globalThis.FormData = FormDataFromForm as unknown as typeof FormData;
 }
 
 function restoreDom() {
@@ -65,15 +95,84 @@ const SAMPLE_EVENT: AgendaEvent = {
 let createAppState: typeof import("../src/app-state.ts").createAppState;
 let initAgenda: typeof import("../src/render-agenda.ts").initAgenda;
 let applyAdminChrome: typeof import("../src/session-role.ts").applyAdminChrome;
+let applyAgendaAddWrap: typeof import("../src/session-role.ts").applyAgendaAddWrap;
+let agendaDeskTabVisible: typeof import("../src/session-role.ts").agendaDeskTabVisible;
 let dom: typeof import("../src/dom.ts").dom;
 
-function renderForRole(role: "admin" | "lector" | null) {
-  const state = createAppState();
-  state.sessionRole = role;
-  state.activeDeskTab = "agenda";
-  state.agendaEvents = [SAMPLE_EVENT];
-  state.catalog = { version: 1, channels: [], sources: [], events: [SAMPLE_EVENT] };
+let state: AppState;
+let agenda: { refresh(): Promise<void>; render(): void };
+let writes: string[];
 
+function stubApi(): Api {
+  return {
+    listEvents: async () => ({ events: state.agendaEvents }),
+    createEvent: async () => {
+      writes.push("create");
+      return { catalog: state.catalog, event: SAMPLE_EVENT };
+    },
+    importEvents: async () => {
+      writes.push("import");
+      return { catalog: state.catalog, count: 1, source: "manual" };
+    },
+    removeEvent: async () => {
+      writes.push("remove");
+      return { catalog: state.catalog };
+    },
+  } as unknown as Api;
+}
+
+function setFieldValue(field: Element, value: string) {
+  try {
+    (field as HTMLInputElement).value = value;
+  } catch {
+    Object.defineProperty(field, "value", {
+      configurable: true,
+      writable: true,
+      value,
+    });
+  }
+}
+
+function fillCreateForm() {
+  const form = dom.agendaCreateForm;
+  setFieldValue(form.querySelector('[name="sport"]')!, "football");
+  setFieldValue(form.querySelector('[name="competition"]')!, "Liga");
+  setFieldValue(form.querySelector('[name="title"]')!, "Partido nuevo");
+  setFieldValue(form.querySelector('[name="date"]')!, "2026-06-01");
+  setFieldValue(form.querySelector('[name="time"]')!, "");
+  setFieldValue(form.querySelector('[name="broadcasters"]')!, "");
+}
+
+function fillImportForm() {
+  const form = dom.agendaImportForm;
+  (form.querySelector('[name="source"]') as HTMLInputElement).value = "manual";
+  (form.querySelector('[name="eventsJson"]') as HTMLTextAreaElement).value = JSON.stringify([
+    {
+      sport: "football",
+      competition: "Liga",
+      title: "Importado",
+      startsAt: "2026-06-01T18:00:00.000Z",
+      timeKnown: true,
+      broadcasters: [],
+      confidence: "confirmed",
+    },
+  ]);
+}
+
+function dispatchSubmit(form: HTMLFormElement) {
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+}
+
+async function flush() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+}
+
+function applyAgendaChrome(role: SessionRole | null) {
+  state.sessionRole = role;
   applyAdminChrome(role, {
     addForm: dom.addForm,
     importSection: dom.importSection,
@@ -82,7 +181,22 @@ function renderForRole(role: "admin" | "lector" | null) {
     agendaCreateDetails: dom.agendaCreateDetails,
     agendaImportDetails: dom.agendaImportDetails,
   });
+  const showTab = agendaDeskTabVisible({
+    hasEvents: state.catalog.events.length > 0,
+    agendaForced: false,
+    activeDeskTab: state.activeDeskTab,
+  });
+  applyAgendaAddWrap(role, dom.agendaAddWrap, dom.agendaAddFirst, showTab);
+  agenda.render();
+}
 
+function setupState(role: SessionRole | null, events: AgendaEvent[]) {
+  state.sessionRole = role;
+  state.activeDeskTab = events.length > 0 ? "agenda" : "channels";
+  state.agendaEvents = events;
+  state.catalog = { version: 1, channels: [], sources: [], events };
+  state.api = stubApi();
+  writes = [];
   for (const field of [dom.agendaFilterSport, dom.agendaFilterFrom, dom.agendaFilterTo]) {
     Object.defineProperty(field, "value", {
       configurable: true,
@@ -90,13 +204,7 @@ function renderForRole(role: "admin" | "lector" | null) {
       value: "",
     });
   }
-
-  const agenda = initAgenda(state, {
-    onPlayChannel() {},
-    onCatalogUpdated() {},
-  });
-  agenda.render();
-  return state;
+  applyAgendaChrome(role);
 }
 
 describe("Agenda y rol de sesión", () => {
@@ -104,8 +212,16 @@ describe("Agenda y rol de sesión", () => {
     installDom();
     ({ createAppState } = await import("../src/app-state.ts"));
     ({ initAgenda } = await import("../src/render-agenda.ts"));
-    ({ applyAdminChrome } = await import("../src/session-role.ts"));
+    ({ applyAdminChrome, applyAgendaAddWrap, agendaDeskTabVisible } = await import("../src/session-role.ts"));
     ({ dom } = await import("../src/dom.ts"));
+
+    state = createAppState();
+    writes = [];
+    state.api = stubApi();
+    agenda = initAgenda(state, {
+      onPlayChannel() {},
+      onCatalogUpdated() {},
+    });
   });
 
   after(() => {
@@ -113,7 +229,7 @@ describe("Agenda y rol de sesión", () => {
   });
 
   it("admin ve controles de agenda y el botón Borrar en cada evento", () => {
-    renderForRole("admin");
+    setupState("admin", [SAMPLE_EVENT]);
     assert.equal(dom.agendaCreateDetails.hidden, false);
     assert.equal(dom.agendaImportDetails.hidden, false);
     assert.equal(document.querySelectorAll(".agenda-delete").length, 1);
@@ -122,7 +238,7 @@ describe("Agenda y rol de sesión", () => {
   });
 
   it("lector no ve formularios ni Borrar en la lista", () => {
-    renderForRole("lector");
+    setupState("lector", [SAMPLE_EVENT]);
     assert.equal(dom.agendaCreateDetails.hidden, true);
     assert.equal(dom.agendaImportDetails.hidden, true);
     assert.equal(document.querySelectorAll(".agenda-delete").length, 0);
@@ -130,9 +246,89 @@ describe("Agenda y rol de sesión", () => {
   });
 
   it("rol sin resolver oculta administración (fail-closed)", () => {
-    renderForRole(null);
+    setupState(null, [SAMPLE_EVENT]);
     assert.equal(dom.agendaCreateDetails.hidden, true);
     assert.equal(dom.agendaImportDetails.hidden, true);
     assert.equal(document.querySelectorAll(".agenda-delete").length, 0);
+  });
+
+  it("#agenda-add-wrap queda oculto y bloqueado para lector", () => {
+    setupState("lector", []);
+    assert.equal(dom.agendaAddWrap.hidden, true);
+    assert.equal(dom.agendaAddFirst.disabled, true);
+  });
+
+  it("#agenda-add-wrap queda visible y habilitado para admin sin eventos", () => {
+    setupState("admin", []);
+    assert.equal(state.activeDeskTab, "channels");
+    assert.equal(dom.agendaAddWrap.hidden, false);
+    assert.equal(dom.agendaAddFirst.disabled, false);
+  });
+
+  it("el envío de crear evento no llama a la API si el rol es lector", async () => {
+    setupState("lector", [SAMPLE_EVENT]);
+    fillCreateForm();
+    dispatchSubmit(dom.agendaCreateForm);
+    await flush();
+    assert.deepEqual(writes, []);
+  });
+
+  it("el envío de importar agenda no llama a la API si el rol es lector", async () => {
+    setupState("lector", [SAMPLE_EVENT]);
+    fillImportForm();
+    dispatchSubmit(dom.agendaImportForm);
+    await flush();
+    assert.deepEqual(writes, []);
+  });
+
+  it("admin sí puede crear e importar desde el formulario", async () => {
+    setupState("admin", [SAMPLE_EVENT]);
+    fillCreateForm();
+    dispatchSubmit(dom.agendaCreateForm);
+    await flush();
+    fillImportForm();
+    dispatchSubmit(dom.agendaImportForm);
+    await flush();
+    assert.deepEqual(writes, ["create", "import"]);
+  });
+
+  it("lector a admin y vuelta muestra u oculta controles sin botones fantasma ni envíos duplicados", async () => {
+    setupState("lector", [SAMPLE_EVENT]);
+    assert.equal(dom.agendaCreateDetails.hidden, true);
+    assert.equal(document.querySelectorAll(".agenda-delete").length, 0);
+
+    applyAgendaChrome("admin");
+    agenda.render();
+    assert.equal(dom.agendaCreateDetails.hidden, false);
+    assert.equal(dom.agendaImportDetails.hidden, false);
+    assert.equal(document.querySelectorAll(".agenda-delete").length, 1);
+
+    fillCreateForm();
+    dispatchSubmit(dom.agendaCreateForm);
+    await flush();
+    assert.deepEqual(writes, ["create"]);
+
+    applyAgendaChrome("lector");
+    agenda.render();
+    assert.equal(dom.agendaCreateDetails.hidden, true);
+    assert.equal(dom.agendaImportDetails.hidden, true);
+    assert.equal(document.querySelectorAll(".agenda-delete").length, 0);
+    assert.equal(dom.agendaAddWrap.hidden, true);
+    assert.equal(dom.agendaAddFirst.disabled, true);
+
+    fillCreateForm();
+    dispatchSubmit(dom.agendaCreateForm);
+    fillImportForm();
+    dispatchSubmit(dom.agendaImportForm);
+    await flush();
+    assert.deepEqual(writes, ["create"]);
+
+    setupState("admin", []);
+    applyAgendaChrome("admin");
+    assert.equal(dom.agendaAddWrap.hidden, false);
+    assert.equal(dom.agendaAddFirst.disabled, false);
+    applyAgendaChrome("lector");
+    assert.equal(dom.agendaAddWrap.hidden, true);
+    assert.equal(dom.agendaAddFirst.disabled, true);
   });
 });

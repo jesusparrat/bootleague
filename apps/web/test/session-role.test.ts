@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  agendaDeskTabVisible,
   applyAdminChrome,
+  applyAgendaAddWrap,
   canManageCatalog,
   parseSessionRole,
   shouldShowOverlaySettings,
@@ -64,5 +66,28 @@ describe("session-role", () => {
     applyAdminChrome(null, targets);
     assert.equal(targets.addForm.hidden, true);
     assert.equal(targets.agendaCreateDetails.hidden, true);
+  });
+
+  it("applyAgendaAddWrap oculta y bloquea el acceso para lector y lo abre para admin sin pestaña", () => {
+    const wrap = { hidden: true } as HTMLElement;
+    const addButton = { disabled: false } as HTMLButtonElement;
+
+    assert.equal(agendaDeskTabVisible({ hasEvents: false, agendaForced: false, activeDeskTab: "channels" }), false);
+
+    applyAgendaAddWrap("lector", wrap, addButton, false);
+    assert.equal(wrap.hidden, true);
+    assert.equal(addButton.disabled, true);
+
+    applyAgendaAddWrap("admin", wrap, addButton, false);
+    assert.equal(wrap.hidden, false);
+    assert.equal(addButton.disabled, false);
+
+    applyAgendaAddWrap("admin", wrap, addButton, true);
+    assert.equal(wrap.hidden, true);
+    assert.equal(addButton.disabled, true);
+
+    applyAgendaAddWrap(null, wrap, addButton, false);
+    assert.equal(wrap.hidden, true);
+    assert.equal(addButton.disabled, true);
   });
 });
