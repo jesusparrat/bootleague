@@ -27,6 +27,8 @@ export type IncidentInput = {
   cause?: IncidentCause;
   detail?: string;
   now?: number;
+  /** Ronda en el momento del fallo; si falta, se usa la ronda global actual. */
+  playbackRound?: number;
 };
 
 export type Incident = {
@@ -96,6 +98,10 @@ export function setIncidentPlaybackRound(round: number): void {
   incidentPlaybackRound = round;
 }
 
+export function getIncidentPlaybackRound(): number {
+  return incidentPlaybackRound;
+}
+
 function notify() {
   const snapshot = getIncidents();
   for (const listener of [...listeners]) listener(snapshot);
@@ -104,7 +110,7 @@ function notify() {
 export function recordIncident(input: IncidentInput): Incident {
   const incident: Incident = {
     at: input.now ?? Date.now(),
-    playbackRound: incidentPlaybackRound,
+    playbackRound: input.playbackRound ?? incidentPlaybackRound,
     cause: classifyIncident(input),
     source: input.source,
     detail: sanitizeDetail(input.detail ?? ""),
