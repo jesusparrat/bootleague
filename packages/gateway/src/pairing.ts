@@ -17,7 +17,7 @@ export type PairingIssueResult = {
 };
 
 export type PairingRedeemResult =
-  | { ok: true; token: string }
+  | { ok: true }
   | { ok: false; status: 400; error: "invalid_code" }
   | { ok: false; status: 401; error: "pairing_invalid_or_expired" }
   | { ok: false; status: 429; error: "too_many_attempts" };
@@ -33,7 +33,6 @@ type AttemptWindow = {
 };
 
 export type PairingOptions = {
-  token: string;
   clock: Clock;
   ttlMs?: number;
   maxActiveCodes?: number;
@@ -141,7 +140,7 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       active.delete(matchedCode);
       attempts.delete(key);
       attempts.delete(PAIRING_GLOBAL_RATE_KEY);
-      return { ok: true, token: opts.token };
+      return { ok: true };
     },
 
     activeCount() {

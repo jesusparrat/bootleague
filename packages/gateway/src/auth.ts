@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SecureCookieMode } from "./config.ts";
 
 const QUERY_KEYS = new Set(["token", "access_token", "api_key", "apikey"]);
@@ -30,15 +30,16 @@ export function resolveSecureCookie(mode: SecureCookieMode, req: SecureCookieReq
 }
 export const HLS_COOKIE_NAME = "bootlyga_hls";
 
-export type AuthResult =
-  | { ok: true }
-  | { ok: false; status: number; error: string };
-
 export type HlsCookieSigner = {
-  issue(nowMs: number, ttlSec: number): string;
-  verify(cookieHeader: string | undefined, nowMs: number): boolean;
+  issue(nowMs: number, ttlSec: number, deviceId: string): string;
+  verify(cookieHeader: string | undefined, nowMs: number): HlsVerifyResult;
   shouldRenew(cookieHeader: string | undefined, nowMs: number, ttlSec: number): boolean;
+  readDeviceId(cookieHeader: string | undefined): string | null;
 };
+
+export type HlsVerifyResult =
+  | { ok: true; deviceId: string; exp: number }
+  | { ok: false };
 
 export function queryCarriesToken(url: URL): boolean {
   for (const key of url.searchParams.keys()) {
@@ -47,58 +48,61 @@ export function queryCarriesToken(url: URL): boolean {
   return false;
 }
 
-export function checkAuth(authorization: string | undefined, token: string): AuthResult {
-  if (!authorization?.startsWith("Bearer ")) {
-    return { ok: false, status: 401, error: "No autorizado." };
-  }
-  const presented = authorization.slice("Bearer ".length);
-  if (!safeEqual(presented, token)) return { ok: false, status: 401, error: "No autorizado." };
-  return { ok: true };
-}
-
-export function createHlsCookieSigner(token: string): HlsCookieSigner {
-  const salt = randomBytes(32);
-  const key = createHmac("sha256", salt).update(token).digest();
-
+export function createHlsCookieSigner(secret: Buffer): HlsCookieSigner {
   function sign(payloadB64: string): string {
-    return createHmac("sha256", key).update(payloadB64).digest("base64url");
+    return createHmac("sha256", secret).update(payloadB64).digest("base64url");
   }
 
-  function readExpiry(cookieHeader: string | undefined): number | null {
+  function parseCookie(cookieHeader: string | undefined): HlsVerifyResult {
     const raw = readCookie(cookieHeader, HLS_COOKIE_NAME);
-    if (!raw) return null;
+    if (!raw) return { ok: false };
     const dot = raw.indexOf(".");
-    if (dot <= 0 || dot !== raw.lastIndexOf(".")) return null;
+    if (dot <= 0 || dot !== raw.lastIndexOf(".")) return { ok: false };
     const payload = raw.slice(0, dot);
     const signature = raw.slice(dot + 1);
-    if (!signature) return null;
+    if (!signature) return { ok: false };
     const expected = sign(payload);
-    if (!safeEqual(signature, expected)) return null;
+    if (!safeEqual(signature, expected)) return { ok: false };
     try {
-      const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: unknown };
-      if (typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) return null;
-      return parsed.exp;
+      const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+        exp?: unknown;
+        did?: unknown;
+      };
+      if (typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) return { ok: false };
+      if (typeof parsed.did !== "string" || !parsed.did) return { ok: false };
+      return { ok: true, deviceId: parsed.did, exp: parsed.exp };
     } catch {
-      return null;
+      return { ok: false };
     }
   }
 
   return {
-    issue(nowMs, ttlSec) {
-      const payload = Buffer.from(JSON.stringify({ exp: nowMs + ttlSec * 1_000 }), "utf8").toString("base64url");
+    issue(nowMs, ttlSec, deviceId) {
+      const payload = Buffer.from(
+        JSON.stringify({ exp: nowMs + ttlSec * 1_000, did: deviceId }),
+        "utf8",
+      ).toString("base64url");
       return `${payload}.${sign(payload)}`;
     },
 
     verify(cookieHeader, nowMs) {
-      const exp = readExpiry(cookieHeader);
-      return exp !== null && exp > nowMs;
+      const parsed = parseCookie(cookieHeader);
+      if (!parsed.ok) return { ok: false };
+      if (parsed.exp <= nowMs) return { ok: false };
+      return parsed;
     },
 
     shouldRenew(cookieHeader, nowMs, ttlSec) {
-      const exp = readExpiry(cookieHeader);
-      if (exp === null) return true;
+      const parsed = parseCookie(cookieHeader);
+      if (!parsed.ok) return true;
+      if (parsed.exp <= nowMs) return true;
       const halfTtlMs = (ttlSec * 1_000) / 2;
-      return exp - nowMs < halfTtlMs;
+      return parsed.exp - nowMs < halfTtlMs;
+    },
+
+    readDeviceId(cookieHeader) {
+      const parsed = parseCookie(cookieHeader);
+      return parsed.ok ? parsed.deviceId : null;
     },
   };
 }

@@ -26,10 +26,12 @@ export async function startStack(opts: {
   const mock = await startMock();
   const dir = await mkdtemp(path.join(tmpdir(), "bootlyga-"));
   const catalogPath = path.join(dir, "catalog.json");
+  const authDbPath = path.join(dir, "auth.db");
   const config = loadConfig({
     BOOTLYGA_TOKEN: TOKEN,
     ACE_BASE: mock.url,
     CATALOG_PATH: catalogPath,
+    BOOTLYGA_AUTH_DB: authDbPath,
     SESSION_TTL_MS: String(opts.ttlMs ?? 300_000),
     HLS_COOKIE_TTL_SEC: String(opts.hlsCookieTtlSec ?? 14_400),
     BOOTLYGA_SECURE_COOKIE: opts.secureCookie ?? "auto",
@@ -46,6 +48,7 @@ export async function startStack(opts: {
     mock,
     base: `http://127.0.0.1:${port}`,
     catalogPath,
+    authDbPath,
     shutdown: () => server.shutdown(),
     async close() {
       await server.shutdown();

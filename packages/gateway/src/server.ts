@@ -17,13 +17,18 @@ import {
   type Catalog,
 } from "@bootlyga/domain";
 import {
-  checkAuth,
   clearHlsSetCookie,
   createHlsCookieSigner,
   formatHlsSetCookie,
   queryCarriesToken,
   resolveSecureCookie,
 } from "./auth.ts";
+import {
+  createAuthStore,
+  sanitizeDeviceName,
+  type AuthContext,
+  type AuthStore,
+} from "./authStore.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
 import { applyCors } from "./cors.ts";
@@ -57,7 +62,8 @@ export type AppDeps = {
   health?: HealthTracker;
   healthOptions?: Omit<HealthTrackerOptions, "catalog" | "clock">;
   pairing?: PairingManager;
-  pairingOptions?: Omit<PairingOptions, "token" | "clock">;
+  pairingOptions?: Omit<PairingOptions, "clock">;
+  authStore?: AuthStore;
 };
 
 export type AppServer = Server & {
@@ -73,8 +79,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     clock: config.clock,
     ...deps.healthOptions,
   });
+  const authStore = deps.authStore ?? createAuthStore({
+    dbPath: config.authDbPath,
+    clock: config.clock,
+  });
   const pairing = deps.pairing ?? createPairingManager({
-    token: config.token,
     clock: config.clock,
     ...deps.pairingOptions,
   });
@@ -88,7 +97,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!ok) health.recordOpenOutcome(aceId, false);
     },
   });
-  const hlsCookies = createHlsCookieSigner(config.token);
+  const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
 
@@ -131,7 +140,9 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   let shuttingDown: Promise<void> | null = null;
   function disposeResources(): Promise<void> {
     if (!shuttingDown) {
-      shuttingDown = Promise.all([sessions.dispose(), health.dispose()]).then(() => undefined);
+      shuttingDown = Promise.all([sessions.dispose(), health.dispose()]).then(() => {
+        authStore.close();
+      });
     }
     return shuttingDown;
   }
@@ -155,17 +166,29 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     });
   }
 
-  function issueHlsCookie(req: IncomingMessage): string {
+  function issueHlsCookie(req: IncomingMessage, deviceId: string): string {
     return formatHlsSetCookie(
-      hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec),
+      hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec, deviceId),
       { maxAge: config.hlsCookieTtlSec, secure: secureCookieFor(req) },
     );
   }
 
-  function maybeRenewHlsCookie(req: IncomingMessage, res: ServerResponse): void {
+  function maybeRenewHlsCookie(req: IncomingMessage, res: ServerResponse, deviceId: string): void {
     const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
     if (!hlsCookies.shouldRenew(cookieHeader, config.clock.now(), config.hlsCookieTtlSec)) return;
-    res.setHeader("set-cookie", issueHlsCookie(req));
+    const renewId = hlsCookies.readDeviceId(cookieHeader) ?? deviceId;
+    res.setHeader("set-cookie", issueHlsCookie(req, renewId));
+  }
+
+  function rejectHlsAuth(req: IncomingMessage, res: ServerResponse): void {
+    res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req)));
+    sendJson(res, 401, { error: "No autorizado." });
+  }
+
+  function requireAdmin(ctx: AuthContext, res: ServerResponse): boolean {
+    if (ctx.role === "admin") return true;
+    sendJson(res, 403, { error: "Permiso denegado." });
+    return false;
   }
 
   async function engineStatus() {
@@ -212,20 +235,36 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         sendJson(res, result.status, { error: result.error });
         return;
       }
-      sendJson(res, 200, { token: result.token });
+      const name = sanitizeDeviceName(body.name);
+      const { token } = authStore.createLectorDevice(name, new Date(config.clock.now()).toISOString());
+      sendJson(res, 200, { token });
       return;
     }
 
     if (url.pathname.startsWith("/v1/")) {
-      const auth = checkAuth(req.headers.authorization, config.token);
-      const hlsAllowed = !auth.ok
-        && isHlsReadRequest(req.method, url.pathname)
-        && hlsCookies.verify(headerOne(req.headers.cookie) ?? undefined, config.clock.now());
-      if (!auth.ok && !hlsAllowed) {
-        sendJson(res, auth.status, { error: auth.error });
+      const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+      const authResult = authStore.resolveBearer(req.headers.authorization, config.token);
+      let ctx: AuthContext | null = null;
+
+      if (authResult.ok) {
+        ctx = authResult.ctx;
+        authStore.touchLastSeen(ctx.deviceId, config.clock.now());
+      } else if (isHlsReadRequest(req.method, url.pathname)) {
+        const verified = hlsCookies.verify(cookieHeader, config.clock.now());
+        if (!verified.ok || !authStore.isDeviceActive(verified.deviceId)) {
+          rejectHlsAuth(req, res);
+          return;
+        }
+        ctx = {
+          deviceId: verified.deviceId,
+          role: verified.deviceId === "master" ? "admin" : "lector",
+          isMaster: verified.deviceId === "master",
+        };
+      } else {
+        sendJson(res, authResult.status, { error: authResult.error });
         return;
       }
-      if (await routeApi(req, res, url)) return;
+      if (await routeApi(req, res, url, ctx)) return;
       sendJson(res, 404, { error: "No existe." });
       return;
     }
@@ -237,13 +276,39 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     sendJson(res, 404, { error: "No existe." });
   }
 
-  async function routeApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  async function routeApi(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    ctx: AuthContext,
+  ): Promise<boolean> {
+    if (req.method === "GET" && url.pathname === "/v1/me") {
+      sendJson(res, 200, { role: ctx.role, deviceId: ctx.deviceId });
+      return true;
+    }
     if (req.method === "GET" && url.pathname === "/v1/stats") {
       sendJson(res, 200, sessions.stats());
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/pairing") {
+      if (!requireAdmin(ctx, res)) return true;
       sendJson(res, 201, pairing.issue());
+      return true;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/devices") {
+      if (!requireAdmin(ctx, res)) return true;
+      sendJson(res, 200, { devices: authStore.listDevices() });
+      return true;
+    }
+    const deviceMatch = /^\/v1\/devices\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && deviceMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const result = authStore.revokeDevice(deviceMatch[1], new Date(config.clock.now()).toISOString());
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      sendJson(res, 200, { ok: true });
       return true;
     }
     if (req.method === "GET" && url.pathname === "/v1/catalog") {
@@ -251,6 +316,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/channels") {
+      if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const value = await mutateCatalog((current) => {
         const added = addChannel(current, {
@@ -266,6 +332,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/import/m3u") {
+      if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const text = stringField(body.text);
       validateM3uImport(text);
@@ -280,7 +347,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const body = await readJson(req);
       const aceId = firstString(body.aceId, body.acestreamId);
       const session = await sessions.open(aceId);
-      res.setHeader("set-cookie", issueHlsCookie(req));
+      res.setHeader("set-cookie", issueHlsCookie(req, ctx.deviceId));
       sendJson(res, 201, session);
       return true;
     }
@@ -297,6 +364,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/events") {
+      if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const input = parseEventInput(body);
       const value = await mutateCatalog((current) => {
@@ -307,6 +375,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/events/import") {
+      if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const input = parseImportEvents(body);
       const value = await mutateCatalog((current) => {
@@ -319,6 +388,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     const eventMatch = /^\/v1\/events\/([^/]+)$/.exec(url.pathname);
     if (req.method === "DELETE" && eventMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
       const eventId = eventMatch[1];
       if (!isUuid(eventId)) throw new HttpError(400, "Identificador de evento no válido.");
       const value = await mutateCatalog((current) => {
@@ -331,6 +401,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     const channelSourcesOrder = /^\/v1\/channels\/([^/]+)\/sources\/order$/.exec(url.pathname);
     if (req.method === "PUT" && channelSourcesOrder?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
       const channelId = channelSourcesOrder[1];
       if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
       const body = await readJson(req);
@@ -345,6 +416,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     const channelSources = /^\/v1\/channels\/([^/]+)\/sources$/.exec(url.pathname);
     if (req.method === "POST" && channelSources?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
       const channelId = channelSources[1];
       if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
       const body = await readJson(req);
@@ -361,6 +433,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (channel?.[1]) {
       const channelId = channel[1];
       if (req.method === "PATCH") {
+        if (!requireAdmin(ctx, res)) return true;
         if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
         const body = await readJson(req);
         const patch = parseUpdateChannel(body);
@@ -372,6 +445,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return true;
       }
       if (req.method === "DELETE") {
+        if (!requireAdmin(ctx, res)) return true;
         if (!isUuid(channelId)) throw new HttpError(400, "Identificador de canal no válido.");
         const value = await mutateCatalog((current) => {
           const next = removeChannel(current, channelId);
@@ -398,6 +472,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (source?.[1]) {
       const sourceId = source[1];
       if (req.method === "PATCH") {
+        if (!requireAdmin(ctx, res)) return true;
         if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
         const body = await readJson(req);
         const patch = parseUpdateSource(body);
@@ -409,6 +484,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return true;
       }
       if (req.method === "DELETE") {
+        if (!requireAdmin(ctx, res)) return true;
         if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
         const value = await mutateCatalog((current) => {
           const next = removeSource(current, sourceId);
@@ -426,7 +502,6 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const session = sessions.get(sessionStat[1]);
       if (!session) throw new HttpError(404, "No hay esa sesión.");
       const statResult = await engine.stat(session.handle);
-      maybeRenewHlsCookie(req, res);
       sendJson(res, 200, {
         available: statResult.ok,
         stat: statResult.ok ? statResult.telemetry : null,
@@ -447,6 +522,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     const forceSession = /^\/v1\/sessions\/([^/]+)$/.exec(url.pathname);
     if (req.method === "DELETE" && forceSession?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
       if (!isUuid(forceSession[1])) throw new HttpError(404, "No hay esa sesión.");
       await sessions.forceStop(forceSession[1]);
       sendJson(res, 200, { ok: true });
@@ -456,22 +532,27 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const manifest = /^\/v1\/hls\/([^/]+)\/index\.m3u8$/.exec(url.pathname);
     if (req.method === "GET" && manifest?.[1]) {
       if (!isUuid(manifest[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyManifest(req, res, manifest[1]);
+      await proxyManifest(req, res, manifest[1], ctx.deviceId);
       return true;
     }
     const media = /^\/v1\/hls\/([^/]+)\/media$/.exec(url.pathname);
     if (req.method === "GET" && media?.[1]) {
       if (!isUuid(media[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyMedia(req, res, media[1], url);
+      await proxyMedia(req, res, media[1], url, ctx.deviceId);
       return true;
     }
     return false;
   }
 
-  async function proxyManifest(req: IncomingMessage, res: ServerResponse, sessionId: string) {
+  async function proxyManifest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    sessionId: string,
+    deviceId: string,
+  ) {
     const session = sessions.touch(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
-    maybeRenewHlsCookie(req, res);
+    maybeRenewHlsCookie(req, res, deviceId);
     const gone = clientGone(req, res);
     let upstream: EngineResponse;
     try {
@@ -507,7 +588,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     res.end(rewritten.body);
   }
 
-  async function proxyMedia(req: IncomingMessage, res: ServerResponse, sessionId: string, url: URL) {
+  async function proxyMedia(
+    req: IncomingMessage,
+    res: ServerResponse,
+    sessionId: string,
+    url: URL,
+    _deviceId: string,
+  ) {
     const mediaPath = url.searchParams.get("path") ?? "";
     if (!isSafeMediaPath(mediaPath)) throw new HttpError(403, "Ruta no permitida.");
     const session = sessions.touch(sessionId);
