@@ -7,6 +7,7 @@ import {
   addSource,
   CatalogError,
   importM3u,
+  normalizeAceId,
   removeChannel,
   removeEvent,
   removeSource,
@@ -104,6 +105,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     clock: config.clock,
     maxSessions: config.maxSessions,
     maxViewers: config.maxViewers,
+    maxSessionsPerDevice: config.maxSessionsPerDevice,
     ttlMs: config.ttlMs,
     viewerGraceMs: config.viewerGraceMs,
     onOpenResult: (aceId, ok) => {
@@ -115,6 +117,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     windowMs: deps.healthReportThrottleMs ?? DEFAULT_HEALTH_REPORT_THROTTLE_MS,
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
+  const sessionOpenHits = new Map<string, number[]>();
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
 
@@ -196,6 +199,41 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return false;
   }
 
+  function roleForDevice(deviceId: string): AuthContext["role"] {
+    if (deviceId === "master") return "admin";
+    const device = authStore.listDevices().find((item) => item.id === deviceId);
+    return device?.role ?? "lector";
+  }
+
+  function consumeSessionOpen(deviceId: string): { ok: true } | { ok: false; retryAfterSec: number } {
+    const now = config.clock.now();
+    const windowMs = config.sessionOpenRateWindowMs;
+    const limit = config.sessionOpenRateLimit;
+    const hits = (sessionOpenHits.get(deviceId) ?? []).filter((at) => now - at < windowMs);
+    if (hits.length >= limit) {
+      const oldest = hits[0] ?? now;
+      sessionOpenHits.set(deviceId, hits);
+      return { ok: false, retryAfterSec: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)) };
+    }
+    hits.push(now);
+    sessionOpenHits.set(deviceId, hits);
+    return { ok: true };
+  }
+
+  function catalogHasAceId(catalog: Catalog, aceId: string): boolean {
+    return catalog.sources.some((source) => source.acestreamId === aceId);
+  }
+
+  function requireSessionAccess(sessionId: string, ctx: AuthContext) {
+    const session = sessions.get(sessionId);
+    if (!session) throw new HttpError(404, "No hay esa sesión.");
+    if (ctx.role === "admin") return session;
+    if (!sessions.hasActiveViewer(sessionId, ctx.deviceId)) {
+      throw new HttpError(403, "No puedes acceder a esa sesión.");
+    }
+    return session;
+  }
+
   async function engineStatus() {
     const now = config.clock.now();
     if (now - probeAt < 2_000) return probeValue;
@@ -267,7 +305,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         }
         ctx = {
           deviceId: verified.deviceId,
-          role: verified.deviceId === "master" ? "admin" : "lector",
+          role: roleForDevice(verified.deviceId),
           isMaster: verified.deviceId === "master",
         };
       } else {
@@ -297,7 +335,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "GET" && url.pathname === "/v1/stats") {
-      sendJson(res, 200, sessions.stats());
+      sendJson(res, 200, ctx.role === "admin" ? sessions.stats() : sessions.statsForDevice(ctx.deviceId));
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/pairing") {
@@ -330,6 +368,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
+      await sessions.releaseDevice(deviceMatch[1]);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -366,9 +405,29 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
+      const rate = consumeSessionOpen(ctx.deviceId);
+      if (!rate.ok) {
+        sendJson(res, 429, {
+          error: "Demasiadas aperturas de sesión. Espera un momento.",
+          code: "session_open_rate",
+        }, {
+          "retry-after": String(rate.retryAfterSec),
+        });
+        return true;
+      }
       const body = await readJson(req);
       const aceId = firstString(body.aceId, body.acestreamId);
-      const session = await sessions.open(aceId);
+      if (ctx.role === "lector") {
+        const normalized = normalizeAceId(aceId);
+        if (!normalized) {
+          throw new HttpError(400, "El identificador tiene que ser 40 caracteres hexadecimales.");
+        }
+        const catalog = await health.readCatalog();
+        if (!catalogHasAceId(catalog, normalized)) {
+          throw new HttpError(403, "Ese canal no está en el catálogo.");
+        }
+      }
+      const session = await sessions.open(aceId, { deviceId: ctx.deviceId, role: ctx.role });
       res.setHeader("set-cookie", issueHlsCookie(req, ctx.deviceId));
       sendJson(res, 201, session);
       return true;
@@ -528,8 +587,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const sessionStat = /^\/v1\/sessions\/([^/]+)\/stat$/.exec(url.pathname);
     if (req.method === "GET" && sessionStat?.[1]) {
       if (!isUuid(sessionStat[1])) throw new HttpError(404, "No hay esa sesión.");
-      const session = sessions.get(sessionStat[1]);
-      if (!session) throw new HttpError(404, "No hay esa sesión.");
+      const session = requireSessionAccess(sessionStat[1], ctx);
       const statResult = await engine.stat(session.handle);
       sendJson(res, 200, {
         available: statResult.ok,
@@ -561,13 +619,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const manifest = /^\/v1\/hls\/([^/]+)\/index\.m3u8$/.exec(url.pathname);
     if (req.method === "GET" && manifest?.[1]) {
       if (!isUuid(manifest[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyManifest(req, res, manifest[1], ctx.deviceId);
+      await proxyManifest(req, res, manifest[1], ctx);
       return true;
     }
     const media = /^\/v1\/hls\/([^/]+)\/media$/.exec(url.pathname);
     if (req.method === "GET" && media?.[1]) {
       if (!isUuid(media[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyMedia(req, res, media[1], url, ctx.deviceId);
+      await proxyMedia(req, res, media[1], url, ctx);
       return true;
     }
     return false;
@@ -577,11 +635,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     req: IncomingMessage,
     res: ServerResponse,
     sessionId: string,
-    deviceId: string,
+    ctx: AuthContext,
   ) {
+    requireSessionAccess(sessionId, ctx);
     const session = sessions.touch(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
-    maybeRenewHlsCookie(req, res, deviceId);
+    maybeRenewHlsCookie(req, res, ctx.deviceId);
     const gone = clientGone(req, res);
     let upstream: EngineResponse;
     try {
@@ -622,8 +681,9 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     res: ServerResponse,
     sessionId: string,
     url: URL,
-    _deviceId: string,
+    ctx: AuthContext,
   ) {
+    requireSessionAccess(sessionId, ctx);
     const mediaPath = url.searchParams.get("path") ?? "";
     if (!isSafeMediaPath(mediaPath)) throw new HttpError(403, "Ruta no permitida.");
     const session = sessions.touch(sessionId);

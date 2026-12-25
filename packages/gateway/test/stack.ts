@@ -20,6 +20,9 @@ export async function startStack(opts: {
   secureCookie?: "auto" | "true" | "false";
   maxSessions?: number;
   maxViewers?: number;
+  maxSessionsPerDevice?: number;
+  sessionOpenRateLimit?: number;
+  sessionOpenRateWindowMs?: number;
   origins?: string;
   healthReportThrottleMs?: number;
   viewerGraceMs?: number;
@@ -39,6 +42,9 @@ export async function startStack(opts: {
     BOOTLEAGUE_SECURE_COOKIE: opts.secureCookie ?? "auto",
     MAX_P2P_SESSIONS: String(opts.maxSessions ?? 5),
     MAX_VIEWERS_PER_SESSION: String(opts.maxViewers ?? 10),
+    MAX_SESSIONS_PER_DEVICE: String(opts.maxSessionsPerDevice ?? 2),
+    SESSION_OPEN_RATE_LIMIT: String(opts.sessionOpenRateLimit ?? 15),
+    SESSION_OPEN_RATE_WINDOW_MS: String(opts.sessionOpenRateWindowMs ?? 60_000),
     BOOTLEAGUE_CORS_ORIGINS: opts.origins ?? "",
     SESSION_VIEWER_GRACE_MS: String(opts.viewerGraceMs ?? 0),
     NODE_ENV: "test",

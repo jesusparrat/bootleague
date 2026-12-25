@@ -12,6 +12,11 @@ export const STOP_RETRY_BASE_MS = 100;
 export const STOP_RETRY_MAX_DELAY_MS = 5_000;
 export const STOP_RETRY_DELAYS_MS = [100, 200, 400, 800, 1_600, 3_200, 5_000] as const;
 
+export const DISPOSE_STOP_ATTEMPTS = 3;
+export const DISPOSE_STOP_BACKOFF_MS = [150, 300] as const;
+export const DEFAULT_MAX_SESSIONS_PER_DEVICE = 2;
+export const ADMIN_DEVICE_ID = "admin";
+
 export function stopRetryDelayMs(attempts: number): number {
   const shift = Math.min(Math.max(attempts - 1, 0), 16);
   return Math.min(STOP_RETRY_BASE_MS * 2 ** shift, STOP_RETRY_MAX_DELAY_MS);
@@ -49,11 +54,17 @@ export function createBoundedSet(limit: number): BoundedSet {
   };
 }
 
+export type SessionPrincipal = {
+  deviceId: string;
+  role: "admin" | "lector";
+};
+
 export type LiveSession = {
   aceId: string;
   sessionId: string;
   state: SessionState;
   viewers: Set<string>;
+  viewerOwners: Map<string, string>;
   handle: PlaybackHandle;
   expiresAt: number;
   order: number;
@@ -67,12 +78,15 @@ export type LiveSession = {
 };
 
 export type SessionManager = {
-  open(aceId: string): Promise<PublicSession>;
+  open(aceId: string, principal?: SessionPrincipal): Promise<PublicSession>;
   release(sessionId: string, playbackId: string): Promise<void>;
+  releaseDevice(deviceId: string): Promise<void>;
   forceStop(sessionId: string): Promise<void>;
   get(sessionId: string): LiveSession | null;
   touch(sessionId: string): LiveSession | null;
+  hasActiveViewer(sessionId: string, deviceId: string): boolean;
   stats(): SessionStats;
+  statsForDevice(deviceId: string): SessionStats;
   dispose(): Promise<void>;
 };
 
@@ -86,6 +100,14 @@ type Drain = {
   claimFor: string | null;
 };
 
+const DEFAULT_PRINCIPAL: SessionPrincipal = { deviceId: ADMIN_DEVICE_ID, role: "admin" };
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 export function createSessions(opts: {
   engine: Engine;
   clock: Clock;
@@ -93,12 +115,15 @@ export function createSessions(opts: {
   maxViewers: number;
   ttlMs: number;
   viewerGraceMs?: number;
+  maxSessionsPerDevice?: number;
   onOpenResult?: (aceId: string, ok: boolean) => void;
 }): SessionManager {
   const viewerGraceMs = opts.viewerGraceMs ?? DEFAULT_VIEWER_GRACE_MS;
+  const maxSessionsPerDevice = opts.maxSessionsPerDevice ?? DEFAULT_MAX_SESSIONS_PER_DEVICE;
   const byAce = new Map<string, LiveSession>();
   const bySession = new Map<string, LiveSession>();
   const aceLocks = new Map<string, Promise<void>>();
+  const deviceLocks = new Map<string, Promise<void>>();
   const opening = new Set<string>();
   const inflight = new Map<string, Promise<void>>();
   const evicting = new Set<string>();
@@ -119,6 +144,52 @@ export function createSessions(opts: {
       if (aceLocks.get(aceId) === settled) aceLocks.delete(aceId);
     });
     return run;
+  }
+
+  function withDeviceLock<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = deviceLocks.get(deviceId);
+    const run = previous ? previous.then(fn, fn) : Promise.resolve().then(fn);
+    const settled = run.then(() => undefined, () => undefined);
+    deviceLocks.set(deviceId, settled);
+    void settled.then(() => {
+      if (deviceLocks.get(deviceId) === settled) deviceLocks.delete(deviceId);
+    });
+    return run;
+  }
+
+  function deviceHoldsAce(deviceId: string, aceId: string): boolean {
+    const session = byAce.get(aceId);
+    if (!session || session.state !== "active") return false;
+    for (const owner of session.viewerOwners.values()) {
+      if (owner === deviceId) return true;
+    }
+    return false;
+  }
+
+  function sessionsHeldBy(deviceId: string): number {
+    let held = 0;
+    for (const session of byAce.values()) {
+      if (session.state !== "active") continue;
+      for (const owner of session.viewerOwners.values()) {
+        if (owner === deviceId) {
+          held += 1;
+          break;
+        }
+      }
+    }
+    return held;
+  }
+
+  function assertDeviceQuota(principal: SessionPrincipal, aceId: string) {
+    if (principal.role !== "lector") return;
+    if (deviceHoldsAce(principal.deviceId, aceId)) return;
+    if (sessionsHeldBy(principal.deviceId) >= maxSessionsPerDevice) {
+      throw new HttpError(
+        429,
+        "Has alcanzado el límite de canales simultáneos de este dispositivo.",
+        "device_session_quota",
+      );
+    }
   }
 
   function withCapacityLock<T>(fn: () => T): Promise<T> {
@@ -306,7 +377,7 @@ export function createSessions(opts: {
     });
   }
 
-  function attachViewer(id: string): PublicSession | null {
+  function attachViewer(id: string, deviceId: string): PublicSession | null {
     if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
     const existing = byAce.get(id);
     if (!existing || existing.state !== "active") return null;
@@ -315,6 +386,7 @@ export function createSessions(opts: {
     }
     const playbackId = randomUUID();
     existing.viewers.add(playbackId);
+    existing.viewerOwners.set(playbackId, deviceId);
     arm(existing);
     log("info", "fan-out", { ace: id.slice(0, 6), viewers: existing.viewers.size });
     return view(existing, playbackId);
@@ -439,14 +511,14 @@ export function createSessions(opts: {
     throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
   }
 
-  async function startReservedSession(id: string): Promise<PublicSession> {
+  async function startReservedSession(id: string, deviceId: string): Promise<PublicSession> {
     return withAceLock(id, async () => {
       if (disposed) {
         opening.delete(id);
         throw new HttpError(503, "El gateway se está cerrando.");
       }
       try {
-        const attached = attachViewer(id);
+        const attached = attachViewer(id, deviceId);
         if (attached) {
           opening.delete(id);
           return attached;
@@ -477,6 +549,7 @@ export function createSessions(opts: {
         sessionId: randomUUID(),
         state: "active",
         viewers: new Set([playbackId]),
+        viewerOwners: new Map([[playbackId, deviceId]]),
         handle,
         expiresAt: 0,
         order: nextOrder,
@@ -504,10 +577,11 @@ export function createSessions(opts: {
     });
   }
 
-  async function openSession(id: string): Promise<PublicSession> {
+  async function openSession(id: string, principal: SessionPrincipal): Promise<PublicSession> {
     const maxAttempts = opts.maxSessions * 4 + 8;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+      assertDeviceQuota(principal, id);
 
       type Gate =
         | { kind: "reused"; session: PublicSession }
@@ -515,7 +589,7 @@ export function createSessions(opts: {
         | { kind: "claimed"; finish: () => void };
 
       const gate = await withAceLock(id, async (): Promise<Gate> => {
-        const reused = attachViewer(id);
+        const reused = attachViewer(id, principal.deviceId);
         if (reused) return { kind: "reused", session: reused };
         const pending = inflight.get(id);
         if (pending) return { kind: "wait", pending };
@@ -536,7 +610,7 @@ export function createSessions(opts: {
       try {
         const reserved = await reserveSlot(id);
         if (!reserved) continue;
-        return await startReservedSession(id);
+        return await startReservedSession(id, principal.deviceId);
       } finally {
         inflight.delete(id);
         gate.finish();
@@ -545,28 +619,50 @@ export function createSessions(opts: {
     throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
   }
 
-  function statsSessions() {
-    const live = [...byAce.values()].map((session) => ({
-      aceId: session.aceId.slice(0, 6),
-      sessionId: session.sessionId,
-      viewers: session.viewers.size,
-      expiresIn: Math.max(0, Math.round((session.expiresAt - opts.clock.now()) / 1000)),
-    }));
-    const held = [...draining.values()].map((drain) => ({
-      aceId: drain.session.aceId.slice(0, 6),
-      sessionId: drain.session.sessionId,
-      viewers: 0,
-      expiresIn: 0,
-    }));
+  function statsSessions(deviceId?: string) {
+    const live = [...byAce.values()]
+      .filter((session) => {
+        if (!deviceId) return true;
+        for (const owner of session.viewerOwners.values()) {
+          if (owner === deviceId) return true;
+        }
+        return false;
+      })
+      .map((session) => ({
+        aceId: session.aceId.slice(0, 6),
+        sessionId: session.sessionId,
+        viewers: session.viewers.size,
+        expiresIn: Math.max(0, Math.round((session.expiresAt - opts.clock.now()) / 1000)),
+      }));
+    const held = deviceId
+      ? []
+      : [...draining.values()].map((drain) => ({
+        aceId: drain.session.aceId.slice(0, 6),
+        sessionId: drain.session.sessionId,
+        viewers: 0,
+        expiresIn: 0,
+      }));
     return [...live, ...held];
   }
 
+  function snapshotStats(deviceId?: string): SessionStats {
+    return {
+      activeSessions: byAce.size + draining.size,
+      maxP2PSessions: opts.maxSessions,
+      maxViewersPerSession: opts.maxViewers,
+      sessions: statsSessions(deviceId),
+    };
+  }
+
   return {
-    open(aceId) {
+    open(aceId, principal = DEFAULT_PRINCIPAL) {
       const id = normalizeAceId(aceId);
       if (!id) throw new HttpError(400, "El identificador tiene que ser 40 caracteres hexadecimales.");
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
-      return openSession(id);
+      if (principal.role === "lector") {
+        return withDeviceLock(principal.deviceId, () => openSession(id, principal));
+      }
+      return openSession(id, principal);
     },
 
     release(sessionId, playbackId) {
@@ -580,6 +676,7 @@ export function createSessions(opts: {
           throw new HttpError(404, "No está ese espectador.");
         }
         session.viewers.delete(playbackId);
+        session.viewerOwners.delete(playbackId);
         if (session.viewers.size === 0) {
           if (viewerGraceMs <= 0) {
             await halt(session);
@@ -592,6 +689,23 @@ export function createSessions(opts: {
         }
         arm(session);
       });
+    },
+
+    async releaseDevice(deviceId) {
+      const pending: Array<{ sessionId: string; playbackId: string }> = [];
+      for (const session of bySession.values()) {
+        if (session.state === "stopping") continue;
+        for (const [playbackId, owner] of session.viewerOwners) {
+          if (owner === deviceId) pending.push({ sessionId: session.sessionId, playbackId });
+        }
+      }
+      for (const item of pending) {
+        try {
+          await this.release(item.sessionId, item.playbackId);
+        } catch (error) {
+          if (!(error instanceof HttpError && error.status === 404)) throw error;
+        }
+      }
     },
 
     forceStop(sessionId) {
@@ -618,13 +732,21 @@ export function createSessions(opts: {
       return session;
     },
 
+    hasActiveViewer(sessionId, deviceId) {
+      const session = bySession.get(sessionId);
+      if (!session || session.state === "stopping") return false;
+      for (const owner of session.viewerOwners.values()) {
+        if (owner === deviceId) return true;
+      }
+      return false;
+    },
+
     stats() {
-      return {
-        activeSessions: byAce.size + draining.size,
-        maxP2PSessions: opts.maxSessions,
-        maxViewersPerSession: opts.maxViewers,
-        sessions: statsSessions(),
-      };
+      return snapshotStats();
+    },
+
+    statsForDevice(deviceId) {
+      return snapshotStats(deviceId);
     },
 
     async dispose() {
@@ -654,15 +776,25 @@ export function createSessions(opts: {
       }
       await Promise.allSettled(
         [...active, ...held].map(async (session) => {
-          try {
-            await opts.engine.stop(session.handle);
-            log("info", "sesión parada al cerrar", { ace: session.aceId.slice(0, 6) });
-          } catch (error) {
-            log("warn", "no se pudo parar sesión al cerrar", {
-              ace: session.aceId.slice(0, 6),
-              message: error instanceof Error ? error.message : "error",
-            });
+          let lastMessage = "error";
+          for (let attempt = 1; attempt <= DISPOSE_STOP_ATTEMPTS; attempt += 1) {
+            try {
+              await opts.engine.stop(session.handle);
+              log("info", "sesión parada al cerrar", { ace: session.aceId.slice(0, 6) });
+              return;
+            } catch (error) {
+              lastMessage = error instanceof Error ? error.message : "error";
+              if (attempt < DISPOSE_STOP_ATTEMPTS) {
+                const waitMs = DISPOSE_STOP_BACKOFF_MS[attempt - 1] ?? 300;
+                await delay(waitMs);
+              }
+            }
           }
+          log("warn", "no se pudo parar sesión al cerrar tras reintentos", {
+            ace: session.aceId.slice(0, 6),
+            attempts: DISPOSE_STOP_ATTEMPTS,
+            message: lastMessage,
+          });
         }),
       );
     },

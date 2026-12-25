@@ -139,6 +139,13 @@ describe("dispositivos y roles (Track A)", () => {
       const me = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
       const { deviceId } = await me.json() as { deviceId: string };
 
+      const created = await fetch(`${stack.base}/v1/channels`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ name: "Canal C", acestreamId: ace("c") }),
+      });
+      assert.equal(created.status, 201);
+
       const opened = await fetch(`${stack.base}/v1/sessions`, {
         method: "POST",
         headers: lectorHeaders(readerToken, { "content-type": "application/json" }),

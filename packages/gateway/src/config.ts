@@ -16,6 +16,9 @@ export type Config = {
   aceBase: string;
   maxSessions: number;
   maxViewers: number;
+  maxSessionsPerDevice: number;
+  sessionOpenRateLimit: number;
+  sessionOpenRateWindowMs: number;
   ttlMs: number;
   viewerGraceMs: number;
   hlsCookieTtlSec: number;
@@ -59,6 +62,9 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
+    maxSessionsPerDevice: positive(env.MAX_SESSIONS_PER_DEVICE, 2),
+    sessionOpenRateLimit: positive(env.SESSION_OPEN_RATE_LIMIT, 15),
+    sessionOpenRateWindowMs: positive(env.SESSION_OPEN_RATE_WINDOW_MS, 60_000, MAX_TIMER_MS),
     ttlMs: positive(env.SESSION_TTL_MS, 120_000, MAX_TIMER_MS),
     viewerGraceMs: nonNegativeInt(
       env.SESSION_VIEWER_GRACE_MS,
