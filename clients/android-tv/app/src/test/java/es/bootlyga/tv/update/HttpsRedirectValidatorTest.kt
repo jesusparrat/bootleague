@@ -7,6 +7,9 @@ import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -29,6 +32,20 @@ class HttpsRedirectValidatorTest {
         val first = responseFor("https://seguro.test/paso", code = 302)
         val final = responseFor("https://seguro.test/final", code = 200, prior = first)
         HttpsRedirectValidator.validateResponseChain(final)
+    }
+
+    @Test
+    fun noCierraRespuestaSiLaCadenaEsValida() {
+        val trackingBody = TrackingCloseResponseBody("payload")
+        val first = responseFor("https://seguro.test/paso", code = 302)
+        val final = responseFor(
+            url = "https://seguro.test/final",
+            code = 200,
+            prior = first,
+            body = trackingBody,
+        )
+        HttpsRedirectValidator.validateResponseChainClosingOnFailure(final)
+        assertFalse("una cadena válida no debe cerrar la respuesta", trackingBody.wasClosed)
     }
 
     @Test
@@ -61,11 +78,22 @@ class HttpsRedirectValidatorTest {
 
         override fun contentType() = null
 
-        override fun source(): BufferedSource = buffer
+        override fun source(): BufferedSource {
+            return object : ForwardingSource(buffer) {
+                override fun close() {
+                    markClosed()
+                    super.close()
+                }
+            }.buffer()
+        }
 
         override fun close() {
-            wasClosed = true
+            markClosed()
             super.close()
+        }
+
+        private fun markClosed() {
+            wasClosed = true
         }
     }
 
