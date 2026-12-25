@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import es.bootleague.tv.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -97,6 +98,9 @@ class OtaUpdateRepository(
                     throw UpdateException("La verificación SHA-256 no coincide.")
                 }
             }
+        } catch (e: CancellationException) {
+            part.delete()
+            throw e
         } catch (e: Exception) {
             part.delete()
             throw e

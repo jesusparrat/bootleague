@@ -42,6 +42,7 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import es.bootleague.tv.ActivePlayback
 import es.bootleague.tv.AppViewModel
+import es.bootleague.tv.runSuspendCatchingSuspend
 import es.bootleague.tv.domain.SessionTelemetry
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.gateway.GatewayClient
@@ -132,7 +133,7 @@ fun PlayerScreen(
         }
         if (sid != null && pid != null) {
             withContext(Dispatchers.IO) {
-                runCatching { client.releaseViewer(sid, pid) }
+                runSuspendCatchingSuspend { client.releaseViewer(sid, pid) }
             }
         }
     }
@@ -212,7 +213,7 @@ fun PlayerScreen(
             val delayMs = StatPoll.intervalMs(playing, stablePolls)
             delay(delayMs)
             val stat = withContext(Dispatchers.IO) {
-                runCatching { client.sessionStat(sid).stat }.getOrNull()
+                runSuspendCatchingSuspend { client.sessionStat(sid).stat }.getOrNull()
             }
             if (stat != null) {
                 telemetry = stat
