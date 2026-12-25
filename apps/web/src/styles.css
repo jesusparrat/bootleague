@@ -682,6 +682,11 @@ textarea {
   outline-color: #f2f5f3;
 }
 
+.btn-continue {
+  max-width: min(100%, 42ch);
+  overflow-wrap: anywhere;
+}
+
 .stage-bar {
   display: flex;
   justify-content: space-between;

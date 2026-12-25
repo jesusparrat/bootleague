@@ -1,4 +1,5 @@
 import { sortSourcesForPlayback, type Source } from "@bootlyga/domain";
+import { isPlayableSource } from "./playable-source.ts";
 
 export type FailoverContext = {
   sources: readonly Source[];
@@ -13,7 +14,7 @@ export type FailoverContext = {
  */
 export function pickFailoverSource(ctx: FailoverContext): Source | null {
   if (ctx.manualSourcePick) return null;
-  const ordered = sortSourcesForPlayback(ctx.sources, ctx.failedSourceIds);
+  const ordered = sortSourcesForPlayback(ctx.sources, ctx.failedSourceIds).filter(isPlayableSource);
   const next = ordered.find((source) => !ctx.attemptedSourceIds.has(source.id));
   return next ?? null;
 }

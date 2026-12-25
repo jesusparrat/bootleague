@@ -24,6 +24,7 @@ import { applyPairingCodeToDialog } from "./pairing-dialog-flow.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
+import { clearLastChannelFromSession, resolveContinueTarget, readLastChannel } from "./continue-watching.ts";
 import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
@@ -88,6 +89,15 @@ const stageActions = {
   },
 };
 
+function continueWatching() {
+  const target = resolveContinueTarget(state.catalog, readLastChannel());
+  if (!target) {
+    ui.renderStage();
+    return;
+  }
+  void playSource(state, ui, target.channel, target.source, { manual: false });
+}
+
 function onPlayerState(playerState: PlayerState) {
   handlePlayerState(state, ui, playerState);
 }
@@ -149,6 +159,7 @@ function signOut() {
   closePairDialog();
   channelEditor.close();
   clearToken();
+  clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
   agendaForced = false;
   const currentApi = state.api;
   void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
@@ -348,6 +359,10 @@ dom.fullscreenExit.addEventListener("click", () => {
 
 document.addEventListener("fullscreenchange", syncFullscreenButton);
 document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
+
+dom.continueWatching.addEventListener("click", () => {
+  continueWatching();
+});
 
 dom.overlayPlay.addEventListener("click", () => {
   void state.player?.resume();

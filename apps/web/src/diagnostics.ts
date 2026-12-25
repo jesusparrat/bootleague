@@ -118,6 +118,11 @@ export function getIncidents(): Incident[] {
   return incidents.map((incident) => ({ ...incident }));
 }
 
+export function getLastIncident(): Incident | null {
+  const last = incidents.at(-1);
+  return last ? { ...last } : null;
+}
+
 export function clearIncidents(): void {
   incidents = [];
   notify();

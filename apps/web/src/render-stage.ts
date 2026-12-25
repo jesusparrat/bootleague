@@ -2,12 +2,26 @@ import { sourceHealthTier, type Source, type SourceHealth } from "@bootlyga/doma
 import { formatSourceHealth, sourceHealthTierLabel } from "./agenda-helpers.ts";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
+import { readLastChannel, resolveContinueTarget } from "./continue-watching.ts";
+import { getLastIncident } from "./diagnostics.ts";
+import { stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
 export type StageActions = {
   onPickSource(channelId: string, sourceId: string): void;
 };
+
+function updateContinueWatching(state: AppState): void {
+  const target = resolveContinueTarget(state.catalog, readLastChannel());
+  if (!target) {
+    dom.continueWatching.hidden = true;
+    dom.continueWatching.textContent = "";
+    return;
+  }
+  dom.continueWatching.hidden = false;
+  dom.continueWatching.textContent = `Continuar viendo: ${target.channel.name}`;
+}
 
 function updateStagePeers(text: string | null): void {
   if (text) {
@@ -45,9 +59,12 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlaySettings.hidden = hasChannels;
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
+    updateContinueWatching(state);
     renderSources(null, actions);
     return;
   }
+
+  dom.continueWatching.hidden = true;
 
   const { channel, source, sources } = selection;
   const sourceIndex = sources.findIndex((item) => item.id === source.id);
@@ -91,12 +108,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
   } else if (phase === "error") {
+    const diagnosis = stageDiagnosisMessage(getLastIncident(), state.playerState.message);
     dom.stageKicker.textContent = "Error";
     updateStagePeers(null);
-    dom.stageStatus.textContent = telemetryLine ? `${state.playerState.message} (${telemetryLine})` : state.playerState.message;
+    dom.stageStatus.textContent = telemetryLine ? `${diagnosis} (${telemetryLine})` : diagnosis;
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = state.playerState.message || "El motor no ha entregado vídeo.";
+    dom.overlayDetail.textContent = diagnosis;
     dom.overlayRetry.hidden = false;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else {

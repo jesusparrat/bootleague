@@ -1,7 +1,9 @@
 import type { Channel, Source } from "@bootlyga/domain";
 import type { AppState } from "./app-state.ts";
 import { activeSelection } from "./catalog-view.ts";
+import { writeLastChannel } from "./continue-watching.ts";
 import { pickFailoverSource } from "./failover.ts";
+import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "./playable-source.ts";
 import type { PlayerState } from "./player.ts";
 
 export type PlaybackUi = {
@@ -31,6 +33,14 @@ export function handlePlayerState(
   ) {
     state.healthReportedForAttempt = true;
     const reportedId = state.activeSourceId;
+    const selection = activeSelection(state);
+    if (
+      selection
+      && state.activeChannelId === selection.channel.id
+      && state.activeSourceId === selection.source.id
+    ) {
+      writeLastChannel({ channelId: selection.channel.id, sourceId: selection.source.id });
+    }
     void state.api.reportSourceHealth(reportedId, true).then((result) => {
       if (!result?.source) return;
       state.catalog = {
@@ -65,7 +75,7 @@ export async function playSource(
   if (source.kind === "hls" && !source.acestreamId) {
     state.playerState = {
       phase: "error",
-      message: "Las fuentes HLS directas aún no tienen reproducción conectada en este gateway.",
+      message: DIRECT_HLS_NOT_CONNECTED_MESSAGE,
       telemetry: null,
     };
     ui.renderList();

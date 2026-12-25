@@ -75,6 +75,7 @@
               <p id="overlay-title" class="overlay-title">Elige un canal</p>
               <p id="overlay-detail" class="overlay-detail">Selecciona un canal de la lista para abrir el directo.</p>
               <div class="overlay-actions">
+                <button type="button" id="continue-watching" class="btn-overlay btn-continue" hidden>Continuar viendo</button>
                 <button type="button" id="overlay-play" class="btn-overlay" hidden>Reproducir ahora</button>
                 <button type="button" id="overlay-settings" class="btn-overlay" hidden>Añadir o importar canales</button>
                 <button type="button" id="overlay-retry" class="btn-overlay" hidden>Reintentar</button>
@@ -84,7 +85,7 @@
           </div>
 
           <div class="stage-bar">
-            <p id="stage-status" class="stage-status" role="status"></p>
+            <p id="stage-status" class="stage-status" role="status" aria-live="polite" aria-atomic="true"></p>
             <div class="stage-actions">
               <button type="button" id="fullscreen" class="btn-outline">Pantalla completa</button>
               <button type="button" id="stop" class="btn-solid" disabled>Parar</button>
