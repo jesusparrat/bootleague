@@ -114,6 +114,13 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun cancelDownload() {
+        val job = downloadJob
+        if (job?.isActive == true) {
+            job.cancel()
+        }
+    }
+
     fun downloadUpdate() {
         val remote = pendingRemote ?: return
         val activeJob = downloadJob
