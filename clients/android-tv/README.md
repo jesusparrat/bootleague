@@ -74,3 +74,45 @@ Con **código de 6 dígitos**, usa solo **Canjear código y guardar** (el códig
 ## CI
 
 El workflow `.github/workflows/android-tv.yml` ejecuta tests unitarios y genera el APK debug en cada cambio bajo `clients/android-tv/`.
+
+## Releases firmadas y actualización OTA
+
+Las versiones de producción para Android TV se publican con una etiqueta `android-tv-vX.Y.Z` que tiene que coincidir con `versionName` en `app/build.gradle.kts`, y un `versionCode` entero estrictamente creciente respecto a la release anterior de Android TV.
+
+### Configuración única (Jesús)
+
+1. Crear el keystore de release (guardar copia de seguridad fuera del repositorio):
+
+```bash
+keytool -genkeypair -v \
+  -keystore bootlyga-tv-release.jks \
+  -alias bootlyga-tv \
+  -keyalg RSA -keysize 2048 -validity 10000 \
+  -storetype JKS
+```
+
+2. Añadir estos secretos en GitHub (Settings → Secrets and variables → Actions):
+
+| Secret | Valor |
+|--------|--------|
+| `BOOTLYGA_KEYSTORE_BASE64` | Salida de `base64 -w0 bootlyga-tv-release.jks` (en macOS: `base64 -i bootlyga-tv-release.jks`) |
+| `BOOTLYGA_STORE_PASSWORD` | Contraseña del keystore |
+| `BOOTLYGA_KEY_ALIAS` | Alias de la clave (por ejemplo `bootlyga-tv`) |
+| `BOOTLYGA_KEY_PASSWORD` | Contraseña de la clave |
+
+3. Subir una release: incrementar `versionCode` y `versionName` en `app/build.gradle.kts`, commit, etiqueta y push:
+
+```bash
+git tag android-tv-v0.2.0
+git push origin android-tv-v0.2.0
+```
+
+El workflow de release firma el APK, genera `latest.json` (URL del APK, SHA-256, `minSdk`, notas) y adjunta ambos a la GitHub Release de esa etiqueta.
+
+### Cambio de debug a release en el televisor
+
+El APK debug y el firmado no comparten firma. La primera vez que instales una release firmada, desinstala la app debug y instala la release (OTA desde Ajustes o descarga manual desde la release).
+
+### Buscar actualización en la app
+
+En **Ajustes**, **Buscar actualización** consulta la API de GitHub Releases del repositorio público, elige la release más reciente con etiqueta `android-tv-v*`, descarga `latest.json` y el APK por HTTPS, verifica SHA-256 y abre el instalador del sistema. Hace falta permitir «Instalar aplicaciones desconocidas» para Bootlyga TV si el sistema lo pide.
