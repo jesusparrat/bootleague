@@ -22,6 +22,8 @@ import { createApi, redeemPairingCode } from "./api.ts";
 import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { applyPairingCodeToDialog } from "./pairing-dialog-flow.ts";
+import { decidePairLanding, takePairCodeFromLocation } from "./pairing-link.ts";
+import { clearPairingOffer, paintPairingOffer } from "./pairing-offer.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
@@ -184,6 +186,8 @@ function signOut() {
       dom.gate.reset();
       dom.pairRedeemForm.reset();
       dom.pairRedeemError.textContent = "";
+      dom.pairLandingNotice.hidden = true;
+      dom.pairLandingNotice.textContent = "";
       showGate();
     });
 }
@@ -232,10 +236,11 @@ function formatCountdown(ms: number): string {
 async function openPairDialog() {
   if (!state.api) return;
   if (!dom.pairDialog.open) dom.pairDialog.showModal();
-  dom.pairCode.textContent = "";
+  clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
   dom.pairStatus.textContent = "";
   dom.pairCountdown.textContent = "Generando el código.";
   dom.pairCopy.disabled = true;
+  dom.pairCopyLink.disabled = true;
   dom.pairRenew.hidden = true;
   if (pairTimer !== null) window.clearInterval(pairTimer);
   pairTimer = null;
@@ -243,10 +248,15 @@ async function openPairDialog() {
     const result = await state.api.createPairingCode();
     applyPairingCodeToDialog(dom.pairDialog.open, result, {
       setCode(code) {
-        dom.pairCode.textContent = code;
+        paintPairingOffer(
+          { codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink },
+          window.location.origin,
+          code,
+        );
       },
       enableCopy() {
         dom.pairCopy.disabled = false;
+        dom.pairCopyLink.disabled = false;
       },
       startCountdown(expiresAtIso) {
         const expiresAt = Date.parse(expiresAtIso);
@@ -255,6 +265,7 @@ async function openPairDialog() {
           if (left <= 0) {
             dom.pairCountdown.textContent = "El código ha caducado.";
             dom.pairCopy.disabled = true;
+            dom.pairCopyLink.disabled = true;
             dom.pairRenew.hidden = false;
             if (pairTimer !== null) window.clearInterval(pairTimer);
             pairTimer = null;
@@ -267,6 +278,7 @@ async function openPairDialog() {
       },
     });
   } catch (error) {
+    clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
     dom.pairCountdown.textContent = "";
     dom.pairStatus.textContent = error instanceof Error ? error.message : "No se ha podido crear el código.";
     dom.pairRenew.hidden = false;
@@ -279,7 +291,7 @@ dom.pairClose.addEventListener("click", closePairDialog);
 dom.pairDialog.addEventListener("close", () => {
   if (pairTimer !== null) window.clearInterval(pairTimer);
   pairTimer = null;
-  dom.pairCode.textContent = "";
+  clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
 });
 dom.pairCopy.addEventListener("click", () => {
   const code = dom.pairCode.textContent ?? "";
@@ -288,6 +300,27 @@ dom.pairCopy.addEventListener("click", () => {
     dom.pairStatus.textContent = outcome === "copied" ? "Código copiado." : MANUAL_COPY_HINT;
   });
 });
+dom.pairCopyLink.addEventListener("click", () => {
+  const link = dom.pairLink.textContent ?? "";
+  if (!link) return;
+  void copyTextSafe(link, navigator.clipboard).then((outcome) => {
+    if (outcome === "copied") {
+      dom.pairStatus.textContent = "Enlace copiado.";
+      return;
+    }
+    selectPairLink();
+    dom.pairStatus.textContent = "No se ha podido copiar. El enlace está seleccionado: cópialo a mano.";
+  });
+});
+
+function selectPairLink() {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.selectNodeContents(dom.pairLink);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
 
 dom.gate.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -399,9 +432,57 @@ document.addEventListener("keydown", (event) => {
   ui.renderList();
 });
 
-const stored = loadToken();
-if (stored) void enter(stored);
-else showGate();
+const pendingPairCode = takePairCodeFromLocation(window.location, window.history);
+
+void bootWithOptionalPair();
+
+async function bootWithOptionalPair() {
+  const stored = loadToken();
+  if (stored) await enter(stored);
+  else showGate();
+  await applyPendingPairCode(pendingPairCode);
+}
+
+function showPairLandingNotice(message: string) {
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.textContent = message;
+}
+
+function fillRedeemCode(code: string) {
+  const field = dom.pairRedeemForm.elements.namedItem("code");
+  if (field instanceof HTMLInputElement) field.value = code;
+  dom.pairRedeemDetails.open = true;
+}
+
+async function applyPendingPairCode(code: string | null) {
+  if (code === null) return;
+  const onGate = !dom.gatePanel.hidden;
+  const decision = decidePairLanding({
+    code,
+    authenticated: !onGate,
+    role: state.sessionRole,
+  });
+  if (decision.kind === "ignore") return;
+  if (decision.kind === "keep-session") {
+    showPairLandingNotice(decision.message);
+    return;
+  }
+  fillRedeemCode(code);
+  if (decision.kind === "invalid") {
+    dom.pairRedeemError.textContent = decision.message;
+    return;
+  }
+  dom.pairRedeemError.textContent = "Canjeando el código.";
+  try {
+    const token = await redeemPairingCode(decision.code);
+    saveToken(token, gateRemember());
+    await enter(token);
+  } catch (error) {
+    showGate();
+    fillRedeemCode(code);
+    dom.pairRedeemError.textContent = error instanceof Error ? error.message : "No se ha podido canjear el código.";
+  }
+}
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js");
