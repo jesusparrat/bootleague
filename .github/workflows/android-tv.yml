@@ -45,9 +45,7 @@ jobs:
           export ANDROID_SDK_ROOT="${SDK}"
           export ANDROID_HOME="${SDK}"
           export PATH="${SDK}/cmdline-tools/latest/bin:${SDK}/platform-tools:${PATH}"
-          set +o pipefail
-          yes | sdkmanager --licenses >/dev/null
-          set -o pipefail
+          set +o pipefail; yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null; set -o pipefail
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           echo "sdk.dir=${SDK}" >> local.properties
           echo "ANDROID_SDK_ROOT=${SDK}" >> "${GITHUB_ENV}"
@@ -182,9 +180,7 @@ jobs:
           export ANDROID_SDK_ROOT="${SDK}"
           export ANDROID_HOME="${SDK}"
           export PATH="${SDK}/cmdline-tools/latest/bin:${SDK}/platform-tools:${PATH}"
-          set +o pipefail
-          yes | sdkmanager --licenses >/dev/null
-          set -o pipefail
+          set +o pipefail; yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null; set -o pipefail
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
           echo "sdk.dir=${SDK}" >> local.properties
           echo "ANDROID_SDK_ROOT=${SDK}" >> "${GITHUB_ENV}"
