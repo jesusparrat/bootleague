@@ -1,6 +1,7 @@
 import type { AgendaEvent, Catalog, Channel, Section, Source, Sport } from "@bootlyga/domain";
 import type { Api } from "./api.ts";
 import type { Player, PlayerState } from "./player.ts";
+import type { SessionRole } from "./session-role.ts";
 
 export type DeskTab = "channels" | "agenda";
 export type SectionFilter = "all" | Section;
@@ -33,6 +34,8 @@ export type AppState = {
   playbackRoundAt: number;
   /** Identificador del intento de playSource en curso (evita carreras con stop() lento). */
   playbackAttemptId: number;
+  /** Rol devuelto por GET /v1/me; null si aún no se conoce o la respuesta no es válida. */
+  sessionRole: SessionRole | null;
 };
 
 export function createAppState(): AppState {
@@ -62,6 +65,7 @@ export function createAppState(): AppState {
     healthReportedForAttempt: false,
     playbackRoundAt: 0,
     playbackAttemptId: 0,
+    sessionRole: null,
   };
 }
 

@@ -31,10 +31,19 @@ import {
 } from "./authStore.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
-import { applyCors } from "./cors.ts";
+import {
+  applyCors,
+  isApplicationJsonContentType,
+  rejectDisallowedPairingOrigin,
+} from "./cors.ts";
 import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
 import { HttpError, type UpstreamReason } from "./errors.ts";
 import { createHealthTracker, type HealthTracker, type HealthTrackerOptions } from "./healthTracker.ts";
+import {
+  createHealthReportThrottle,
+  DEFAULT_HEALTH_REPORT_THROTTLE_MS,
+  type HealthReportThrottle,
+} from "./healthReportThrottle.ts";
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
@@ -64,6 +73,8 @@ export type AppDeps = {
   pairing?: PairingManager;
   pairingOptions?: Omit<PairingOptions, "clock">;
   authStore?: AuthStore;
+  healthReportThrottle?: HealthReportThrottle;
+  healthReportThrottleMs?: number;
 };
 
 export type AppServer = Server & {
@@ -96,6 +107,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     onOpenResult: (aceId, ok) => {
       if (!ok) health.recordOpenOutcome(aceId, false);
     },
+  });
+  const healthReportThrottle = deps.healthReportThrottle ?? createHealthReportThrottle({
+    clock: config.clock,
+    windowMs: deps.healthReportThrottleMs ?? DEFAULT_HEALTH_REPORT_THROTTLE_MS,
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
   let probeAt = Number.NEGATIVE_INFINITY;
@@ -137,19 +152,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     });
   });
 
-  let shuttingDown: Promise<void> | null = null;
-  function disposeResources(): Promise<void> {
-    if (!shuttingDown) {
-      shuttingDown = Promise.all([sessions.dispose(), health.dispose()]).then(() => {
-        authStore.close();
-      });
-    }
-    return shuttingDown;
-  }
-
-  server.on("close", () => {
-    void disposeResources();
-  });
+  let shutdownPromise: Promise<void> | null = null;
 
   async function mutateCatalog<T>(
     fn: (current: Catalog) => { catalog: Catalog; value: T },
@@ -228,6 +231,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
 
     if (req.method === "POST" && url.pathname === "/v1/pairing/redeem") {
+      if (rejectDisallowedPairingOrigin(req, res, config.corsOrigins)) return;
+      if (!isApplicationJsonContentType(req.headers["content-type"])) {
+        sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
+        return;
+      }
       const body = await readJson(req);
       const clientKey = req.socket.remoteAddress ?? "unknown";
       const result = pairing.redeem(body.code, clientKey);
@@ -237,7 +245,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       }
       const name = sanitizeDeviceName(body.name);
       const { token } = authStore.createLectorDevice(name, new Date(config.clock.now()).toISOString());
-      sendJson(res, 200, { token });
+      sendJson(res, 201, { token });
       return;
     }
 
@@ -463,7 +471,14 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente no válido.");
       const body = await readJson(req);
       const input = parseReportHealth(body);
-      const value = await health.reportSource(sourceId, input.ok, input.at);
+      const throttle = healthReportThrottle.tryConsume(ctx.deviceId, sourceId);
+      if (!throttle.ok) {
+        sendJson(res, 429, { error: "Demasiados informes de salud." }, {
+          "retry-after": String(throttle.retryAfterSec),
+        });
+        return true;
+      }
+      const value = await health.reportSource(sourceId, input.ok);
       sendJson(res, 200, value);
       return true;
     }
@@ -663,13 +678,22 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
   return Object.assign(server, {
     async shutdown() {
-      const closed = server.listening
-        ? new Promise<void>((resolve, reject) => {
-            server.close((error) => (error ? reject(error) : resolve()));
-            server.closeIdleConnections?.();
-          })
-        : Promise.resolve();
-      await Promise.all([disposeResources(), closed]);
+      if (shutdownPromise) return shutdownPromise;
+      shutdownPromise = (async () => {
+        const closed = server.listening
+          ? new Promise<void>((resolve, reject) => {
+              server.close((error) => (error ? reject(error) : resolve()));
+              server.closeIdleConnections?.();
+            })
+          : Promise.resolve();
+        try {
+          await Promise.all([sessions.dispose(), closed]);
+        } finally {
+          await health.dispose();
+          authStore.close();
+        }
+      })();
+      return shutdownPromise;
     },
   });
 }

@@ -3,6 +3,7 @@ import { formatDial, formatSourceHealth, signalBarSegments } from "./agenda-help
 import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
+import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
@@ -189,9 +190,11 @@ function renderManageChannels(state: AppState, actions: ChannelListActions): voi
   if (!list) return;
   const empty = document.querySelector<HTMLElement>("#manage-channels-empty");
   const channels = state.catalog.channels;
-  if (empty) empty.hidden = channels.length > 0;
+  const manage = canManageCatalog(state.sessionRole);
+  if (empty) empty.hidden = channels.length > 0 || !manage;
 
   list.replaceChildren();
+  if (!manage) return;
   for (const channel of channels) {
     const row = document.createElement("li");
     row.className = "manage-channel-row";
