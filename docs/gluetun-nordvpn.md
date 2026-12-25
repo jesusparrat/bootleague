@@ -36,7 +36,7 @@ Archivo: `compose.gluetun.example.yaml`.
 
 No se publica el puerto `6878` en el host: el motor sigue siendo interno a Docker.
 
-`cap_drop: [ALL]` y `security_opt: [no-new-privileges:true]` del motor real se mantienen en el overlay: en Linux las capabilities son por proceso; el contenedor `engine` sigue sin privilegios aunque comparta red con `gluetun`.
+Con motor real, `cap_drop: [ALL]` y `security_opt: [no-new-privileges:true]` vienen de `compose.engine.yaml` (no se repiten en este overlay: Compose concatena listas y falla al fusionar). En Linux las capabilities son por proceso; el contenedor `engine` sigue sin privilegios aunque comparta red con `gluetun`.
 
 ## Arranque
 

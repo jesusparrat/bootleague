@@ -51,10 +51,6 @@ services:
       gluetun:
         condition: service_healthy
         restart: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
 
   gateway:
     depends_on:

@@ -25,9 +25,9 @@ Archivo: `watchdog.example.sh`
 
 | Variable | Por defecto | Uso |
 | --- | --- | --- |
-| `BOOTLYGA_DIR` | Raíz del repo (dos niveles sobre este directorio) | Donde están los compose |
-| `COMPOSE_FILE_*` | `compose.yaml`, `compose.engine.yaml`, `compose.gluetun.example.yaml` | Rutas a overlays |
-| `GLUETUN_OVERLAY` | `1` si detecta contenedor `gluetun` | Fuerza overlay Gluetun |
+| `BOOTLYGA_DIR` | Auto solo si el script sigue en `ops/watchdog/` dentro del clone | **Obligatorio** si copias el script a `/usr/local/bin` |
+| `COMPOSE_FILE_*` | `compose.yaml`, `compose.engine.yaml`, `compose.gluetun.example.yaml` | Rutas a overlays bajo `BOOTLYGA_DIR` |
+| `GLUETUN_OVERLAY` | `1`/`0` o detección (`ps -a gluetun`, etiquetas del contenedor `engine`) | Con overlay activo, los reinicios del motor siempre incluyen `compose.gluetun.example.yaml` |
 | `GATEWAY_READY_URL` | `http://127.0.0.1:8080/health/ready` | URL de readiness |
 | `LOG_FILE` | `/var/log/bootlyga-watchdog.log` | Log append (si el directorio es escribible) |
 
@@ -40,13 +40,25 @@ chmod 750 ops/watchdog/watchdog.example.sh
 sudo cp ops/watchdog/watchdog.example.sh /usr/local/bin/bootlyga-watchdog.sh
 ```
 
-Cron (cada 5 minutos):
+Cron (cada 5 minutos; ajusta la ruta del clone):
 
 ```cron
-*/5 * * * * root /usr/local/bin/bootlyga-watchdog.sh >> /var/log/bootlyga-watchdog.log 2>&1
+*/5 * * * * root BOOTLYGA_DIR=/opt/bootlyga GLUETUN_OVERLAY=1 /usr/local/bin/bootlyga-watchdog.sh >> /var/log/bootlyga-watchdog.log 2>&1
 ```
 
-Ejemplo de **systemd timer**: unidad `bootlyga-watchdog.service` que ejecute el script y un timer `OnUnitActiveSec=5min`.
+Sin VPN Gluetun, omite `GLUETUN_OVERLAY=1` (la detección suele bastar si ya levantaste el overlay alguna vez).
+
+Ejemplo de **systemd** (`bootlyga-watchdog.service`):
+
+```ini
+[Service]
+Type=oneshot
+Environment=BOOTLYGA_DIR=/opt/bootlyga
+Environment=GLUETUN_OVERLAY=1
+ExecStart=/usr/local/bin/bootlyga-watchdog.sh
+```
+
+Timer `OnUnitActiveSec=5min` en una unidad `bootlyga-watchdog.timer` aparte.
 
 ## Modo dry-run
 

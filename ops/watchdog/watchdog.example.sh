@@ -3,14 +3,32 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 DRY_RUN=0
 if [[ "${1:-}" == "--dry-run" ]]; then
   DRY_RUN=1
 fi
 
-BOOTLYGA_DIR="${BOOTLYGA_DIR:-${REPO_ROOT}}"
+resolve_bootlyga_dir() {
+  if [[ -n "${BOOTLYGA_DIR:-}" ]]; then
+    if [[ ! -f "${BOOTLYGA_DIR}/compose.yaml" ]]; then
+      echo "BOOTLYGA_DIR=${BOOTLYGA_DIR} no contiene compose.yaml" >&2
+      exit 1
+    fi
+    printf '%s' "${BOOTLYGA_DIR}"
+    return
+  fi
+  local candidate
+  candidate="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+  if [[ -f "${candidate}/compose.yaml" ]]; then
+    printf '%s' "${candidate}"
+    return
+  fi
+  echo "No se encontró compose.yaml. Si copiaste el script fuera del repo, define BOOTLYGA_DIR (ruta al clon de Bootlyga)." >&2
+  exit 1
+}
+
+BOOTLYGA_DIR="$(resolve_bootlyga_dir)"
 COMPOSE_FILE_BASE="${COMPOSE_FILE_BASE:-${BOOTLYGA_DIR}/compose.yaml}"
 COMPOSE_FILE_ENGINE="${COMPOSE_FILE_ENGINE:-${BOOTLYGA_DIR}/compose.engine.yaml}"
 COMPOSE_FILE_GLUETUN="${COMPOSE_FILE_GLUETUN:-${BOOTLYGA_DIR}/compose.gluetun.example.yaml}"
@@ -25,29 +43,83 @@ LAST_RESTART_FILE="${STATE_DIR}/last_restart_epoch"
 RESTART_COUNT_FILE="${STATE_DIR}/restart_count"
 WINDOW_START_FILE="${STATE_DIR}/window_start_epoch"
 
+GLUETUN_OVERLAY_ACTIVE=0
+
 log() {
-  local line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"
+  local line
+  line="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"
   echo "${line}"
   if [[ -w "$(dirname "${LOG_FILE}")" ]] 2>/dev/null; then
     echo "${line}" >>"${LOG_FILE}"
   fi
 }
 
-compose_cmd() {
-  local -a files=(-f "${COMPOSE_FILE_BASE}")
+compose_files_build() {
+  local -n _out=$1
+  local include_gluetun="${2:-${GLUETUN_OVERLAY_ACTIVE}}"
+  _out=(-f "${COMPOSE_FILE_BASE}")
   if [[ -f "${COMPOSE_FILE_ENGINE}" ]]; then
-    files+=(-f "${COMPOSE_FILE_ENGINE}")
+    _out+=(-f "${COMPOSE_FILE_ENGINE}")
   fi
-  if [[ "${GLUETUN_OVERLAY:-}" == "1" ]] && [[ -f "${COMPOSE_FILE_GLUETUN}" ]]; then
-    files+=(-f "${COMPOSE_FILE_GLUETUN}")
+  if [[ "${include_gluetun}" -eq 1 ]] && [[ -f "${COMPOSE_FILE_GLUETUN}" ]]; then
+    _out+=(-f "${COMPOSE_FILE_GLUETUN}")
   fi
+}
+
+compose_cmd() {
+  local -a files=()
+  compose_files_build files
   docker compose "${files[@]}" "$@"
+}
+
+compose_cmd_with_gluetun() {
+  local -a files=()
+  compose_files_build files 1
+  docker compose "${files[@]}" "$@"
+}
+
+engine_uses_gluetun_overlay() {
+  local engine_cid config_files network_mode
+  engine_cid="$(compose_cmd_with_gluetun ps -a -q engine 2>/dev/null | head -n1 || true)"
+  if [[ -z "${engine_cid}" ]]; then
+    return 1
+  fi
+  config_files="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "${engine_cid}" 2>/dev/null || true)"
+  if [[ "${config_files}" == *"gluetun"* ]]; then
+    return 0
+  fi
+  network_mode="$(docker inspect --format '{{.HostConfig.NetworkMode}}' "${engine_cid}" 2>/dev/null || true)"
+  [[ "${network_mode}" == *"gluetun"* ]]
+}
+
+init_gluetun_overlay() {
+  if [[ "${GLUETUN_OVERLAY:-}" == "0" ]]; then
+    GLUETUN_OVERLAY_ACTIVE=0
+    return
+  fi
+  if [[ "${GLUETUN_OVERLAY:-}" == "1" ]]; then
+    GLUETUN_OVERLAY_ACTIVE=1
+    return
+  fi
+  if [[ ! -f "${COMPOSE_FILE_GLUETUN}" ]]; then
+    GLUETUN_OVERLAY_ACTIVE=0
+    return
+  fi
+  if compose_cmd_with_gluetun ps -a -q gluetun 2>/dev/null | grep -q .; then
+    GLUETUN_OVERLAY_ACTIVE=1
+    return
+  fi
+  if engine_uses_gluetun_overlay; then
+    GLUETUN_OVERLAY_ACTIVE=1
+    return
+  fi
+  GLUETUN_OVERLAY_ACTIVE=0
 }
 
 container_health() {
   local service="$1"
   local cid
-  cid="$(compose_cmd ps -q "${service}" 2>/dev/null | head -n1 || true)"
+  cid="$(compose_cmd ps -a -q "${service}" 2>/dev/null | head -n1 || true)"
   if [[ -z "${cid}" ]]; then
     echo "missing"
     return
@@ -115,14 +187,18 @@ do_restart() {
   local now="$1"
   local reason="$2"
   if ! can_restart "${now}"; then
-    return 1
+    return 0
   fi
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    log "DRY-RUN: reiniciaría por: ${reason}"
+    if [[ "${GLUETUN_OVERLAY_ACTIVE}" -eq 1 ]]; then
+      log "DRY-RUN: reiniciaría gluetun y engine por: ${reason}"
+    else
+      log "DRY-RUN: reiniciaría engine y gateway por: ${reason}"
+    fi
     return 0
   fi
   log "Reiniciando servicios por: ${reason}"
-  if [[ "${GLUETUN_OVERLAY:-}" == "1" ]] && compose_cmd ps -q gluetun 2>/dev/null | grep -q .; then
+  if [[ "${GLUETUN_OVERLAY_ACTIVE}" -eq 1 ]]; then
     compose_cmd up -d --force-recreate gluetun engine
   else
     compose_cmd up -d --force-recreate engine
@@ -144,9 +220,7 @@ main() {
     exit 1
   fi
 
-  if compose_cmd ps -q gluetun 2>/dev/null | grep -q .; then
-    export GLUETUN_OVERLAY=1
-  fi
+  init_gluetun_overlay
 
   local now
   now="$(date +%s)"
@@ -157,11 +231,11 @@ main() {
   fi
   engine_h="$(container_health engine)"
   gluetun_h="skipped"
-  if [[ "${GLUETUN_OVERLAY:-}" == "1" ]]; then
+  if [[ "${GLUETUN_OVERLAY_ACTIVE}" -eq 1 ]]; then
     gluetun_h="$(container_health gluetun)"
   fi
 
-  log "Estado: gateway_ready=${gateway_ok} engine_health=${engine_h} gluetun_health=${gluetun_h}"
+  log "Estado: gateway_ready=${gateway_ok} engine_health=${engine_h} gluetun_health=${gluetun_h} gluetun_overlay=${GLUETUN_OVERLAY_ACTIVE}"
 
   local need_restart=0
   local reason=""
@@ -170,7 +244,7 @@ main() {
     need_restart=1
     reason="motor unhealthy o ausente (engine=${engine_h})"
   fi
-  if [[ "${GLUETUN_OVERLAY:-}" == "1" ]] && { [[ "${gluetun_h}" == "unhealthy" ]] || [[ "${gluetun_h}" == "missing" ]]; }; then
+  if [[ "${GLUETUN_OVERLAY_ACTIVE}" -eq 1 ]] && { [[ "${gluetun_h}" == "unhealthy" ]] || [[ "${gluetun_h}" == "missing" ]]; }; then
     need_restart=1
     reason="gluetun unhealthy o ausente (${gluetun_h}); se recreará gluetun y engine"
   fi
@@ -182,7 +256,8 @@ main() {
   fi
 
   if [[ "${need_restart}" -eq 1 ]]; then
-    if [[ "${gateway_ok}" -eq 0 ]] && [[ "${engine_h}" == "healthy" ]] && [[ "${gluetun_h}" != "unhealthy" ]] && [[ "${gluetun_h}" != "missing" ]]; then
+    if [[ "${gateway_ok}" -eq 0 ]] && [[ "${engine_h}" == "healthy" ]] \
+      && [[ "${GLUETUN_OVERLAY_ACTIVE}" -eq 0 || ( "${gluetun_h}" != "unhealthy" && "${gluetun_h}" != "missing" ) ]]; then
       if can_restart "${now}"; then
         if [[ "${DRY_RUN}" -eq 1 ]]; then
           log "DRY-RUN: reiniciaría solo gateway por: ${reason}"
