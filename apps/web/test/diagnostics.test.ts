@@ -6,10 +6,12 @@ import {
   createPeersTracker,
   formatIncidentLabel,
   getIncidents,
+  getLastIncidentSince,
   MAX_INCIDENTS,
   readUpstreamReason,
   recordIncident,
   sanitizeDetail,
+  setIncidentPlaybackRound,
   subscribeIncidents,
 } from "../src/diagnostics.ts";
 
@@ -102,6 +104,16 @@ describe("diagnostics", () => {
     recordIncident({ source: "api" });
     assert.equal(calls, 2);
     assert.equal(getIncidents().length, 1);
+  });
+
+  it("playbackRound explícito conserva la ronda aunque avance la global", () => {
+    setIncidentPlaybackRound(1);
+    recordIncident({ source: "api", detail: "ronda 1", playbackRound: 1 });
+    setIncidentPlaybackRound(9);
+    recordIncident({ source: "api", detail: "ronda 9 tardía", playbackRound: 1, now: 2 });
+    assert.equal(getLastIncidentSince(1)?.detail, "ronda 9 tardía");
+    assert.equal(getIncidents().filter((i) => i.playbackRound === 1).length, 2);
+    assert.equal(getIncidents().at(-1)?.playbackRound, 1);
   });
 
   it("etiqueta en español y lectura de cabecera", () => {

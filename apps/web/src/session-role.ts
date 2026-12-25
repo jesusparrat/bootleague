@@ -17,6 +17,8 @@ export type AdminChromeTargets = {
   importSection: HTMLElement;
   manageSection: HTMLElement;
   pairOpen: HTMLButtonElement;
+  agendaCreateDetails: HTMLElement;
+  agendaImportDetails: HTMLElement;
 };
 
 export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeTargets): void {
@@ -25,6 +27,8 @@ export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeT
   targets.importSection.hidden = !show;
   targets.manageSection.hidden = !show;
   targets.pairOpen.hidden = !show;
+  targets.agendaCreateDetails.hidden = !show;
+  targets.agendaImportDetails.hidden = !show;
 }
 
 export function shouldShowOverlaySettings(role: SessionRole | null, hasChannels: boolean): boolean {
