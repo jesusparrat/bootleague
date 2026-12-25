@@ -16,7 +16,6 @@ describe("emparejamiento de 6 dígitos", () => {
   it("genera hasta 5 códigos, canjea una sola vez, caduca a los 5 min y aplica rate-limit", () => {
     const clock = manualClock(Date.parse("2026-12-22T20:00:00.000Z"));
     const pairing = createPairingManager({
-      token: TOKEN,
       clock,
       maxActiveCodes: 5,
       maxFailures: 3,
@@ -35,7 +34,7 @@ describe("emparejamiento de 6 dígitos", () => {
 
     const first = issued[0]!;
     const ok = pairing.redeem(first.code, "10.0.0.2");
-    assert.deepEqual(ok, { ok: true, token: TOKEN });
+    assert.deepEqual(ok, { ok: true });
     assert.equal(pairing.activeCount(), 4);
 
     // Un segundo canje del mismo código falla.
@@ -66,13 +65,12 @@ describe("emparejamiento de 6 dígitos", () => {
     // Tras expirar la ventana de rate-limit vuelve a aceptar intentos.
     void clock.advance(60_000);
     const fresh = pairing.issue();
-    assert.deepEqual(pairing.redeem(fresh.code, ip), { ok: true, token: TOKEN });
+    assert.deepEqual(pairing.redeem(fresh.code, ip), { ok: true });
   });
 
   it("rate-limit global: no se elude cambiando clientKey", () => {
     const clock = manualClock(Date.parse("2026-12-22T21:00:00.000Z"));
     const pairing = createPairingManager({
-      token: TOKEN,
       clock,
       maxFailures: 2,
       rateWindowMs: 60_000,
@@ -137,7 +135,9 @@ describe("emparejamiento de 6 dígitos", () => {
         body: JSON.stringify({ code: issued.code }),
       });
       assert.equal(redeemOk.status, 200);
-      assert.deepEqual(await redeemOk.json(), { token: TOKEN });
+      const redeemed = await redeemOk.json() as { token: string };
+      assert.match(redeemed.token, /^[A-Za-z0-9_-]{43}$/);
+      assert.notEqual(redeemed.token, TOKEN);
 
       const redeemAgain = await fetch(`${stack.base}/v1/pairing/redeem`, {
         method: "POST",
