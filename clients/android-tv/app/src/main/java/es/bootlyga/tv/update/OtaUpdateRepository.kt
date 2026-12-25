@@ -66,39 +66,40 @@ class OtaUpdateRepository(
         val part = File(updateDir, "bootlyga-tv-${remote.versionName}.apk.part")
         val finalApk = File(updateDir, "bootlyga-tv-${remote.versionName}.apk")
         part.delete()
-        val request = Request.Builder().url(apkUrl).build()
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw UpdateException("No se pudo descargar el APK (${response.code}).")
-            }
-            val body = response.body ?: throw UpdateException("Respuesta de descarga vacía.")
-            val total = body.contentLength().takeIf { it > 0 }
-            if (total != null && total > MAX_APK_BYTES) {
-                throw UpdateException("El APK supera el tamaño máximo permitido.")
-            }
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            var received = 0L
-            body.byteStream().use { input ->
-                part.outputStream().use { output ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (received + read > MAX_APK_BYTES) {
-                            throw UpdateException("El APK supera el tamaño máximo permitido.")
+        try {
+            val request = Request.Builder().url(apkUrl).build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw UpdateException("No se pudo descargar el APK (${response.code}).")
+                }
+                val body = response.body ?: throw UpdateException("Respuesta de descarga vacía.")
+                val total = body.contentLength().takeIf { it > 0 }
+                if (total != null) {
+                    DownloadByteGuard.ensureContentLength(total, MAX_APK_BYTES)
+                }
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                var received = 0L
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            received = DownloadByteGuard.addReceived(received, read, MAX_APK_BYTES)
+                            digest.update(buffer, 0, read)
+                            output.write(buffer, 0, read)
+                            onProgress(received, total)
                         }
-                        digest.update(buffer, 0, read)
-                        output.write(buffer, 0, read)
-                        received += read
-                        onProgress(received, total)
                     }
                 }
+                val computed = digest.digest().joinToString("") { b -> "%02x".format(b) }
+                if (!Sha256Verify.matchesExpected(computed, expectedSha)) {
+                    throw UpdateException("La verificación SHA-256 no coincide.")
+                }
             }
-            val computed = digest.digest().joinToString("") { b -> "%02x".format(b) }
-            if (!Sha256Verify.matchesExpected(computed, expectedSha)) {
-                part.delete()
-                throw UpdateException("La verificación SHA-256 no coincide.")
-            }
+        } catch (e: Exception) {
+            part.delete()
+            throw e
         }
         verifyArchive(part, remote.versionCode)
         if (finalApk.exists()) finalApk.delete()
@@ -174,7 +175,7 @@ class OtaUpdateRepository(
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .addInterceptor(HttpsRedirectGuard())
             .build()
     }

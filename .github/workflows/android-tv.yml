@@ -74,6 +74,7 @@ jobs:
       - name: Versiones en Gradle
         id: gradle_meta
         run: |
+          set -euo pipefail
           VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
           MIN_SDK=$(grep -E 'minSdk\s*=' app/build.gradle.kts | head -1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
@@ -82,31 +83,44 @@ jobs:
           echo "min_sdk=${MIN_SDK}" >> "${GITHUB_OUTPUT}"
 
       - name: Comprobar etiqueta
+        env:
+          EXPECTED_TAG: android-tv-v${{ steps.gradle_meta.outputs.version_name }}
+          ACTUAL_TAG: ${{ github.ref_name }}
         run: |
-          EXPECTED="android-tv-v${{ steps.gradle_meta.outputs.version_name }}"
-          ACTUAL="${GITHUB_REF_NAME}"
-          if [ "${ACTUAL}" != "${EXPECTED}" ]; then
-            echo "La etiqueta ${ACTUAL} no coincide con ${EXPECTED} (versionName en Gradle)."
+          set -euo pipefail
+          if [[ "${ACTUAL_TAG}" != "${EXPECTED_TAG}" ]]; then
+            echo "La etiqueta ${ACTUAL_TAG} no coincide con ${EXPECTED_TAG} (versionName en Gradle)."
             exit 1
           fi
 
       - name: Comprobar secretos de firma
+        env:
+          BOOTLYGA_KEYSTORE_BASE64: ${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}
+          BOOTLYGA_STORE_PASSWORD: ${{ secrets.BOOTLYGA_STORE_PASSWORD }}
+          BOOTLYGA_KEY_ALIAS: ${{ secrets.BOOTLYGA_KEY_ALIAS }}
+          BOOTLYGA_KEY_PASSWORD: ${{ secrets.BOOTLYGA_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           missing=0
-          if [ -z "${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}" ]; then echo "Falta el secret BOOTLYGA_KEYSTORE_BASE64"; missing=1; fi
-          if [ -z "${{ secrets.BOOTLYGA_STORE_PASSWORD }}" ]; then echo "Falta el secret BOOTLYGA_STORE_PASSWORD"; missing=1; fi
-          if [ -z "${{ secrets.BOOTLYGA_KEY_ALIAS }}" ]; then echo "Falta el secret BOOTLYGA_KEY_ALIAS"; missing=1; fi
-          if [ -z "${{ secrets.BOOTLYGA_KEY_PASSWORD }}" ]; then echo "Falta el secret BOOTLYGA_KEY_PASSWORD"; missing=1; fi
-          if [ "$missing" -ne 0 ]; then
+          for name in BOOTLYGA_KEYSTORE_BASE64 BOOTLYGA_STORE_PASSWORD BOOTLYGA_KEY_ALIAS BOOTLYGA_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "Falta el secret ${name}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
             echo "Configura los cuatro secretos de firma en el repositorio antes de publicar."
             exit 1
           fi
 
       - name: Preparar keystore
         id: keystore
+        env:
+          BOOTLYGA_KEYSTORE_BASE64: ${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}
         run: |
+          set -euo pipefail
           KEYSTORE="${RUNNER_TEMP}/release.jks"
-          echo "${{ secrets.BOOTLYGA_KEYSTORE_BASE64 }}" | base64 -d > "${KEYSTORE}"
+          printf '%s' "${BOOTLYGA_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE}"
           echo "path=${KEYSTORE}" >> "${GITHUB_OUTPUT}"
 
       - name: Comprobar versionCode frente a release anterior
@@ -114,6 +128,7 @@ jobs:
           VERSION_CODE: ${{ steps.gradle_meta.outputs.version_code }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           PREV=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/jesusparrat/bootlyga/releases?per_page=30" \
@@ -138,7 +153,7 @@ jobs:
                   best = max(best, int(latest.get('versionCode', -1)))
           print(best)
           ")
-          if [ "${PREV}" != "-1" ] && [ "${VERSION_CODE}" -le "${PREV}" ]; then
+          if [[ "${PREV}" != "-1" && "${VERSION_CODE}" -le "${PREV}" ]]; then
             echo "versionCode ${VERSION_CODE} tiene que ser mayor que el anterior (${PREV})."
             exit 1
           fi
@@ -167,13 +182,13 @@ jobs:
           echo "${SDK}/cmdline-tools/latest/bin" >> "${GITHUB_PATH}"
           echo "${SDK}/platform-tools" >> "${GITHUB_PATH}"
 
-      - name: APK release firmado
+      - name: Tests y APK release firmado
         env:
           BOOTLYGA_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           BOOTLYGA_STORE_PASSWORD: ${{ secrets.BOOTLYGA_STORE_PASSWORD }}
           BOOTLYGA_KEY_ALIAS: ${{ secrets.BOOTLYGA_KEY_ALIAS }}
           BOOTLYGA_KEY_PASSWORD: ${{ secrets.BOOTLYGA_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease
+        run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Generar latest.json y renombrar APK
         id: publish_meta
@@ -183,6 +198,7 @@ jobs:
           MIN_SDK: ${{ steps.gradle_meta.outputs.min_sdk }}
           TAG: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           APK_NAME="bootlyga-tv-${VERSION_NAME}.apk"
           cp "${APK_SRC}" "${APK_NAME}"
@@ -216,4 +232,8 @@ jobs:
 
       - name: Borrar keystore temporal
         if: always()
-        run: rm -f "${{ steps.keystore.outputs.path }}"
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+        run: |
+          set -euo pipefail
+          rm -f "${KEYSTORE_PATH:-}"

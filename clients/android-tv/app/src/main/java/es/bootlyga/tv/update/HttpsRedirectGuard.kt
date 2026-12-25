@@ -1,11 +1,10 @@
 package es.bootlyga.tv.update
 
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
- * Rechaza respuestas cuya URL final no sea https (incluidos redirects a http).
+ * Rechaza respuestas cuya URL final o cualquier redirect intermedio no sea https.
  */
 class HttpsRedirectGuard : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -14,11 +13,19 @@ class HttpsRedirectGuard : Interceptor {
             throw UpdateException("La petición no usa https: ${requestUrl.host}")
         }
         val response = chain.proceed(chain.request())
-        val finalUrl = response.request.url
-        if (!finalUrl.isHttps) {
-            response.close()
-            throw UpdateException("Redirect inseguro a ${finalUrl.scheme}://")
-        }
+        HttpsRedirectValidator.validateResponseChain(response)
         return response
+    }
+}
+
+object HttpsRedirectValidator {
+    fun validateResponseChain(response: Response) {
+        var current: Response? = response
+        while (current != null) {
+            if (!current.request.url.isHttps) {
+                throw UpdateException("Redirect inseguro a ${current.request.url.scheme}://")
+            }
+            current = current.priorResponse
+        }
     }
 }

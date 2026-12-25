@@ -1,5 +1,7 @@
 package es.bootlyga.tv.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,9 +52,7 @@ fun SettingsScreen(
         when (updateState) {
             is UpdateUiState.UpToDate,
             is UpdateUiState.Error,
-            -> {
-                updateButtonFocus.requestFocus()
-            }
+            -> runCatching { updateButtonFocus.requestFocus() }
             else -> Unit
         }
     }
@@ -60,6 +60,7 @@ fun SettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(48.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
@@ -226,7 +227,10 @@ private fun UpdateSection(
                         Text("Reintentar")
                     }
                 }
-                OutlinedButton(onClick = onDismissUpdateStatus) {
+                OutlinedButton(
+                    onClick = onDismissUpdateStatus,
+                    modifier = if (!state.canRetry) modifier else Modifier,
+                ) {
                     Text("Cerrar")
                 }
             }
