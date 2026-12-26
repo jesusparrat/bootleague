@@ -111,12 +111,22 @@ export async function playSource(
       phase: "error",
       message: DIRECT_HLS_NOT_CONNECTED_MESSAGE,
       telemetry: null,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     };
     ui.renderList();
     ui.renderStage();
     return;
   }
-  state.playerState = { phase: "connecting", message: "El motor está buscando pares.", telemetry: null };
+  state.playerState = {
+    phase: "connecting",
+    message: "El motor está buscando pares.",
+    telemetry: null,
+    hasPlayedCurrentGeneration: false,
+    rebufferStalled: false,
+    rebufferAnnounced: false,
+  };
   ui.renderList();
   ui.renderStage();
   await state.player.play(source.acestreamId, channel.name);
@@ -140,6 +150,9 @@ export async function handlePlaybackFailure(
       phase: "error",
       message,
       telemetry,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     };
     state.failoverInFlight = false;
     if (kind === "auth" && ui.onUnauthorized) {
@@ -162,6 +175,9 @@ export async function handlePlaybackFailure(
       phase: "error",
       message,
       telemetry,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     };
     state.failoverInFlight = false;
     ui.renderStage();
@@ -180,6 +196,9 @@ export async function handlePlaybackFailure(
       phase: "error",
       message: failure?.message || "Ninguna fuente de este canal ha respondido.",
       telemetry,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     };
     state.failoverInFlight = false;
     ui.renderStage();
@@ -190,6 +209,9 @@ export async function handlePlaybackFailure(
     phase: "connecting",
     message: "Cambiando a otra fuente del canal.",
     telemetry,
+    hasPlayedCurrentGeneration: false,
+    rebufferStalled: false,
+    rebufferAnnounced: false,
   };
   ui.renderStage();
   state.failoverInFlight = false;
@@ -205,7 +227,14 @@ export async function stopPlayback(state: AppState, ui: PlaybackUi): Promise<voi
   setIncidentPlaybackRound(0);
   state.activeChannelId = null;
   state.activeSourceId = null;
-  state.playerState = { phase: "idle", message: "", telemetry: null };
+  state.playerState = {
+    phase: "idle",
+    message: "",
+    telemetry: null,
+    hasPlayedCurrentGeneration: false,
+    rebufferStalled: false,
+    rebufferAnnounced: false,
+  };
   ui.renderList();
   ui.renderStage();
 }

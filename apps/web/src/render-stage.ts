@@ -39,9 +39,23 @@ export function renderStage(state: AppState, actions: StageActions): void {
   const hasChannels = state.catalog.channels.length > 0;
   const telemetryLine = formatTelemetry(state.playerState.telemetry);
   const phase = selection ? state.playerState.phase : "idle";
+  const isMidStreamRebuffer = Boolean(
+    selection && phase === "buffering" && state.playerState.hasPlayedCurrentGeneration,
+  );
 
   dom.stopButton.disabled = !selection || phase === "idle";
   dom.stageOverlay.dataset.phase = phase;
+  if (isMidStreamRebuffer) {
+    dom.stageOverlay.dataset.rebuffer = "true";
+    dom.overlayRebufferPill.hidden = false;
+    dom.overlayRebufferStatus.textContent = state.playerState.rebufferAnnounced
+      ? "Esperando buffer..."
+      : "";
+  } else {
+    delete dom.stageOverlay.dataset.rebuffer;
+    dom.overlayRebufferPill.hidden = true;
+    dom.overlayRebufferStatus.textContent = "";
+  }
   dom.stageOverlay.hidden = phase === "playing";
   dom.stageKicker.dataset.phase = phase;
 
@@ -114,14 +128,22 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "buffering") {
-    dom.stageKicker.textContent = "Esperando buffer";
-    updateStagePeers(peersText);
-    dom.stageStatus.textContent = sourceTag;
-    dom.overlayKicker.textContent = "Esperando buffer";
-    dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = state.playerState.message || "Esperando datos del directo.";
-    dom.overlayRetry.hidden = true;
-    dom.overlayNextSource.hidden = sources.length <= 1;
+    if (isMidStreamRebuffer) {
+      dom.stageKicker.textContent = "Esperando buffer";
+      updateStagePeers(peersText);
+      dom.stageStatus.textContent = sourceTag;
+      dom.overlayRetry.hidden = true;
+      dom.overlayNextSource.hidden = !(state.playerState.rebufferStalled && sources.length > 1);
+    } else {
+      dom.stageKicker.textContent = "Buscando pares";
+      updateStagePeers(peersText);
+      dom.stageStatus.textContent = sourceTag;
+      dom.overlayKicker.textContent = "Buscando pares";
+      dom.overlayTitle.textContent = channel.name;
+      dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "Esperando datos del directo.";
+      dom.overlayRetry.hidden = true;
+      dom.overlayNextSource.hidden = sources.length <= 1;
+    }
   } else if (phase === "ended") {
     dom.stageKicker.textContent = "Finalizado";
     updateStagePeers(null);

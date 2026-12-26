@@ -32,10 +32,16 @@ export type PlayerPhase =
   | "ended"
   | "error";
 
+export const REBUFFER_STALL_MS = 4500;
+export const REBUFFER_ANNOUNCE_MS = 1500;
+
 export type PlayerState = {
   phase: PlayerPhase;
   message: string;
   telemetry: SessionTelemetry | null;
+  hasPlayedCurrentGeneration: boolean;
+  rebufferStalled: boolean;
+  rebufferAnnounced: boolean;
 };
 
 export type PlayerFailureKind =
@@ -163,6 +169,12 @@ export function createPlayer(
   let nativeReloadUsed = false;
   let nativeStartupTimer: number | null = null;
   let nativeStartupAt = 0;
+  let rebufferEpisode = 0;
+  let rebufferEpisodeActive = false;
+  let rebufferStallTimer: number | null = null;
+  let rebufferAnnounceTimer: number | null = null;
+  let rebufferStalled = false;
+  let rebufferAnnounced = false;
   const peersTracker = createPeersTracker();
   let lastStatError: string | undefined;
 
@@ -205,11 +217,69 @@ export function createPlayer(
     }
   }
 
+  function clearRebufferTimers() {
+    if (rebufferStallTimer !== null) {
+      window.clearTimeout(rebufferStallTimer);
+      rebufferStallTimer = null;
+    }
+    if (rebufferAnnounceTimer !== null) {
+      window.clearTimeout(rebufferAnnounceTimer);
+      rebufferAnnounceTimer = null;
+    }
+    rebufferEpisodeActive = false;
+    rebufferStalled = false;
+    rebufferAnnounced = false;
+  }
+
+  function syncRebufferEpisode(nextPhase: PlayerPhase) {
+    const isMidStreamRebuffer = nextPhase === "buffering" && hasPlayedCurrentGeneration;
+    if (!isMidStreamRebuffer) {
+      clearRebufferTimers();
+      return;
+    }
+    if (rebufferEpisodeActive) return;
+    rebufferEpisodeActive = true;
+    const episode = ++rebufferEpisode;
+    rebufferStalled = false;
+    rebufferAnnounced = false;
+    rebufferAnnounceTimer = window.setTimeout(() => {
+      rebufferAnnounceTimer = null;
+      if (episode !== rebufferEpisode || !rebufferEpisodeActive || phase !== "buffering" || !hasPlayedCurrentGeneration) {
+        return;
+      }
+      if (!rebufferAnnounced) {
+        rebufferAnnounced = true;
+        emit({});
+      }
+    }, REBUFFER_ANNOUNCE_MS);
+    rebufferStallTimer = window.setTimeout(() => {
+      rebufferStallTimer = null;
+      if (episode !== rebufferEpisode || !rebufferEpisodeActive || phase !== "buffering" || !hasPlayedCurrentGeneration) {
+        return;
+      }
+      if (!rebufferStalled) {
+        rebufferStalled = true;
+        emit({});
+      }
+    }, REBUFFER_STALL_MS);
+  }
+
   function emit(next: Partial<PlayerState>) {
     if (next.phase !== undefined) phase = next.phase;
     if (next.message !== undefined) message = next.message;
     if (next.telemetry !== undefined) telemetry = next.telemetry;
-    onState({ phase, message, telemetry });
+    if (next.hasPlayedCurrentGeneration !== undefined) {
+      hasPlayedCurrentGeneration = next.hasPlayedCurrentGeneration;
+    }
+    syncRebufferEpisode(phase);
+    onState({
+      phase,
+      message,
+      telemetry,
+      hasPlayedCurrentGeneration,
+      rebufferStalled,
+      rebufferAnnounced,
+    });
     notifySnapshots();
   }
 
@@ -407,6 +477,8 @@ export function createPlayer(
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();
+    clearRebufferTimers();
+    rebufferEpisode += 1;
     preheatAbort?.abort();
     preheatAbort = null;
     if (!leaving) return;
@@ -424,9 +496,10 @@ export function createPlayer(
 
   const onPlaying = () => {
     if (!isVideoEventActive()) return;
+    const wasFirstPlay = !hasPlayedCurrentGeneration;
     hasPlayedCurrentGeneration = true;
     markHlsPlaying(hlsRecovery, Date.now());
-    if (phase !== "playing") {
+    if (phase !== "playing" || wasFirstPlay) {
       emit({ phase: "playing", message: "Señal en marcha." });
     }
     if (nativeMode && current && nativeWatchdogGeneration !== generation) {
@@ -524,6 +597,8 @@ export function createPlayer(
     switchingSource = true;
     activeVideoGeneration = null;
     hasPlayedCurrentGeneration = false;
+    clearRebufferTimers();
+    rebufferEpisode += 1;
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();

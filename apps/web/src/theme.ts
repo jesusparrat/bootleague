@@ -5,11 +5,11 @@ export type Theme = "light" | "dark";
 
 export type PaletteId =
   | "noche-britanica"
-  | "obsidiana"
-  | "pizarra-petrol"
-  | "carbon-calido"
-  | "foco-estadio"
-  | "dia-de-grada";
+  | "oled-puro"
+  | "pizarra-nocturna"
+  | "dia-de-grada"
+  | "papel-deportivo"
+  | "nube-fria";
 
 export type ThemePalette = {
   id: PaletteId;
@@ -32,40 +32,22 @@ export const THEME_PALETTES: readonly ThemePalette[] = [
     secondary: "#FFD60A",
   },
   {
-    id: "obsidiana",
-    label: "Obsidiana",
+    id: "oled-puro",
+    label: "OLED Puro",
     mode: "dark",
-    bg: "#0B0F13",
-    glassBase: "#131A22",
-    primary: "#5EB7D4",
-    secondary: "#F2994A",
+    bg: "#000000",
+    glassBase: "#0A0C0E",
+    primary: "#A3E635",
+    secondary: "#22D3EE",
   },
   {
-    id: "pizarra-petrol",
-    label: "Pizarra Petrol",
+    id: "pizarra-nocturna",
+    label: "Pizarra Nocturna",
     mode: "dark",
-    bg: "#0A1417",
-    glassBase: "#112126",
-    primary: "#45C4B0",
-    secondary: "#E6B84C",
-  },
-  {
-    id: "carbon-calido",
-    label: "Carbón Cálido",
-    mode: "dark",
-    bg: "#111110",
-    glassBase: "#1A1A18",
-    primary: "#7BC2DC",
-    secondary: "#E08642",
-  },
-  {
-    id: "foco-estadio",
-    label: "Foco Estadio",
-    mode: "dark",
-    bg: "#0D0E10",
-    glassBase: "#17191D",
-    primary: "#F0B429",
-    secondary: "#7DD3FC",
+    bg: "#0A1220",
+    glassBase: "#121E33",
+    primary: "#F59E0B",
+    secondary: "#FB923C",
   },
   {
     id: "dia-de-grada",
@@ -76,12 +58,37 @@ export const THEME_PALETTES: readonly ThemePalette[] = [
     primary: "#0E4D40",
     secondary: "#B45309",
   },
+  {
+    id: "papel-deportivo",
+    label: "Papel Deportivo",
+    mode: "light",
+    bg: "#F4EDE1",
+    glassBase: "#FBF6EE",
+    primary: "#7F1D1D",
+    secondary: "#9A3412",
+  },
+  {
+    id: "nube-fria",
+    label: "Nube Fría",
+    mode: "light",
+    bg: "#EAF0F6",
+    glassBase: "#F4F8FC",
+    primary: "#1D4ED8",
+    secondary: "#0369A1",
+  },
 ];
 
 export const DEFAULT_DARK_PALETTE: PaletteId = "noche-britanica";
 export const LIGHT_PALETTE: PaletteId = "dia-de-grada";
 export const DARK_BG = "#061310";
 export const LIGHT_BG = "#F1EFEA";
+
+const RETIRED_PALETTE_MIGRATION: Readonly<Record<string, PaletteId>> = {
+  obsidiana: "pizarra-nocturna",
+  "pizarra-petrol": "noche-britanica",
+  "carbon-calido": "pizarra-nocturna",
+  "foco-estadio": "oled-puro",
+};
 
 const PALETTE_MAP = new Map<string, ThemePalette>(
   THEME_PALETTES.map((item) => [item.id, item]),
@@ -94,6 +101,9 @@ export function normalizeTheme(stored: string | null | undefined): Theme {
 export function normalizePalette(stored: string | null | undefined): PaletteId {
   if (stored && PALETTE_MAP.has(stored)) {
     return stored as PaletteId;
+  }
+  if (stored && stored in RETIRED_PALETTE_MIGRATION) {
+    return RETIRED_PALETTE_MIGRATION[stored]!;
   }
   return DEFAULT_DARK_PALETTE;
 }
@@ -131,10 +141,15 @@ function commitPalette(id: PaletteId): void {
 
 export function applyStoredTheme(): void {
   const storedPalette = localStorage.getItem(PALETTE_KEY);
-  if (storedPalette && PALETTE_MAP.has(storedPalette)) {
-    const palette = paletteById(storedPalette as PaletteId);
+  if (storedPalette) {
+    const resolved = normalizePalette(storedPalette);
+    const palette = paletteById(resolved);
     document.documentElement.dataset.palette = palette.id;
     document.documentElement.dataset.theme = palette.mode;
+    if (storedPalette !== palette.id) {
+      localStorage.setItem(PALETTE_KEY, palette.id);
+      localStorage.setItem(THEME_KEY, palette.mode);
+    }
     if (palette.mode === "dark") {
       localStorage.setItem(LAST_DARK_PALETTE_KEY, palette.id);
     }
@@ -154,6 +169,7 @@ export function applyPalette(id: PaletteId): void {
   commitPalette(normalizePalette(id));
 }
 
+/** Alterna entre el último tema oscuro usado y el tema claro principal (`dia-de-grada`). */
 export function toggleStoredTheme(): void {
   const nextPalette: PaletteId = resolvedTheme() === "dark" ? LIGHT_PALETTE : lastDarkPalette();
   commitPalette(nextPalette);

@@ -142,6 +142,9 @@ describe("carrera HLS directo y stop() lento", () => {
           phase: "playing",
           message: "Señal en marcha.",
           telemetry: null,
+          hasPlayedCurrentGeneration: true,
+          rebufferStalled: false,
+          rebufferAnnounced: false,
         });
       },
       resume: async () => undefined,

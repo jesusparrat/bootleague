@@ -40,6 +40,8 @@ export const dom = {
   overlayKicker: must<HTMLElement>("#overlay-kicker"),
   overlayTitle: must<HTMLElement>("#overlay-title"),
   overlayDetail: must<HTMLElement>("#overlay-detail"),
+  overlayRebufferPill: must<HTMLElement>("#overlay-rebuffer-pill"),
+  overlayRebufferStatus: must<HTMLElement>("#overlay-rebuffer-status"),
   continueWatching: must<HTMLButtonElement>("#continue-watching"),
   overlayPlay: must<HTMLButtonElement>("#overlay-play"),
   overlaySettings: must<HTMLButtonElement>("#overlay-settings"),
