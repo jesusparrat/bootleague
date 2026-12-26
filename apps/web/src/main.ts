@@ -284,7 +284,14 @@ function signOutWithMessage(message?: string) {
       state.agendaEvents = [];
       state.catalog = { version: 1, channels: [], sources: [], events: [] };
       state.activeDeskTab = "channels";
-      state.playerState = { phase: "idle", message: "", telemetry: null };
+      state.playerState = {
+        phase: "idle",
+        message: "",
+        telemetry: null,
+        hasPlayedCurrentGeneration: false,
+        rebufferStalled: false,
+        rebufferAnnounced: false,
+      };
       dom.gate.reset();
       dom.pairRedeemForm.reset();
       prefillPairRedeemName();
@@ -534,6 +541,9 @@ const fullscreen = createFullscreenAdapter({
       phase: "paused",
       message,
       telemetry: state.playerState.telemetry,
+      hasPlayedCurrentGeneration: state.playerState.hasPlayedCurrentGeneration,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     };
     ui.renderStage();
   },

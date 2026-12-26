@@ -242,7 +242,14 @@ describe("HLS directo manual", () => {
     const ui = { renderList() {}, renderStage() {} };
 
     await playSource(state, ui, CHANNEL, ace);
-    handlePlayerState(state, ui, { phase: "playing", message: "En directo", telemetry: null });
+    handlePlayerState(state, ui, {
+      phase: "playing",
+      message: "En directo",
+      telemetry: null,
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
     assert.equal(reports.length, 1);
 
     await playSource(state, ui, CHANNEL, hls, { manual: true });
@@ -250,7 +257,14 @@ describe("HLS directo manual", () => {
     assert.equal(state.playerState.phase, "error");
     assert.equal(state.playerState.message, DIRECT_HLS_NOT_CONNECTED_MESSAGE);
 
-    handlePlayerState(state, ui, { phase: "playing", message: "Fantasma", telemetry: null });
+    handlePlayerState(state, ui, {
+      phase: "playing",
+      message: "Fantasma",
+      telemetry: null,
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
     assert.equal(reports.length, 1);
     assert.equal(reports[0]?.sourceId, ace.id);
     assert.equal(state.playerState.phase, "error");
@@ -286,7 +300,14 @@ describe("reporte de salud en playback-controller", () => {
 
     await playSource(state, ui, CHANNEL, srcA);
 
-    handlePlayerState(state, ui, { phase: "connecting", message: "Buscando", telemetry: null });
+    handlePlayerState(state, ui, {
+      phase: "connecting",
+      message: "Buscando",
+      telemetry: null,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
     assert.equal(reports.length, 0);
 
     // Simula entrada en playing + varios polls sucesivos de /stat en playing.
@@ -294,24 +315,47 @@ describe("reporte de salud en playback-controller", () => {
       phase: "playing",
       message: "Señal en marcha.",
       telemetry: { status: "dl", peers: 4, progress: 100, speedDown: 500 },
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     });
     handlePlayerState(state, ui, {
       phase: "playing",
       message: "Señal en marcha.",
       telemetry: { status: "dl", peers: 5, progress: 100, speedDown: 600 },
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     });
     handlePlayerState(state, ui, {
       phase: "playing",
       message: "Señal en marcha.",
       telemetry: { status: "dl", peers: 6, progress: 100, speedDown: 700 },
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
     });
 
     assert.deepEqual(reports, [{ sourceId: srcA.id, ok: true }]);
 
     // Nuevo intento (failover o cambio de fuente con keepRound: true) reporta una vez para la nueva fuente.
     await playSource(state, ui, CHANNEL, srcB, { manual: false, keepRound: true });
-    handlePlayerState(state, ui, { phase: "playing", message: "Señal en marcha.", telemetry: null });
-    handlePlayerState(state, ui, { phase: "playing", message: "Señal en marcha.", telemetry: null });
+    handlePlayerState(state, ui, {
+      phase: "playing",
+      message: "Señal en marcha.",
+      telemetry: null,
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
+    handlePlayerState(state, ui, {
+      phase: "playing",
+      message: "Señal en marcha.",
+      telemetry: null,
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
     assert.deepEqual(reports, [
       { sourceId: srcA.id, ok: true },
       { sourceId: srcB.id, ok: true },
@@ -319,7 +363,14 @@ describe("reporte de salud en playback-controller", () => {
 
     // Tras resetPlaybackRound, un nuevo intento sobre srcB vuelve a reportar una vez.
     resetPlaybackRound(state, false);
-    handlePlayerState(state, ui, { phase: "playing", message: "Señal en marcha.", telemetry: null });
+    handlePlayerState(state, ui, {
+      phase: "playing",
+      message: "Señal en marcha.",
+      telemetry: null,
+      hasPlayedCurrentGeneration: true,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    });
     assert.equal(reports.length, 3);
   });
 });

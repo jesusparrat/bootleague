@@ -69,6 +69,34 @@ test("la PWA reproduce el stream, permite elegir fuente y parar", async ({ page 
   await expect(page.locator("#stage-kicker")).toHaveText("En directo");
   await expect(page.locator("#fullscreen")).toBeVisible();
 
+  const srcBeforeRebuffer = await page.locator("#video").evaluate((el) => {
+    const v = el as HTMLVideoElement;
+    return v.currentSrc || v.getAttribute("src") || "";
+  });
+  await page.locator("#video").evaluate((el) => {
+    el.dispatchEvent(new Event("waiting"));
+  });
+  await expect(page.locator("#stage-overlay")).toBeVisible();
+  await expect(page.locator("#stage-overlay")).toHaveAttribute("data-rebuffer", "true");
+  await expect(page.locator("#overlay-rebuffer-pill")).toBeVisible();
+  await expect(page.locator("#overlay-rebuffer-pill")).toHaveText("Esperando buffer...");
+  await expect(page.locator("#overlay-next-source")).toBeHidden();
+  const rebufferStyle = await page.locator("#stage-overlay").evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { pointerEvents: s.pointerEvents, backgroundColor: s.backgroundColor, borderRadius: s.borderRadius };
+  });
+  expect(rebufferStyle.pointerEvents).toBe("none");
+  expect(rebufferStyle.backgroundColor).not.toBe("rgba(6, 10, 9, 0.9)");
+  const srcDuringRebuffer = await page.locator("#video").evaluate((el) => {
+    const v = el as HTMLVideoElement;
+    return v.currentSrc || v.getAttribute("src") || "";
+  });
+  expect(srcDuringRebuffer).toBe(srcBeforeRebuffer);
+  await page.locator("#video").evaluate((el) => {
+    el.dispatchEvent(new Event("playing"));
+  });
+  await expect(page.locator("#stage-overlay")).toBeHidden();
+
   await expect(page.locator("#sources-toggle")).toBeVisible();
   await expect(page.locator("#sources-panel")).toBeHidden();
   await page.locator("#sources-toggle").click();

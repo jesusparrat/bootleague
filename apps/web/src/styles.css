@@ -755,6 +755,59 @@ textarea {
   padding-bottom: 66px;
 }
 
+.stage-overlay[data-rebuffer="true"] {
+  inset: auto;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 14px;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 10px;
+  background: rgba(6, 10, 9, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(242, 245, 243, 0.24);
+  border-radius: 999px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.frame[data-controls-visible="true"] .stage-overlay[data-rebuffer="true"] {
+  padding-bottom: 6px;
+}
+
+.stage-overlay[data-rebuffer="true"] .overlay-kicker,
+.stage-overlay[data-rebuffer="true"] .overlay-title,
+.stage-overlay[data-rebuffer="true"] .overlay-detail {
+  display: none;
+}
+
+.stage-overlay[data-rebuffer="true"] .overlay-actions {
+  margin-top: 0;
+  pointer-events: auto;
+}
+
+.stage-overlay[data-rebuffer="true"] .btn-overlay-outline {
+  min-height: 36px;
+  border-radius: 999px;
+  font-size: 12px;
+  padding: 0 12px;
+}
+
+.overlay-rebuffer-pill {
+  margin: 0;
+  color: #f2f5f3;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
 .overlay-kicker {
   margin: 0;
   color: #c2cbc7;
