@@ -1,5 +1,6 @@
 package es.bootleague.tv.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
@@ -26,16 +27,21 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import es.bootleague.tv.gateway.GatewayClient
+import es.bootleague.tv.gateway.LogoFetchResult
 import es.bootleague.tv.runSuspendCatchingSuspend
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
 object ChannelLogoCache {
     private const val MAX_ENTRIES = 64
+    private const val TARGET_DECODE_PX = 128
     private val bitmaps = object : LruCache<String, ImageBitmap>(MAX_ENTRIES) {}
     private val failedKeys = linkedSetOf<String>()
+    internal val downloadSemaphore = Semaphore(3)
 
     @Synchronized
     fun get(key: String): ImageBitmap? = bitmaps.get(key)
@@ -69,6 +75,21 @@ object ChannelLogoCache {
     }
 
     fun cacheKey(baseUrl: String, logoUrl: String): String = "${baseUrl.trimEnd('/')}|${logoUrl.trim()}"
+
+    internal fun decodeSampledBitmap(bytes: ByteArray, targetPx: Int = TARGET_DECODE_PX): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+        var sampleSize = 1
+        val maxDim = maxOf(width, height)
+        while (maxDim / (sampleSize * 2) >= targetPx) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
 
     fun channelInitials(name: String): String {
         val parts = name.trim()
@@ -118,18 +139,36 @@ fun ChannelLogo(
             bitmap = null
             return@LaunchedEffect
         }
-        val decoded = withContext(Dispatchers.IO) {
-            runSuspendCatchingSuspend {
-                val bytes = client.fetchLogoBytes(cleanUrl) ?: return@runSuspendCatchingSuspend null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
+        val result = withContext(Dispatchers.IO) {
+            ChannelLogoCache.downloadSemaphore.withPermit {
+                runSuspendCatchingSuspend {
+                    client.fetchLogo(cleanUrl)
+                }.getOrElse { LogoFetchResult.TransientFailure }
+            }
         }
-        if (decoded != null) {
-            ChannelLogoCache.put(cacheKey, decoded)
-            bitmap = decoded
-        } else {
-            ChannelLogoCache.markFailed(cacheKey)
-            bitmap = null
+        when (result) {
+            is LogoFetchResult.Ok -> {
+                val decoded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ChannelLogoCache.decodeSampledBitmap(result.bytes)?.asImageBitmap()
+                    }.getOrNull()
+                }
+                if (decoded != null) {
+                    ChannelLogoCache.put(cacheKey, decoded)
+                    bitmap = decoded
+                } else {
+                    ChannelLogoCache.markFailed(cacheKey)
+                    bitmap = null
+                }
+            }
+            LogoFetchResult.PermanentFailure -> {
+                ChannelLogoCache.markFailed(cacheKey)
+                bitmap = null
+            }
+            LogoFetchResult.TransientFailure -> {
+                // Errores transitorios (429/503/red) no se marcan como fallo permanente.
+                bitmap = null
+            }
         }
     }
 

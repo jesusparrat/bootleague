@@ -130,10 +130,12 @@ jobs:
         env:
           VERSION_CODE: ${{ steps.gradle_meta.outputs.version_code }}
           TAG: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           PREV=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
             "https://api.github.com/repos/jesusparrat/bootleague/releases?per_page=30" \
             | VERSION_CODE="${VERSION_CODE}" TAG="${TAG}" python3 -c "
           import json, os, sys, urllib.request

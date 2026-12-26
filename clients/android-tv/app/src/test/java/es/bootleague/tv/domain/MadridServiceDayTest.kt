@@ -81,7 +81,7 @@ class MadridServiceDayTest {
     }
 
     @Test
-    fun groupsAndOrdersEventsWithUntimedFirstDaytimeThenMadrugadaAndInvalidLast() {
+    fun groupsAndOrdersEventsWithTimedFirstThenUntimedAndInvalidLast() {
         val now = Instant.parse("2026-12-26T15:00:00Z") // 16:00 Madrid -> service day 2026-12-26
         val events = listOf(
             event("bad", "fecha-rota", timeKnown = true),
@@ -97,12 +97,12 @@ class MadridServiceDayTest {
         assertEquals("2026-12-26", groups[0].serviceDay)
         assertEquals("Hoy", groups[0].label)
         assertEquals(
-            listOf("sin_hora_26", "noche_26", "madrugada_26"),
+            listOf("noche_26", "madrugada_26", "sin_hora_26"),
             groups[0].items.map { it.event.id },
         )
         assertFalse(groups[0].items[0].info.isMadrugada)
-        assertFalse(groups[0].items[1].info.isMadrugada)
-        assertTrue(groups[0].items[2].info.isMadrugada)
+        assertTrue(groups[0].items[1].info.isMadrugada)
+        assertFalse(groups[0].items[2].info.isMadrugada)
 
         assertEquals("2026-12-27", groups[1].serviceDay)
         assertEquals("Mañana", groups[1].label)

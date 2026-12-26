@@ -67,14 +67,26 @@ class MainActivity : ComponentActivity() {
                             onCancelDownload = updateViewModel::cancelDownload,
                             updateDownloadInProgress = updateDownloadInProgress,
                             onInstallUpdate = { apk ->
-                                when {
-                                    UpdateInstaller.canRequestPackageInstalls(this@MainActivity) ->
+                                if (!apk.exists()) {
+                                    updateViewModel.reportError(
+                                        "No se encontró el archivo de actualización. Vuelve a descargarlo.",
+                                        canRetry = true,
+                                    )
+                                } else if (UpdateInstaller.canRequestPackageInstalls(this@MainActivity)) {
+                                    runCatching {
                                         UpdateInstaller.launchInstall(this@MainActivity, apk)
-                                    else -> when (
+                                    }.onFailure {
+                                        updateViewModel.reportError(
+                                            "No se pudo abrir el instalador del sistema. Prueba de nuevo.",
+                                            canRetry = true,
+                                        )
+                                    }
+                                } else {
+                                    when (
                                         val result = UpdateInstaller.openUnknownSourcesSettings(this@MainActivity)
                                     ) {
                                         is OpenUnknownSourcesResult.ManualInstructions ->
-                                            updateViewModel.reportError(result.message, canRetry = true)
+                                            updateViewModel.showInstallNotice(result.message)
                                         else -> Unit
                                     }
                                 }
@@ -95,6 +107,7 @@ class MainActivity : ComponentActivity() {
                             onOpenSettings = viewModel::openSettings,
                             matchedChannels = viewModel::matchedChannels,
                             onReload = viewModel::reloadHome,
+                            onResumeRefresh = viewModel::reloadHomeIfStale,
                         )
                         AppScreen.Player -> {
                             val active = playback

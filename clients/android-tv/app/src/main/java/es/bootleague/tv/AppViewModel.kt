@@ -1,6 +1,7 @@
 package es.bootleague.tv
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,6 +29,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.text.Collator
+import java.util.Locale
 
 enum class AppScreen {
     Settings,
@@ -118,6 +122,7 @@ object HomeFocusResolver {
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = ConnectionPreferences(application)
     private val uiPrefs = UiPreferences(application)
+    private val sharedHttpClient: OkHttpClient = GatewayClient.defaultHttp(application.cacheDir)
 
     private val _palette = MutableStateFlow(uiPrefs.readPalette())
     val palette: StateFlow<BootLeaguePalette> = _palette.asStateFlow()
@@ -150,6 +155,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     val lastHomeFocusTarget: StateFlow<HomeFocusTarget?> = _lastHomeFocusTarget.asStateFlow()
 
     private var client: GatewayClient? = null
+    private var lastHomeReloadAtMs: Long = 0L
 
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -183,6 +189,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun backFromSettings() {
         if (prefs.isConfigured()) {
             _screen.value = AppScreen.Home
+            if (_home.value.catalog == null && !_home.value.loading) {
+                reloadHome()
+            }
         }
     }
 
@@ -195,6 +204,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun unlinkDevice() {
         prefs.clear()
         client = null
+        lastHomeReloadAtMs = 0L
         ChannelLogoCache.clear()
         _playback.value = null
         _lastHomeFocusTarget.value = null
@@ -289,7 +299,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val result = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
                         GatewayClient.validateToken(ui.token)
-                        val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim())
+                        val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim(), sharedHttpClient)
                         testClient.getCatalog()
                     }
                 }
@@ -336,6 +346,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _connection.value = ui.copy(
                         gatewayUrl = saved.gatewayUrl,
                         token = saved.token,
+                        pairingCode = "",
                         authMode = ConnectionAuthMode.Token,
                         busy = false,
                         status = pairingCatalogCheckFailureMessage(verify.exceptionOrNull()),
@@ -346,6 +357,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ui.copy(
                         gatewayUrl = saved.gatewayUrl,
                         token = saved.token,
+                        pairingCode = "",
                         authMode = ConnectionAuthMode.Token,
                     ),
                     saved.token,
@@ -368,8 +380,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return override(ui.gatewayUrl, ui.pairingCode)
         }
         val normalized = GatewayUrl.normalize(ui.gatewayUrl)
-        val client = GatewayClient(normalized, "")
-        return client.redeemPairingCode(ui.pairingCode)
+        val pairingClient = GatewayClient(normalized, "", sharedHttpClient)
+        return pairingClient.redeemPairingCode(ui.pairingCode)
     }
 
     private suspend fun checkCatalogAfterPairing(gatewayUrl: String, token: String) {
@@ -379,7 +391,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val normalized = GatewayUrl.normalize(gatewayUrl)
-        GatewayClient(normalized, token).getCatalog()
+        GatewayClient(normalized, token, sharedHttpClient).getCatalog()
     }
 
     /**
@@ -401,6 +413,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
+            pairingCode = "",
             authMode = ConnectionAuthMode.Token,
             busy = true,
             status = null,
@@ -411,7 +424,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun pairingCatalogCheckFailureMessage(error: Throwable?): String {
         val detail = connectionFailureMessage(error)
-        return "El dispositivo se ha vinculado y el token se ha guardado, pero ha fallado la comprobación inicial del catálogo. $detail Puedes reintentar sin pedir otro código."
+        return "El dispositivo se ha vinculado y la clave se ha guardado, pero ha fallado la comprobación inicial del catálogo. $detail Puedes reintentar sin pedir otro código."
     }
 
     private fun applySavedConnection(ui: ConnectionUi, token: String) {
@@ -429,6 +442,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
+            pairingCode = "",
             busy = false,
             status = "Guardado en este dispositivo.",
         )
@@ -445,11 +459,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _home.value = _home.value.copy(selectedGroup = group)
     }
 
+    fun reloadHomeIfStale(minIntervalMs: Long = HOME_STALE_RELOAD_MS) {
+        if (_home.value.loading) return
+        val now = SystemClock.elapsedRealtime()
+        if (_home.value.catalog != null && now - lastHomeReloadAtMs < minIntervalMs) return
+        reloadHome()
+    }
+
     fun reloadHome() {
         val gateway = clientOrNull() ?: return
+        lastHomeReloadAtMs = SystemClock.elapsedRealtime()
         viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
-            val result = withContext(Dispatchers.IO) {
+            val result = withContext(ioDispatcher) {
                 runSuspendCatchingSuspend {
                     val catalog = gateway.getCatalog()
                     val events = runSuspendCatchingSuspend { gateway.getEvents() }
@@ -459,7 +481,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             _home.value = result.fold(
                 onSuccess = { (catalog, events) ->
-                    HomeUi(loading = false, catalog = catalog, events = events, selectedTab = _home.value.selectedTab, selectedGroup = _home.value.selectedGroup)
+                    val availableGroups = playableGroupsFor(catalog)
+                    val currentGroup = _home.value.selectedGroup
+                    val validGroup = if (currentGroup == "Todos" || availableGroups.contains(currentGroup)) {
+                        currentGroup
+                    } else {
+                        "Todos"
+                    }
+                    HomeUi(
+                        loading = false,
+                        catalog = catalog,
+                        events = events,
+                        selectedTab = _home.value.selectedTab,
+                        selectedGroup = validGroup,
+                    )
                 },
                 onFailure = { error ->
                     _home.value.copy(
@@ -508,17 +543,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun channelsForHome(): List<ChannelRow> {
         val catalog = _home.value.catalog ?: return emptyList()
         val group = _home.value.selectedGroup
+        val collator = spanishCollator()
         return catalog.channels.mapNotNull { channel ->
             val sources = SourceOrdering.sourcesForChannel(catalog.sources, channel.id)
             val primary = sources.firstOrNull() ?: return@mapNotNull null
-            if (group != "Todos" && channel.group != group) return@mapNotNull null
+            if (group != "Todos" && channel.group.trim() != group) return@mapNotNull null
             ChannelRow(channel, primary, sources)
-        }.sortedBy { it.channel.name.lowercase() }
+        }.sortedWith { a, b -> collator.compare(a.channel.name, b.channel.name) }
     }
 
     fun groups(): List<String> {
         val catalog = _home.value.catalog ?: return listOf("Todos")
-        return listOf("Todos") + catalog.channels.map { it.group }.distinct().sorted()
+        return playableGroupsFor(catalog)
     }
 
     fun groupCounts(): Map<String, Int> {
@@ -527,10 +563,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             SourceOrdering.sourcesForChannel(catalog.sources, channel.id).isNotEmpty()
         }
         val counts = linkedMapOf("Todos" to playable.size)
-        playable.groupingBy { it.group }.eachCount().forEach { (group, count) ->
-            counts[group] = count
-        }
+        playable.map { it.group.trim() }
+            .filter { it.isNotEmpty() }
+            .groupingBy { it }
+            .eachCount()
+            .forEach { (group, count) ->
+                counts[group] = count
+            }
         return counts
+    }
+
+    private fun playableGroupsFor(catalog: Catalog): List<String> {
+        val collator = spanishCollator()
+        val distinct = catalog.channels
+            .filter { channel ->
+                SourceOrdering.sourcesForChannel(catalog.sources, channel.id).isNotEmpty()
+            }
+            .map { it.group.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedWith { a, b -> collator.compare(a, b) }
+        return listOf("Todos") + distinct
+    }
+
+    private fun spanishCollator(): Collator {
+        return Collator.getInstance(Locale("es", "ES")).apply {
+            strength = Collator.PRIMARY
+        }
     }
 
     fun matchedChannels(event: AgendaEvent): List<Channel> {
@@ -547,7 +606,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         client = if (!prefs.isConfigured()) {
             null
         } else {
-            ConnectionInput.buildClientIfValid(prefs.readGatewayUrl(), prefs.readToken())
+            ConnectionInput.buildClientIfValid(prefs.readGatewayUrl(), prefs.readToken(), sharedHttpClient)
         }
     }
 
@@ -556,6 +615,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val gateway = client ?: ConnectionInput.buildClientIfValid(
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
+                sharedHttpClient,
             )
             runSuspendCatchingSuspend {
                 gateway?.releaseViewer(sessionId, playbackId)
@@ -571,6 +631,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val gateway = client ?: ConnectionInput.buildClientIfValid(
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
+                sharedHttpClient,
             )
             runSuspendCatchingSuspend {
                 gateway?.reportSourceHealth(sourceId, ok)
@@ -583,6 +644,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val gateway = client ?: ConnectionInput.buildClientIfValid(
                 prefs.readGatewayUrl(),
                 prefs.readToken(),
+                sharedHttpClient,
             )
             runSuspendCatchingSuspend {
                 gateway?.reportSourceHealth(sourceId, false)
@@ -632,17 +694,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Elige la siguiente fuente disponible para "Probar siguiente fuente" durante un corte.
-     * Prioriza la lógica de failover sin imponer selección manual.
+     * Prioriza la lógica de failover sin imponer selección manual y descarta fuentes ya falladas.
      */
     fun pickNextAlternativeSource(active: ActivePlayback): Source? {
         if (active.sources.size <= 1) return null
         pickFailover(active)?.let { return it }
         val ordered = SourceOrdering.sortSourcesForPlayback(active.sources, _playerRound.failedSourceIds)
-        return ordered.firstOrNull { it.id != active.source.id }
+        return ordered.firstOrNull {
+            it.id != active.source.id && !_playerRound.failedSourceIds.contains(it.id)
+        }
     }
 
     fun markAttempt(sourceId: String) {
         _playerRound.attemptedSourceIds.add(sourceId)
         _playerRound.healthReportedForAttempt = false
+    }
+
+    companion object {
+        private const val HOME_STALE_RELOAD_MS = 30_000L
     }
 }

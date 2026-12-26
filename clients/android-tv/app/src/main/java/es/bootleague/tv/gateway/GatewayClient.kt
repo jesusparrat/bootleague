@@ -1,5 +1,6 @@
 package es.bootleague.tv.gateway
 
+import android.os.Build
 import es.bootleague.tv.domain.ApiErrorBody
 import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.EventsResponse
@@ -9,6 +10,7 @@ import es.bootleague.tv.domain.PairingRedeemResponse
 import es.bootleague.tv.domain.SessionResponse
 import es.bootleague.tv.domain.SessionStatResponse
 import kotlinx.serialization.json.Json
+import okhttp3.Cache
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -16,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -23,6 +26,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+
+sealed class LogoFetchResult {
+    data class Ok(val bytes: ByteArray) : LogoFetchResult()
+    data object TransientFailure : LogoFetchResult()
+    data object PermanentFailure : LogoFetchResult()
+}
 
 class GatewayClient(
     baseUrl: String,
@@ -67,12 +76,16 @@ class GatewayClient(
         }
     }
 
-    suspend fun redeemPairingCode(code: String): String {
+    suspend fun redeemPairingCode(code: String, deviceName: String = defaultDeviceName()): String {
         val trimmed = code.trim()
         if (!PAIRING_CODE_PATTERN.matches(trimmed)) {
             throw GatewayException("El código tiene que tener exactamente 6 dígitos.")
         }
-        val payload = json.encodeToString(PairingRedeemRequest.serializer(), PairingRedeemRequest(trimmed))
+        val cleanName = deviceName.trim().ifBlank { "Android TV" }
+        val payload = json.encodeToString(
+            PairingRedeemRequest.serializer(),
+            PairingRedeemRequest(code = trimmed, name = cleanName),
+        )
         val request = Request.Builder()
             .url(GatewayUrl.resolve(baseUrl, "/v1/pairing/redeem"))
             .post(payload.toRequestBody(JSON))
@@ -91,16 +104,23 @@ class GatewayClient(
         return GatewayUrl.resolve(baseUrl, "/v1/logo?url=$encoded")
     }
 
-    suspend fun fetchLogoBytes(logoUrl: String): ByteArray? {
+    suspend fun fetchLogo(logoUrl: String): LogoFetchResult {
         val trimmed = logoUrl.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return LogoFetchResult.PermanentFailure
         val request = Request.Builder()
             .url(logoProxyUrl(trimmed))
             .header("Authorization", authorizationHeader())
             .header("Accept", "image/*")
             .get()
             .build()
-        return executeCancellableBytes(request)
+        return executeCancellableLogo(request)
+    }
+
+    suspend fun fetchLogoBytes(logoUrl: String): ByteArray? {
+        return when (val result = fetchLogo(logoUrl)) {
+            is LogoFetchResult.Ok -> result.bytes
+            else -> null
+        }
     }
 
     private suspend inline fun <reified T> get(
@@ -174,7 +194,7 @@ class GatewayClient(
             )
         }
 
-    private suspend fun executeCancellableBytes(request: Request): ByteArray? =
+    private suspend fun executeCancellableLogo(request: Request): LogoFetchResult =
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -182,26 +202,31 @@ class GatewayClient(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
                         if (continuation.isCancelled) return
-                        continuation.resume(null)
+                        continuation.resume(LogoFetchResult.TransientFailure)
                     }
 
                     override fun onResponse(call: Call, response: Response) {
                         response.use {
                             if (!it.isSuccessful) {
-                                if (!continuation.isCancelled) continuation.resume(null)
+                                val failure = if (it.code == 429 || it.code >= 500) {
+                                    LogoFetchResult.TransientFailure
+                                } else {
+                                    LogoFetchResult.PermanentFailure
+                                }
+                                if (!continuation.isCancelled) continuation.resume(failure)
                                 return
                             }
                             val body = it.body
                             if (body == null) {
-                                if (!continuation.isCancelled) continuation.resume(null)
+                                if (!continuation.isCancelled) continuation.resume(LogoFetchResult.PermanentFailure)
                                 return
                             }
                             val contentLength = body.contentLength()
                             if (contentLength > MAX_LOGO_BYTES) {
-                                if (!continuation.isCancelled) continuation.resume(null)
+                                if (!continuation.isCancelled) continuation.resume(LogoFetchResult.PermanentFailure)
                                 return
                             }
-                            val bytes = runCatching {
+                            val bytes = try {
                                 body.byteStream().use { input ->
                                     val buffer = java.io.ByteArrayOutputStream()
                                     val chunk = ByteArray(8192)
@@ -210,14 +235,28 @@ class GatewayClient(
                                         val read = input.read(chunk)
                                         if (read == -1) break
                                         total += read
-                                        if (total > MAX_LOGO_BYTES) return@runCatching null
+                                        if (total > MAX_LOGO_BYTES) {
+                                            if (!continuation.isCancelled) {
+                                                continuation.resume(LogoFetchResult.PermanentFailure)
+                                            }
+                                            return
+                                        }
                                         buffer.write(chunk, 0, read)
                                     }
                                     buffer.toByteArray()
                                 }
-                            }.getOrNull()
+                            } catch (_: IOException) {
+                                if (!continuation.isCancelled) {
+                                    continuation.resume(LogoFetchResult.TransientFailure)
+                                }
+                                return
+                            }
                             if (!continuation.isCancelled) {
-                                continuation.resume(bytes?.takeIf { data -> data.isNotEmpty() })
+                                if (bytes.isNotEmpty()) {
+                                    continuation.resume(LogoFetchResult.Ok(bytes))
+                                } else {
+                                    continuation.resume(LogoFetchResult.PermanentFailure)
+                                }
                             }
                         }
                     }
@@ -226,27 +265,39 @@ class GatewayClient(
         }
 
     private fun <T> decode(text: String, serializer: kotlinx.serialization.KSerializer<T>): T {
-        if (text.isBlank()) throw GatewayException("Respuesta vacía del gateway.")
+        if (text.isBlank()) throw GatewayException("Respuesta vacía del servidor.")
         return try {
             json.decodeFromString(serializer, text)
-        } catch (error: Exception) {
-            throw GatewayException("JSON del gateway no válido: ${error.message ?: "error"}")
+        } catch (_: Exception) {
+            throw GatewayException("Respuesta inesperada del servidor.")
         }
     }
 
     companion object {
         private const val MAX_LOGO_BYTES = 2 * 1024 * 1024
+        private const val HTTP_CACHE_SIZE_BYTES = 10L * 1024L * 1024L
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private val PAIRING_CODE_PATTERN = Regex("^\\d{6}$")
 
-        fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+        fun defaultDeviceName(): String {
+            val manufacturer = runCatching { Build.MANUFACTURER?.trim().orEmpty() }.getOrDefault("")
+            val model = runCatching { Build.MODEL?.trim().orEmpty() }.getOrDefault("")
+            return "$manufacturer $model".trim().ifBlank { "Android TV" }
+        }
+
+        fun defaultHttp(cacheDir: File? = null): OkHttpClient {
+            val builder = OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+            if (cacheDir != null) {
+                builder.cache(Cache(File(cacheDir, "http_cache"), HTTP_CACHE_SIZE_BYTES))
+            }
+            return builder.build()
+        }
 
         fun validateToken(token: String) {
-            if (token.trim().isEmpty()) throw GatewayException("Falta el token Bearer.")
+            if (token.trim().isEmpty()) throw GatewayException("Falta la clave de acceso.")
         }
     }
 }

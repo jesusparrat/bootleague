@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,29 +81,37 @@ fun SettingsScreen(
     val initialFocus = remember { FocusRequester() }
     val unlinkCancelFocus = remember { FocusRequester() }
     val updateButtonFocus = remember { FocusRequester() }
+    var lastObservedUpdateClass by remember { mutableStateOf(updateState::class) }
 
-    // Foco inicial en un elemento no editable (nunca en un campo de texto)
+    // Foco inicial: "URL del servidor" en bienvenida (campo seguro, no abre teclado) o "Volver" en Ajustes
     LaunchedEffect(isConfigured) {
+        withFrameNanos { }
         runCatching { initialFocus.requestFocus() }
     }
 
     // Al abrir la confirmación de desvinculación, el foco inicial cae en "Cancelar"
     LaunchedEffect(panelState.confirmingUnlink) {
         if (panelState.confirmingUnlink) {
+            withFrameNanos { }
             runCatching { unlinkCancelFocus.requestFocus() }
         }
     }
 
-    // Solo la clase de estado: un tick de porcentaje en Downloading no debe
-    // volver a pedir foco si el usuario se ha movido con el D-pad.
+    // Solo re-enfoca el bloque OTA ante transiciones reales (no al montar Ajustes con estado previo)
     LaunchedEffect(updateState::class) {
+        val currentClass = updateState::class
+        if (currentClass == lastObservedUpdateClass) return@LaunchedEffect
+        lastObservedUpdateClass = currentClass
         when (updateState) {
             is UpdateUiState.Available,
             is UpdateUiState.UpToDate,
             is UpdateUiState.Error,
             is UpdateUiState.Downloading,
             is UpdateUiState.Ready,
-            -> runCatching { updateButtonFocus.requestFocus() }
+            -> {
+                withFrameNanos { }
+                runCatching { updateButtonFocus.requestFocus() }
+            }
             else -> Unit
         }
     }
@@ -154,7 +163,7 @@ fun SettingsScreen(
                             color = activePalette.ink,
                         )
                         Text(
-                            text = "Conecta esta tele con tu gateway de BootLeague usando la URL del servidor y un código de 6 dígitos.",
+                            text = "Conecta esta tele con tu servidor de BootLeague usando la dirección y un código de 6 dígitos.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = activePalette.ink2,
                         )
@@ -171,6 +180,7 @@ fun SettingsScreen(
                     placeholder = "https://pc.casa.tail1234.ts.net",
                     onValueChange = onGatewayChange,
                     keyboardType = KeyboardType.Uri,
+                    fieldFocusRequester = initialFocus,
                 )
 
                 when (ui.authMode) {
@@ -183,7 +193,7 @@ fun SettingsScreen(
                             keyboardType = KeyboardType.Number,
                         )
                         Text(
-                            text = "Genera el código en la PWA (Ajustes del gateway). Solo dígitos, 6 posiciones.",
+                            text = "Genera el código desde Ajustes en la web de BootLeague. Son 6 números.",
                             style = MaterialTheme.typography.bodySmall,
                             color = activePalette.ink2,
                         )
@@ -196,9 +206,9 @@ fun SettingsScreen(
                         ) {
                             Box(modifier = Modifier.weight(1f)) {
                                 SettingsPasswordField(
-                                    label = "Token Bearer",
+                                    label = "Clave de acceso",
                                     value = ui.token,
-                                    placeholder = "clave del compose",
+                                    placeholder = "Clave de acceso del servidor",
                                     onValueChange = onTokenChange,
                                     revealed = tokenVisible,
                                 )
@@ -230,10 +240,9 @@ fun SettingsScreen(
                                 enabled = !ui.busy && ui.pairingCode.length == 6,
                             )
                             TvButton(
-                                text = "Usar token manual",
+                                text = "Usar clave manual",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
-                                modifier = Modifier.focusRequester(initialFocus),
                             )
                         }
                         ConnectionAuthMode.Token -> {
@@ -253,7 +262,6 @@ fun SettingsScreen(
                                 text = "Usar código de 6 dígitos",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
-                                modifier = Modifier.focusRequester(initialFocus),
                             )
                         }
                     }
@@ -347,7 +355,7 @@ fun SettingsScreen(
                             color = activePalette.ink,
                         )
                         Text(
-                            text = ui.status ?: "Conectado a tu gateway.",
+                            text = ui.status ?: "Conectado a tu servidor.",
                             style = MaterialTheme.typography.bodySmall,
                             color = activePalette.ink2,
                         )
@@ -371,7 +379,7 @@ fun SettingsScreen(
                                     color = activePalette.ink,
                                 )
                                 Text(
-                                    text = "Se borrarán la URL y el token guardados en esta tele. El tema visual se conserva.",
+                                    text = "Se borrarán la dirección y la clave guardadas en esta tele. El tema visual se conserva.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = activePalette.ink2,
                                 )
@@ -395,7 +403,7 @@ fun SettingsScreen(
                     }
                     panelState.showsConnectionFields -> {
                         SettingsField(
-                            label = "URL del gateway",
+                            label = "URL del servidor",
                             value = ui.gatewayUrl,
                             placeholder = "https://pc.casa.tail1234.ts.net",
                             onValueChange = onGatewayChange,
@@ -409,7 +417,7 @@ fun SettingsScreen(
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
                             )
                             TvChip(
-                                text = "Token manual",
+                                text = "Clave manual",
                                 selected = ui.authMode == ConnectionAuthMode.Token,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
                             )
@@ -425,7 +433,7 @@ fun SettingsScreen(
                                     keyboardType = KeyboardType.Number,
                                 )
                                 Text(
-                                    text = "Pide el código en la PWA (Ajustes del gateway). Solo dígitos, 6 posiciones.",
+                                    text = "Pide el código desde Ajustes en la web de BootLeague. Son 6 números.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = activePalette.ink2,
                                 )
@@ -438,9 +446,9 @@ fun SettingsScreen(
                                 ) {
                                     Box(modifier = Modifier.weight(1f)) {
                                         SettingsPasswordField(
-                                            label = "Token Bearer",
+                                            label = "Clave de acceso",
                                             value = ui.token,
-                                            placeholder = "clave del compose",
+                                            placeholder = "Clave de acceso del servidor",
                                             onValueChange = onTokenChange,
                                             revealed = tokenVisible,
                                         )
@@ -452,6 +460,14 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                        }
+
+                        ui.status?.let { statusText ->
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = activePalette.primary,
+                            )
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -479,6 +495,13 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                            if (channelCount == 0 && onBack != null) {
+                                TvButton(
+                                    text = "Ir a canales",
+                                    variant = TvButtonVariant.Secondary,
+                                    onClick = onBack,
+                                )
+                            }
                             TvButton(
                                 text = "Cerrar edición",
                                 variant = TvButtonVariant.Secondary,
@@ -490,6 +513,13 @@ fun SettingsScreen(
                     }
                     else -> {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (channelCount == 0 && onBack != null) {
+                                TvButton(
+                                    text = "Ir a canales",
+                                    variant = TvButtonVariant.Primary,
+                                    onClick = onBack,
+                                )
+                            }
                             TvButton(
                                 text = "Cambiar servidor",
                                 variant = TvButtonVariant.Secondary,
@@ -709,7 +739,7 @@ private fun UpdateSection(
             TvButton(
                 text = "Buscar actualización",
                 variant = TvButtonVariant.Secondary,
-                onClick = onDismissUpdateStatus,
+                onClick = onCheckUpdate,
                 modifier = modifier,
             )
         }
@@ -752,21 +782,19 @@ private fun UpdateSection(
                 modifier = modifier,
             )
         }
-        UpdateUiState.Verifying -> {
-            TvButton(
-                text = "Verificando APK…",
-                variant = TvButtonVariant.Secondary,
-                onClick = { },
-                enabled = false,
-                modifier = modifier,
-            )
-        }
         is UpdateUiState.Ready -> {
             Text(
-                text = "APK verificado. Se abrirá el instalador del sistema.",
+                text = "Actualización lista. Se abrirá el instalador del sistema.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.tierOk,
             )
+            state.notice?.let { noticeText ->
+                Text(
+                    text = noticeText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.primary,
+                )
+            }
             TvButton(
                 text = "Instalar ahora",
                 variant = TvButtonVariant.Primary,

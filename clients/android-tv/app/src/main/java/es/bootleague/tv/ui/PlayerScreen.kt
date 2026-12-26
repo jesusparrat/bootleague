@@ -13,6 +13,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,7 +117,7 @@ fun PlayerScreen(
     val sourcePickerFocus = remember { FocusRequester() }
     val rebufferNextSourceFocus = remember { FocusRequester() }
 
-    var statusMessage by remember { mutableStateOf("El motor está buscando pares.") }
+    var statusMessage by remember { mutableStateOf("Conectando señal...") }
     var telemetry by remember { mutableStateOf<SessionTelemetry?>(null) }
     var stablePolls by remember { mutableIntStateOf(0) }
     var pollPaused by remember { mutableStateOf(false) }
@@ -122,6 +126,7 @@ fun PlayerScreen(
     var sessionReleasedOnStop by remember { mutableStateOf(false) }
     var startPlaybackJob by remember { mutableStateOf<Job?>(null) }
     var hudState by remember { mutableStateOf(PlayerHudState()) }
+    var consumeNextWakeKeyUp by remember { mutableStateOf(false) }
 
     val hasAlternativeSource = active.sources.size > 1 && appViewModel.pickNextAlternativeSource(active) != null
 
@@ -131,6 +136,11 @@ fun PlayerScreen(
             .setDefaultRequestProperties(
                 mapOf("Authorization" to client.authorizationHeader()),
             )
+    }
+
+    val directHlsHttpFactory = remember {
+        DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(false)
     }
 
     val exoPlayer = remember(context) {
@@ -156,15 +166,19 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 statusMessage = "Error de reproducción."
-                hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
                 val playback = currentActive
-                handlePlaybackFailure(
+                val switched = handlePlaybackFailure(
                     appViewModel = appViewModel,
                     active = playback,
                     failedSourceId = playback.source.id,
                     onSourceChanged = currentOnSourceChanged,
                     onStatus = { statusMessage = it },
                 )
+                hudState = if (switched) {
+                    PlayerHudStateMachine.onDpadInteraction(hudState)
+                } else {
+                    PlayerHudStateMachine.onTerminalError(hudState)
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -173,12 +187,13 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-ocultado del HUD tras iniciar vídeo (nunca se queda atrapado en pantalla)
+    // Auto-ocultado del HUD tras iniciar vídeo (nunca oculta errores terminales)
     LaunchedEffect(
         hudState.autoHideToken,
         hudState.hudVisible,
         hudState.hasRenderedFirstFrame,
         hudState.sourcePickerOpen,
+        hudState.hasTerminalError,
     ) {
         if (PlayerHudStateMachine.shouldAutoHide(hudState)) {
             delay(PlayerHudStateMachine.AUTO_HIDE_MS)
@@ -187,7 +202,7 @@ fun PlayerScreen(
     }
 
     // Temporizador de 4,5 s para ofrecer "Probar siguiente fuente" en rebuffering prolongado.
-    // Se cancela al recuperar, cambiar de fuente, salir o entrar en ON_STOP.
+    // Calcula el tiempo restante frente a SystemClock.elapsedRealtime() para no doblar la espera.
     LaunchedEffect(
         hudState.isBuffering,
         hudState.hasRenderedFirstFrame,
@@ -197,7 +212,13 @@ fun PlayerScreen(
     ) {
         val startedAt = hudState.rebufferStartedAtMs
         if (hudState.isBuffering && hudState.hasRenderedFirstFrame && hasAlternativeSource && startedAt != null) {
-            delay(PlayerHudStateMachine.NEXT_SOURCE_AFTER_MS)
+            val remaining = (
+                PlayerHudStateMachine.NEXT_SOURCE_AFTER_MS -
+                    (SystemClock.elapsedRealtime() - startedAt)
+                ).coerceAtLeast(0L)
+            if (remaining > 0L) {
+                delay(remaining)
+            }
             hudState = PlayerHudStateMachine.onRebufferElapsed(
                 state = hudState,
                 nowMs = SystemClock.elapsedRealtime(),
@@ -206,13 +227,15 @@ fun PlayerScreen(
         }
     }
 
-    // Gestión explícita del foco entre vídeo, HUD, selector de fuentes y botón de rebuffering
+    // Gestión explícita del foco entre vídeo, HUD y selector de fuentes.
+    // Espera un frame de composición/layout para evitar carreras con AnimatedVisibility
+    // y no re-enfoca el HUD cuando aparece el botón de rebuffering con el HUD ya abierto.
     LaunchedEffect(
         hudState.hudVisible,
         hudState.sourcePickerOpen,
-        hudState.showNextSourceAction,
         active.source.id,
     ) {
+        withFrameNanos { }
         when {
             hudState.hudVisible && hudState.sourcePickerOpen -> {
                 runCatching { sourcePickerFocus.requestFocus() }
@@ -226,6 +249,17 @@ fun PlayerScreen(
             else -> {
                 runCatching { rootFocus.requestFocus() }
             }
+        }
+    }
+
+    LaunchedEffect(
+        hudState.showNextSourceAction,
+        hudState.hudVisible,
+        hasAlternativeSource,
+    ) {
+        if (!hudState.hudVisible && hudState.showNextSourceAction && hasAlternativeSource) {
+            withFrameNanos { }
+            runCatching { rebufferNextSourceFocus.requestFocus() }
         }
     }
 
@@ -254,12 +288,13 @@ fun PlayerScreen(
     }
 
     fun closePlayerCleanly() {
+        consumeNextWakeKeyUp = false
         hudState = PlayerHudStateMachine.onStopOrExit(hudState)
-        scope.launch {
-            releaseSessionAsync()
-            exoPlayer.stop()
-            currentOnClose()
-        }
+        startPlaybackJob?.cancel()
+        startPlaybackJob = null
+        exoPlayer.stop()
+        releaseSessionFireAndForget()
+        currentOnClose()
     }
 
     fun tryNextSourceFromRebuffer() {
@@ -274,13 +309,27 @@ fun PlayerScreen(
     suspend fun startPlayback(source: Source) {
         releaseSessionAsync()
         appViewModel.markAttempt(source.id)
-        statusMessage = "El motor está buscando pares."
+        statusMessage = "Conectando señal..."
         telemetry = null
         stablePolls = 0
         sessionReleasedOnStop = false
         hudState = PlayerHudStateMachine.onSourcePicked(hudState)
+        if (source.isDirectHls()) {
+            val directUrl = source.url!!.trim()
+            val mediaSource = HlsMediaSource.Factory(directHlsHttpFactory)
+                .setLoadErrorHandlingPolicy(BootLeagueLoadErrorHandlingPolicy())
+                .createMediaSource(MediaItem.fromUri(directUrl))
+            exoPlayer.setMediaSource(mediaSource)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+            return
+        }
+        val aceId = source.acestreamId?.trim().orEmpty()
+        if (aceId.isEmpty()) {
+            throw GatewayException("Esta fuente no tiene una señal compatible.")
+        }
         val session = withContext(Dispatchers.IO) {
-            client.openSession(source.acestreamId)
+            client.openSession(aceId)
         }
         sessionId = session.sessionId
         playbackId = session.playbackId
@@ -295,18 +344,41 @@ fun PlayerScreen(
 
     suspend fun handleStartPlaybackError(source: Source, error: Exception) {
         if (error is CancellationException) throw error
-        statusMessage = when (error) {
-            is GatewayException -> error.message ?: "No se ha abierto la sesión."
-            else -> "No se ha abierto la sesión."
+        if (error is GatewayException) {
+            when (error.statusCode) {
+                401 -> {
+                    statusMessage = "Este dispositivo ya no tiene acceso. Vuelve a vincularlo en Ajustes."
+                    hudState = PlayerHudStateMachine.onTerminalError(hudState)
+                    return
+                }
+                403 -> {
+                    statusMessage = "No tienes permiso para reproducir este canal."
+                    hudState = PlayerHudStateMachine.onTerminalError(hudState)
+                    return
+                }
+                429 -> {
+                    statusMessage = "Demasiadas peticiones ahora mismo. Espera unos segundos y prueba de nuevo."
+                    hudState = PlayerHudStateMachine.onTerminalError(hudState)
+                    return
+                }
+            }
         }
-        hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
-        handlePlaybackFailure(
+        statusMessage = when (error) {
+            is GatewayException -> error.message ?: "No se ha podido abrir el canal."
+            else -> "No se ha podido abrir el canal."
+        }
+        val switched = handlePlaybackFailure(
             appViewModel = appViewModel,
             active = currentActive,
             failedSourceId = source.id,
             onSourceChanged = currentOnSourceChanged,
             onStatus = { statusMessage = it },
         )
+        hudState = if (switched) {
+            PlayerHudStateMachine.onDpadInteraction(hudState)
+        } else {
+            PlayerHudStateMachine.onTerminalError(hudState)
+        }
     }
 
     LaunchedEffect(active.source.id) {
@@ -326,7 +398,7 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(sessionId, pollPaused, exoPlayer.playbackState) {
+    LaunchedEffect(sessionId, pollPaused) {
         val sid = sessionId ?: return@LaunchedEffect
         var playingStable = false
         while (isActive && sid == sessionId) {
@@ -359,15 +431,19 @@ fun PlayerScreen(
                     startPlaybackJob?.cancel()
                     startPlaybackJob = null
                     pollPaused = true
+                    consumeNextWakeKeyUp = false
                     hudState = PlayerHudStateMachine.onStopOrExit(hudState)
                     exoPlayer.pause()
                     exoPlayer.playWhenReady = false
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
                     releaseSessionFireAndForget()
                     sessionReleasedOnStop = true
                 }
                 Lifecycle.Event.ON_START -> {
                     pollPaused = false
-                    if (sessionReleasedOnStop && sessionId == null && playbackId == null) {
+                    appViewModel.playerRound.failedSourceIds.clear()
+                    if (sessionReleasedOnStop) {
                         sessionReleasedOnStop = false
                         startPlaybackJob?.cancel()
                         val source = currentActive.source
@@ -385,11 +461,8 @@ fun PlayerScreen(
                                 }
                             }
                         }
-                    } else {
-                        sessionReleasedOnStop = false
-                        if (sessionId != null) {
-                            exoPlayer.playWhenReady = true
-                        }
+                    } else if (sessionId != null || currentActive.source.isDirectHls()) {
+                        exoPlayer.playWhenReady = true
                     }
                 }
                 else -> Unit
@@ -400,6 +473,7 @@ fun PlayerScreen(
             lifecycleOwner.lifecycle.removeObserver(observer)
             hudState = PlayerHudStateMachine.onStopOrExit(hudState)
             exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             releaseSessionFireAndForget()
             exoPlayer.release()
         }
@@ -424,27 +498,48 @@ fun PlayerScreen(
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown && event.key != Key.Back) {
-                    val isWakeKey = event.key == Key.DirectionCenter ||
-                        event.key == Key.DirectionUp ||
-                        event.key == Key.DirectionDown ||
-                        event.key == Key.DirectionLeft ||
-                        event.key == Key.DirectionRight ||
-                        event.key == Key.Enter ||
-                        event.key == Key.Menu ||
-                        event.key == Key.Info
-                    if (isWakeKey) {
-                        // Si la píldora ofrece "Probar siguiente fuente" con el HUD oculto,
-                        // dejar pasar OK/Enter para activar el botón enfocado sin taparlo.
-                        val isSelectKey = event.key == Key.DirectionCenter || event.key == Key.Enter
-                        if (!hudState.hudVisible && hudState.showNextSourceAction && hasAlternativeSource && isSelectKey) {
-                            return@onPreviewKeyEvent false
-                        }
-                        val wasHidden = !hudState.hudVisible
+                val isSelectKey = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter ||
+                    event.key == Key.NumPadEnter
+
+                if (event.type == KeyEventType.KeyUp && consumeNextWakeKeyUp && isSelectKey) {
+                    consumeNextWakeKeyUp = false
+                    return@onPreviewKeyEvent true
+                }
+
+                if (event.type == KeyEventType.KeyDown) {
+                    if (event.key == Key.MediaPlayPause) {
+                        exoPlayer.playWhenReady = !exoPlayer.playWhenReady
                         hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
-                        // Si el HUD estaba oculto, consumir la pulsación para solo mostrarlo
-                        // sin disparar accidentalmente ningún botón del HUD.
-                        return@onPreviewKeyEvent wasHidden
+                        return@onPreviewKeyEvent true
+                    }
+                    if (event.key == Key.MediaStop) {
+                        closePlayerCleanly()
+                        return@onPreviewKeyEvent true
+                    }
+                    if (event.key != Key.Back) {
+                        val isWakeKey = isSelectKey ||
+                            event.key == Key.DirectionUp ||
+                            event.key == Key.DirectionDown ||
+                            event.key == Key.DirectionLeft ||
+                            event.key == Key.DirectionRight ||
+                            event.key == Key.Menu ||
+                            event.key == Key.Info
+                        if (isWakeKey) {
+                            // Si la píldora ofrece "Probar siguiente fuente" con el HUD oculto,
+                            // dejar pasar OK/Enter para activar el botón enfocado sin taparlo.
+                            if (!hudState.hudVisible && hudState.showNextSourceAction && hasAlternativeSource && isSelectKey) {
+                                return@onPreviewKeyEvent false
+                            }
+                            val wasHidden = !hudState.hudVisible
+                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                            if (wasHidden) {
+                                if (isSelectKey) {
+                                    consumeNextWakeKeyUp = true
+                                }
+                                return@onPreviewKeyEvent true
+                            }
+                        }
                     }
                 }
                 false
@@ -490,7 +585,7 @@ fun PlayerScreen(
                     tallBarHeight = 14.dp,
                 )
                 Text(
-                    text = "Esperando buffer...",
+                    text = "Cargando señal...",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.ink,
                 )
@@ -534,26 +629,36 @@ fun PlayerScreen(
                             color = palette.ink2,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        active.sources.forEachIndexed { index, source ->
-                            val isSelected = source.id == active.source.id
-                            val health = SourceHealthLabel.format(source.health)
-                            val labelBase = source.label ?: source.quality ?: "Alt"
-                            val chipModifier = if (isSelected || (index == 0 && active.sources.none { it.id == active.source.id })) {
-                                Modifier.focusRequester(sourcePickerFocus)
-                            } else {
-                                Modifier
+                        LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            itemsIndexed(active.sources, key = { _, s -> s.id }) { index, source ->
+                                val isSelected = source.id == active.source.id
+                                val health = SourceHealthLabel.format(source.health)
+                                val labelBase = source.label ?: source.quality ?: "Alt"
+                                val chipModifier = if (
+                                    isSelected ||
+                                    (index == 0 && active.sources.none { it.id == active.source.id })
+                                ) {
+                                    Modifier.focusRequester(sourcePickerFocus)
+                                } else {
+                                    Modifier
+                                }
+                                TvChip(
+                                    text = "$labelBase · ${health.label}",
+                                    selected = isSelected,
+                                    onClick = {
+                                        appViewModel.playerRound.reset(manual = true)
+                                        appViewModel.playerRound.manualSourcePick = true
+                                        hudState = PlayerHudStateMachine.onSourcePicked(hudState)
+                                        onSourceChanged(active.copy(source = source))
+                                    },
+                                    modifier = chipModifier,
+                                )
                             }
-                            TvChip(
-                                text = "$labelBase · ${health.label}",
-                                selected = isSelected,
-                                onClick = {
-                                    appViewModel.playerRound.reset(manual = true)
-                                    appViewModel.playerRound.manualSourcePick = true
-                                    hudState = PlayerHudStateMachine.onSourcePicked(hudState)
-                                    onSourceChanged(active.copy(source = source))
-                                },
-                                modifier = chipModifier,
-                            )
                         }
                     }
                 }
@@ -600,6 +705,7 @@ fun PlayerScreen(
                                     color = palette.ink,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 Box(
                                     modifier = Modifier
@@ -661,32 +767,36 @@ fun PlayerScreen(
     }
 }
 
+/**
+ * Devuelve true si se ha conmutado a una fuente alternativa y false si el fallo es terminal.
+ */
 private fun handlePlaybackFailure(
     appViewModel: AppViewModel,
     active: ActivePlayback,
     failedSourceId: String,
     onSourceChanged: (ActivePlayback) -> Unit,
     onStatus: (String) -> Unit,
-) {
+): Boolean {
     val round = appViewModel.playerRound
-    if (round.failoverInFlight) return
+    if (round.failoverInFlight) return true
     round.failoverInFlight = true
     appViewModel.reportSourceHealthFailureBestEffort(failedSourceId)
     round.failedSourceIds.add(failedSourceId)
 
     if (round.manualSourcePick) {
-        onStatus("El motor no ha entregado vídeo.")
+        onStatus("No llega señal de esta fuente.")
         round.failoverInFlight = false
-        return
+        return false
     }
 
     val next = appViewModel.pickFailover(active)
     if (next == null) {
         onStatus("Ninguna fuente de este canal ha respondido.")
         round.failoverInFlight = false
-        return
+        return false
     }
     onStatus("Cambiando a otra fuente del canal.")
     round.failoverInFlight = false
     onSourceChanged(active.copy(source = next))
+    return true
 }

@@ -1,5 +1,6 @@
 package es.bootleague.tv.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -23,9 +24,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +37,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -75,12 +82,37 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     matchedChannels: (AgendaEvent) -> List<Channel>,
     onReload: () -> Unit,
+    onResumeRefresh: () -> Unit = {},
 ) {
     val palette = BootLeagueThemeTokens.palette
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnResumeRefresh = rememberUpdatedState(onResumeRefresh)
     val errorRetryFocus = remember { FocusRequester() }
+
+    // Atrás desde Agenda vuelve a Canales; desde un grupo filtrado vuelve a "Todos".
+    BackHandler(enabled = ui.selectedTab == HomeTab.Agenda || ui.selectedGroup != "Todos") {
+        if (ui.selectedTab == HomeTab.Agenda) {
+            onTab(HomeTab.Channels)
+        } else if (ui.selectedGroup != "Todos") {
+            onGroup("Todos")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                currentOnResumeRefresh.value()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     LaunchedEffect(ui.error) {
         if (ui.error != null) {
+            withFrameNanos { }
             runCatching { errorRetryFocus.requestFocus() }
         }
     }
@@ -126,6 +158,12 @@ fun HomeScreen(
                     onClick = { onTab(HomeTab.Agenda) },
                 )
                 Spacer(modifier = Modifier.width(8.dp))
+                TvButton(
+                    text = "Actualizar",
+                    variant = TvButtonVariant.Secondary,
+                    enabled = !ui.loading,
+                    onClick = onReload,
+                )
                 TvButton(
                     text = "Ajustes",
                     variant = TvButtonVariant.Secondary,
@@ -256,6 +294,7 @@ private fun ChannelsTab(
             val targetIndex = channels.indexOfFirst { it.channel.id == targetChannelId }
             if (targetIndex >= 0) {
                 gridState.scrollToItem(targetIndex)
+                withFrameNanos { }
                 runCatching { targetChannelFocus.requestFocus() }
             }
         }
@@ -269,7 +308,7 @@ private fun ChannelsTab(
         LazyRow(
             state = listState,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
             itemsIndexed(groups, key = { _, group -> group }) { index, group ->
@@ -304,21 +343,21 @@ private fun ChannelsTab(
                     color = palette.ink,
                 )
                 Text(
-                    text = "Elige otro grupo o añade canales desde la PWA.",
+                    text = "Elige otro grupo o añade canales desde la web de BootLeague.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.ink2,
                 )
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 340.dp),
+                columns = GridCells.Adaptive(minSize = 260.dp),
                 state = gridState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 18.dp),
+                    .padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 24.dp),
             ) {
                 items(channels, key = { it.channel.id }) { row ->
                     val aggregatedHealth = SourceHealthLabel.aggregateChannelHealth(row.sources)
@@ -379,8 +418,14 @@ private fun ChannelsTab(
                                 } else {
                                     "${row.sources.size} fuentes"
                                 }
+                                val groupName = row.channel.group.trim()
+                                val metaLine = if (groupName.isNotEmpty()) {
+                                    "$groupName · $sourceCountLabel"
+                                } else {
+                                    sourceCountLabel
+                                }
                                 Text(
-                                    text = "${row.channel.group} · $sourceCountLabel",
+                                    text = metaLine,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.ink2,
                                     maxLines = 1,
@@ -459,7 +504,7 @@ private fun AgendaTab(
                 color = palette.ink,
             )
             Text(
-                text = "Cuando añadas partidos desde el gateway aparecerán aquí en hora de Madrid.",
+                text = "Cuando se añadan partidos al servidor aparecerán aquí en hora de Madrid.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
             )
@@ -491,6 +536,7 @@ private fun AgendaTab(
             }
             if (foundIndex >= 0) {
                 agendaListState.scrollToItem(foundIndex)
+                withFrameNanos { }
                 runCatching { targetAgendaFocus.requestFocus() }
             }
         }
@@ -591,16 +637,17 @@ private fun AgendaTab(
                                 color = palette.ink2,
                             )
                         } else {
-                            Row(
+                            LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                matches.take(3).forEach { channel ->
+                                itemsIndexed(matches.take(3), key = { _, ch -> ch.id }) { index, channel ->
                                     val isTarget = targetActionKey?.first == event.id &&
                                         targetActionKey.second == channel.id
                                     TvButton(
-                                        text = "Ver ahora · ${channel.name}",
-                                        variant = TvButtonVariant.Primary,
+                                        text = if (index == 0) "Ver ahora · ${channel.name}" else channel.name,
+                                        variant = if (index == 0) TvButtonVariant.Primary else TvButtonVariant.Secondary,
                                         onClick = { onPlayEventChannel(event, channel) },
                                         modifier = if (isTarget) {
                                             Modifier.focusRequester(targetAgendaFocus)
