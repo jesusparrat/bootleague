@@ -1036,8 +1036,32 @@ textarea {
   margin-bottom: 12px;
 }
 
+.desk-tabs[hidden] {
+  display: none;
+}
+
 .desk-tabs:has(#tab-agenda[hidden]) {
   grid-template-columns: 1fr;
+}
+
+:root[data-theme="light"] #settings-open,
+:root[data-palette="dia-de-grada"] #settings-open {
+  border-color: rgba(22, 24, 22, 0.42);
+  color: #161816;
+  background: rgba(250, 248, 244, 0.85);
+}
+
+:root[data-theme="light"] #settings-open:hover:not(:disabled),
+:root[data-palette="dia-de-grada"] #settings-open:hover:not(:disabled) {
+  border-color: #0e4d40;
+  background: rgba(14, 77, 64, 0.08);
+  color: #0e4d40;
+}
+
+:root[data-theme="light"] #settings-open:focus-visible,
+:root[data-palette="dia-de-grada"] #settings-open:focus-visible {
+  outline-color: #0e4d40;
+  border-color: #0e4d40;
 }
 
 .desk-tabs [role="tab"] {

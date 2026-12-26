@@ -196,6 +196,7 @@ function syncAgendaTab() {
     agendaForced,
     activeDeskTab: state.activeDeskTab,
   });
+  dom.deskTabs.hidden = !show;
   dom.tabAgenda.hidden = !show;
   applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, show);
 }

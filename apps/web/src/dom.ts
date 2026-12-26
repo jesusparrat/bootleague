@@ -65,6 +65,7 @@ export const dom = {
   sourcesContainer: must<HTMLElement>("#sources"),
   deskTitle: must<HTMLElement>("#desk-title"),
   channelCount: must<HTMLElement>("#channel-count"),
+  deskTabs: must<HTMLElement>("#desk-tabs"),
   tabChannels: must<HTMLButtonElement>("#tab-channels"),
   tabAgenda: must<HTMLButtonElement>("#tab-agenda"),
   panelChannels: must<HTMLElement>("#panel-channels"),
