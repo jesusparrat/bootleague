@@ -50,8 +50,7 @@ import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.playback.BootLeagueLoadErrorHandlingPolicy
 import es.bootleague.tv.playback.StatPoll
 import es.bootleague.tv.playback.TelemetryFormat
-import es.bootleague.tv.ui.theme.PaperDark
-import es.bootleague.tv.ui.theme.SurfaceDark
+import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -286,7 +285,8 @@ fun PlayerScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(PaperDark)) {
+    val palette = BootLeagueThemeTokens.palette
+    Box(modifier = Modifier.fillMaxSize().background(palette.bg)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -304,7 +304,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .background(SurfaceDark.copy(alpha = 0.85f))
+                .background(palette.surface.copy(alpha = 0.85f))
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

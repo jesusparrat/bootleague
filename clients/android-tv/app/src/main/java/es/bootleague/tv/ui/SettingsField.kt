@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -19,10 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import es.bootleague.tv.ui.theme.FlagYellow
-import es.bootleague.tv.ui.theme.InkLight
-import es.bootleague.tv.ui.theme.InkMuted
-import es.bootleague.tv.ui.theme.RuleDark
+import es.bootleague.tv.ui.components.TvShape
+import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -33,22 +30,22 @@ fun SettingsField(
     onValueChange: (String) -> Unit,
     visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
+    val palette = BootLeagueThemeTokens.palette
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(text = label, modifier = Modifier.padding(bottom = 8.dp))
+        Text(text = label, color = palette.ink, modifier = Modifier.padding(bottom = 8.dp))
         val focused = remember { mutableStateOf(false) }
-        val shape = RoundedCornerShape(2.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .border(
-                    width = if (focused.value) 2.dp else 1.dp,
-                    color = if (focused.value) FlagYellow else RuleDark,
-                    shape = shape,
+                    width = if (focused.value) 3.dp else 1.dp,
+                    color = if (focused.value) palette.primary else palette.lineStrong,
+                    shape = TvShape,
                 )
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             if (value.isEmpty()) {
-                Text(text = placeholder, color = InkMuted)
+                Text(text = placeholder, color = palette.ink2)
             }
             BasicTextField(
                 value = value,
@@ -56,8 +53,8 @@ fun SettingsField(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { focused.value = it.isFocused },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkLight),
-                cursorBrush = SolidColor(FlagYellow),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.ink),
+                cursorBrush = SolidColor(palette.primary),
                 singleLine = true,
                 visualTransformation = visualTransformation,
             )
