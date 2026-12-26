@@ -309,4 +309,43 @@ describe("adaptador de fullscreen PC + iOS", () => {
     assert.equal(unsupportedAdapter.isSupported(), false);
     unsupportedAdapter.destroy();
   });
+
+  it("en iOS llama directamente a webkitEnterFullscreen sin await previo y activa estado en webkitbeginfullscreen", async () => {
+    const doc = makeFakeDoc();
+    let containerAttempts = 0;
+    const changes: boolean[] = [];
+    const video = makeFakeVideo({
+      webkitEnterFullscreen() {
+        video.enterCalls += 1;
+        // Simula iOS Safari: no cambia webkitDisplayingFullscreen síncronamente hasta webkitbeginfullscreen.
+      },
+    });
+    const adapter = createFullscreenAdapter({
+      container: {
+        requestFullscreen: async () => {
+          containerAttempts += 1;
+        },
+      },
+      video,
+      doc,
+      nav: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+      onChange: (active) => changes.push(active),
+    });
+
+    const result = await adapter.enter();
+    assert.deepEqual(result, { ok: true, mode: "video" });
+    assert.equal(containerAttempts, 0, "en iOS no debe esperar a container.requestFullscreen()");
+    assert.equal(video.enterCalls, 1);
+    assert.equal(adapter.isActive(), false, "no asume éxito síncrono antes de webkitbeginfullscreen");
+    assert.deepEqual(changes, []);
+
+    video.emit("webkitbeginfullscreen");
+    assert.equal(adapter.isActive(), true);
+    assert.deepEqual(changes, [true]);
+
+    video.emit("webkitendfullscreen");
+    assert.equal(adapter.isActive(), false);
+    assert.deepEqual(changes, [true, false]);
+    adapter.destroy();
+  });
 });

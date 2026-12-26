@@ -75,4 +75,33 @@ class GatewayUrlTest {
     fun isCleartextAllowedHostTsNet() {
         assertTrue(GatewayUrl.isCleartextAllowedHost("tv.gateway.tailnet.ts.net"))
     }
+
+    @Test
+    fun sinEsquemaUsaHttpsParaTsNetYDominiosPublicos() {
+        assertEquals(
+            "https://servidor.casa.tailabcd.ts.net",
+            GatewayUrl.normalize("servidor.casa.tailabcd.ts.net"),
+        )
+        assertEquals(
+            "https://tv.ejemplo.test:8443",
+            GatewayUrl.normalize("tv.ejemplo.test:8443/"),
+        )
+    }
+
+    @Test
+    fun sinEsquemaUsaHttpSoloParaLocalhostLocalEIpPrivada() {
+        assertEquals("http://localhost:8080", GatewayUrl.normalize("localhost:8080"))
+        assertEquals("http://tele.local:8080", GatewayUrl.normalize("tele.local:8080"))
+        assertEquals("http://192.168.1.40:8080", GatewayUrl.normalize("192.168.1.40:8080"))
+    }
+
+    @Test
+    fun ipv6BloqueaCleartextEnFc001ConPrefijoDobleColonYPermiteLoopback() {
+        assertEquals(false, GatewayUrl.isCleartextAllowedHost("::fc00:1"))
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("http://[::fc00:1]:8080")
+        }
+        assertTrue(GatewayUrl.isCleartextAllowedHost("::1"))
+        assertEquals("http://[::1]:8080", GatewayUrl.normalize("http://[::1]:8080"))
+    }
 }

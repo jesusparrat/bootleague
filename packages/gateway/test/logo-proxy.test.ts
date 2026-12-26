@@ -347,4 +347,73 @@ describe("GET /v1/logo", () => {
     );
     assert.equal(afterWindowRes.status, 200);
   });
+
+  it("sirve hits desde la caché LRU sin volver al origen y caduca al vencer el TTL", async () => {
+    let upstreamCalls = 0;
+    const transport: SafeFetchTransport = async () => {
+      upstreamCalls += 1;
+      return {
+        status: 200,
+        headers: { "content-type": "image/png" },
+        body: Readable.from([PNG_BYTES]),
+      };
+    };
+
+    const { base, clock } = await startLogoGateway({
+      resolver: publicResolver,
+      transport,
+      cacheMaxEntries: 2,
+      cacheTtlMs: 60_000,
+    });
+
+    const url = "https://cdn.example.com/cached.png";
+    const r1 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r1.status, 200);
+    assert.equal(upstreamCalls, 1);
+
+    const r2 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r2.status, 200);
+    assert.deepEqual(Buffer.from(await r2.arrayBuffer()), PNG_BYTES);
+    assert.equal(upstreamCalls, 1, "el segundo pedido debe servirse desde la caché LRU");
+
+    // Al caducar el TTL vuelve a pedir al origen.
+    clock.advance(61_000);
+    const r3 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r3.status, 200);
+    assert.equal(upstreamCalls, 2);
+  });
+
+  it("permite hasta 2 redirecciones seguras en /v1/logo y bloquea la tercera", async () => {
+    const transport: SafeFetchTransport = async (req) => {
+      if (req.url.pathname === "/hop0.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop1.png" }, body: Readable.from([]) };
+      }
+      if (req.url.pathname === "/hop1.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop2.png" }, body: Readable.from([]) };
+      }
+      if (req.url.pathname === "/hop2.png") {
+        return { status: 200, headers: { "content-type": "image/png" }, body: Readable.from([PNG_BYTES]) };
+      }
+      if (req.url.pathname === "/too-many.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop0.png" }, body: Readable.from([]) };
+      }
+      return { status: 404, headers: {}, body: Readable.from([]) };
+    };
+
+    const { base } = await startLogoGateway({ resolver: publicResolver, transport });
+
+    const okTwoHops = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/hop0.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(okTwoHops.status, 200);
+
+    const tooManyHops = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/too-many.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(tooManyHops.status, 502);
+    const body = (await tooManyHops.json()) as { code: string };
+    assert.equal(body.code, "redirect_not_allowed");
+  });
 });

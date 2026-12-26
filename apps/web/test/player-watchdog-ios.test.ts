@@ -195,4 +195,48 @@ describe("watchdog de iOS Safari en el reproductor", () => {
       await s.cleanup();
     }
   });
+
+  it("si video.play() rechaza tras la recarga del watchdog emite ready sin pasar por paused", async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+    const env = installNativeEnv();
+    const video = new FakeVideo();
+    const phases: Array<{ phase: string; message: string }> = [];
+    const api = {
+      open: async () => SESSION,
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      (st) => phases.push({ phase: st.phase, message: st.message }),
+    );
+    try {
+      await player.play("a".repeat(40), "Señal");
+      video.currentTime = 5;
+      video.emit("playing");
+
+      // Al recargar por congelación, pause() dispara el evento pause y play() rechaza (política Safari).
+      video.pause = () => {
+        video.paused = true;
+        video.emit("pause");
+      };
+      video.play = async () => {
+        throw new Error("NotAllowedError");
+      };
+
+      t.mock.timers.tick(25_000);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      assert.equal(phases.some((p) => p.phase === "paused"), false, "nativeReloadPending debe absorber el pause de recarga");
+      const last = phases.at(-1);
+      assert.equal(last?.phase, "ready");
+      assert.match(last?.message ?? "", /reanudar/i);
+    } finally {
+      await player.destroy();
+      env();
+      t.mock.timers.reset();
+    }
+  });
 });

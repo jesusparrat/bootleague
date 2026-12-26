@@ -77,6 +77,10 @@ describe("service worker y poda segura de cachés", () => {
     assert.equal(responded, false, "otro origen no debe interceptarse");
 
     responded = false;
+    fetchListener(mkFetchEvent("https://bootleague.local/?pair=123456"));
+    assert.equal(responded, false, "las URLs con ?pair= no deben pasar por caché");
+
+    responded = false;
     fetchListener(mkFetchEvent("https://bootleague.local/index.html"));
     assert.equal(responded, true, "el shell GET propio sí se gestiona");
   });

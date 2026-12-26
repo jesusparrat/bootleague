@@ -347,4 +347,44 @@ describe("safeFetchText", () => {
     );
     assert.ok(performance.now() - started < 500, "el timeout DNS no debería tardar mucho más que 50 ms");
   });
+
+  it("bloquea rangos IPv6 2002::/16 (6to4), 2001::/32 (Teredo), fec0::/10, 100::/64 y ::ffff:0:0:0/96", () => {
+    const blocked = [
+      "2002:7f00:0001::1",
+      "2002:5db8:d822::1",
+      "2001:0000:4136:e378:8000:63bf:3fff:fdd2",
+      "2001::1",
+      "fec0::1",
+      "feff::1",
+      "100::1",
+      "0100::abcd",
+      "::ffff:0:93.184.216.34",
+      "::ffff:0:0:1",
+    ];
+    for (const ip of blocked) {
+      assert.equal(isBlockedIp(ip), true, `se esperaba bloqueada: ${ip}`);
+    }
+  });
+
+  it("prefiere IPv4 (family 4) cuando DNS devuelve primero AAAA y luego A", async () => {
+    const seenPinned: ResolvedAddress[] = [];
+    const transport: SafeFetchTransport = async (req) => {
+      seenPinned.push(req.pinned);
+      return {
+        status: 200,
+        headers: {},
+        body: streamFrom(["ok"]),
+      };
+    };
+
+    const result = await safeFetchText("https://dualstack.test/logo.png", {
+      resolver: async () => [
+        { address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 },
+        { address: "93.184.216.34", family: 4 },
+      ],
+      transport,
+    });
+    assert.equal(result.body, "ok");
+    assert.deepEqual(seenPinned, [{ address: "93.184.216.34", family: 4 }]);
+  });
 });

@@ -372,4 +372,57 @@ describe("player-controls lifecycle", () => {
 
     controls.destroy();
   });
+
+  it("oculta la barra en connecting, alterna controles al tocar vídeo en playing e ignora F en idle", () => {
+    const env = installDom();
+    restoreDom = env.restore;
+    const { doc, win } = env;
+
+    const frame = doc.querySelector("#stage-frame") as unknown as HTMLElement;
+    const video = doc.querySelector("#video") as unknown as HTMLVideoElement;
+    const bar = doc.querySelector("#player-controls") as unknown as HTMLElement;
+    const playPauseButton = doc.querySelector("#pc-play-pause") as unknown as HTMLButtonElement;
+    const muteButton = doc.querySelector("#pc-mute") as unknown as HTMLButtonElement;
+    const volumeInput = doc.querySelector("#pc-volume") as unknown as HTMLInputElement;
+    const liveIndicator = doc.querySelector("#pc-live") as unknown as HTMLElement;
+    const fullscreenButton = doc.querySelector("#fullscreen") as unknown as HTMLButtonElement;
+
+    const emitted: string[] = [];
+    const controls = createPlayerControls(
+      { frame, video, bar, playPauseButton, muteButton, volumeInput, liveIndicator, fullscreenButton },
+      {
+        onPlay: () => emitted.push("play"),
+        onPause: () => emitted.push("pause"),
+        onToggleMute: () => emitted.push("mute"),
+        onSetVolume: () => undefined,
+        onToggleFullscreen: () => emitted.push("fs"),
+      },
+      { autoHideMs: 60_000 },
+    );
+
+    // En idle la tecla f no dispara pantalla completa.
+    controls.update(makeSnapshot({ phase: "idle", live: false }));
+    const fIdle = new win.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true });
+    doc.body.dispatchEvent(fIdle);
+    assert.equal(fIdle.defaultPrevented, false);
+    assert.deepEqual(emitted, []);
+
+    // En connecting la barra de controles permanece oculta.
+    controls.update(makeSnapshot({ phase: "connecting", live: false }));
+    assert.equal(bar.hidden, true);
+    assert.equal(frame.dataset.controlsVisible, "false");
+
+    // En playing tocar el vídeo alterna visibilidad de controles.
+    controls.update(makeSnapshot({ phase: "playing", live: true }));
+    assert.equal(bar.hidden, false);
+    assert.equal(frame.dataset.controlsVisible, "true");
+
+    video.dispatchEvent(new win.Event("click", { bubbles: true, cancelable: true }));
+    assert.equal(frame.dataset.controlsVisible, "false");
+
+    video.dispatchEvent(new win.Event("click", { bubbles: true, cancelable: true }));
+    assert.equal(frame.dataset.controlsVisible, "true");
+
+    controls.destroy();
+  });
 });

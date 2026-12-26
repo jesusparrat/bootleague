@@ -112,4 +112,33 @@ class MadridServiceDayTest {
         assertEquals("Fecha por confirmar", groups[2].label)
         assertEquals(listOf("bad"), groups[2].items.map { it.event.id })
     }
+
+    @Test
+    fun aceptaOffsetsIsoYOrdenaCorrectamenteEnCambioDeHoraDeOctubre() {
+        // Domingo 25 oct 2026: 02:30+02:00 (00:30Z) ocurre ANTES que 02:15+01:00 (01:15Z).
+        val first = event("primero_cest", "2026-10-25T02:30:00+02:00")
+        val second = event("segundo_cet", "2026-10-25T02:15:00+01:00")
+        val now = Instant.parse("2026-10-24T15:00:00Z")
+
+        val groups = MadridServiceDay.groupEvents(listOf(second, first), now = now)
+        assertEquals(1, groups.size)
+        assertEquals("2026-10-24", groups[0].serviceDay)
+        assertEquals(listOf("primero_cest", "segundo_cet"), groups[0].items.map { it.event.id })
+        assertTrue(groups[0].items.all { it.info.isMadrugada })
+    }
+
+    @Test
+    fun capitalizaElDiaDeLaSemanaEnCabecerasDeFecha() {
+        val now = Instant.parse("2026-12-20T12:00:00Z")
+        val groups = MadridServiceDay.groupEvents(
+            listOf(event("sabado", "2026-12-26T18:00:00+01:00")),
+            now = now,
+        )
+        assertEquals(1, groups.size)
+        assertTrue(
+            "Cabecera esperada capitalizada, recibida: ${groups[0].label}",
+            groups[0].label.first().isUpperCase(),
+        )
+        assertTrue(groups[0].label.startsWith("Sáb") || groups[0].label.startsWith("Sábado"))
+    }
 }
