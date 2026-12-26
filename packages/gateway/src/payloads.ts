@@ -236,11 +236,65 @@ export function filterEvents(events: readonly AgendaEvent[], searchParams: URLSe
     });
 }
 
+const MADRID_DATE_PARTS = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Madrid",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+function madridOffsetMs(utcMs: number): number {
+  const parts = MADRID_DATE_PARTS.formatToParts(new Date(utcMs));
+  const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0);
+  const asUtc = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour"),
+    get("minute"),
+    get("second"),
+  );
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+function madridStartOfDayMs(dateStr: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return Number.NaN;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year
+    || check.getUTCMonth() !== month - 1
+    || check.getUTCDate() !== day
+  ) {
+    return Number.NaN;
+  }
+  const naiveUtc = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  const firstGuess = naiveUtc - madridOffsetMs(naiveUtc);
+  return naiveUtc - madridOffsetMs(firstGuess);
+}
+
+function nextDateString(dateStr: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!match) return "";
+  const next = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1));
+  return next.toISOString().slice(0, 10);
+}
+
 function parseQueryBound(raw: string, label: string, endOfDay: boolean): number {
-  const value = DATE_ONLY_RE.test(raw)
-    ? `${raw}${endOfDay ? "T23:59:59.999Z" : "T00:00:00.000Z"}`
-    : raw;
-  const ms = Date.parse(value);
+  let ms: number;
+  if (DATE_ONLY_RE.test(raw)) {
+    const startMs = madridStartOfDayMs(raw);
+    ms = endOfDay ? madridStartOfDayMs(nextDateString(raw)) - 1 : startMs;
+  } else {
+    ms = Date.parse(raw);
+  }
   if (Number.isNaN(ms)) {
     throw new HttpError(400, `Parámetro ${label} no válido.`);
   }
@@ -251,6 +305,11 @@ function eventRangeMs(event: AgendaEvent): [number, number] {
   if (event.timeKnown) {
     const ms = Date.parse(event.startsAt);
     return [ms, ms];
+  }
+  if (DATE_ONLY_RE.test(event.startsAt)) {
+    const start = madridStartOfDayMs(event.startsAt);
+    const end = madridStartOfDayMs(nextDateString(event.startsAt)) - 1;
+    return [start, end];
   }
   const start = Date.parse(`${event.startsAt}T00:00:00.000Z`);
   const end = Date.parse(`${event.startsAt}T23:59:59.999Z`);

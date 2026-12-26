@@ -277,7 +277,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return;
       }
       const body = await readJson(req);
-      const clientKey = req.socket.remoteAddress ?? "unknown";
+      const clientKey = pairingClientKey(req);
       const result = pairing.redeem(body.code, clientKey);
       if (!result.ok) {
         sendJson(res, result.status, { error: result.error });
@@ -602,6 +602,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!isUuid(releaseViewer[1]) || !isUuid(releaseViewer[2])) {
         throw new HttpError(404, "No está ese espectador.");
       }
+      const session = sessions.get(releaseViewer[1]);
+      if (!session) throw new HttpError(404, "No está ese espectador.");
+      if (ctx.role !== "admin") {
+        const owner = session.viewerOwners.get(releaseViewer[2]);
+        if (!owner) throw new HttpError(404, "No está ese espectador.");
+        if (owner !== ctx.deviceId) throw new HttpError(403, "No puedes liberar ese espectador.");
+      }
       await sessions.release(releaseViewer[1], releaseViewer[2]);
       sendJson(res, 200, { ok: true });
       return true;
@@ -918,4 +925,17 @@ function clientGone(req: IncomingMessage, res: ServerResponse): AbortSignal {
 function isHlsReadRequest(method: string | undefined, pathname: string): boolean {
   if (method !== "GET") return false;
   return /^\/v1\/hls\/[^/]+\/(index\.m3u8|media)$/.test(pathname);
+}
+
+function isLoopbackAddress(addr: string | undefined): boolean {
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+export function pairingClientKey(req: IncomingMessage): string {
+  const remote = req.socket.remoteAddress ?? "unknown";
+  if (isLoopbackAddress(remote)) {
+    const tsLogin = headerOne(req.headers["tailscale-user-login"])?.trim().toLowerCase();
+    if (tsLogin) return `ts:${tsLogin}`;
+  }
+  return remote;
 }

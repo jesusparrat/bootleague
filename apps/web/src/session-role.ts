@@ -58,3 +58,39 @@ export function applyAgendaAddWrap(
 export function shouldShowOverlaySettings(role: SessionRole | null, hasChannels: boolean): boolean {
   return !hasChannels && canManageCatalog(role);
 }
+
+export type FailClosedEnterResult =
+  | { status: "ok"; role: SessionRole | null; meFailed: boolean }
+  | { status: "catalog-error"; error: unknown };
+
+/**
+ * Ejecuta la transición de sesión siempre en fail-closed: limpia el rol y los
+ * controles admin antes de pedir /v1/catalog o /v1/me.
+ */
+export async function enterWithFailClosedRole(opts: {
+  setRole: (role: SessionRole | null) => void;
+  applyChrome: (role: SessionRole | null) => void;
+  loadCatalog: () => Promise<void>;
+  loadMe: () => Promise<unknown>;
+}): Promise<FailClosedEnterResult> {
+  opts.setRole(null);
+  opts.applyChrome(null);
+  try {
+    await opts.loadCatalog();
+  } catch (error) {
+    opts.setRole(null);
+    opts.applyChrome(null);
+    return { status: "catalog-error", error };
+  }
+  let role: SessionRole | null = null;
+  let meFailed = false;
+  try {
+    role = parseSessionRole(await opts.loadMe());
+  } catch {
+    role = null;
+    meFailed = true;
+  }
+  opts.setRole(role);
+  opts.applyChrome(role);
+  return { status: "ok", role, meFailed };
+}

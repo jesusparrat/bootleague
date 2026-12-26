@@ -108,6 +108,40 @@ export function renderStage(state: AppState, actions: StageActions): void {
       : `${sourceTag} · ${state.playerState.message || "Señal en marcha."}`;
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
+  } else if (phase === "paused") {
+    dom.stageKicker.textContent = "En pausa";
+    updateStagePeers(peersText);
+    dom.stageStatus.textContent = telemetryLine
+      ? `${sourceTag} · ${telemetryLine}`
+      : `${sourceTag} · ${state.playerState.message || "En pausa."}`;
+    dom.overlayKicker.textContent = "En pausa";
+    dom.overlayTitle.textContent = channel.name;
+    dom.overlayDetail.textContent = state.playerState.message || "Pulsa para reanudar la reproducción.";
+    dom.overlayPlay.hidden = false;
+    dom.overlayRetry.hidden = true;
+    dom.overlayNextSource.hidden = sources.length <= 1;
+  } else if (phase === "buffering") {
+    dom.stageKicker.textContent = "Esperando buffer";
+    updateStagePeers(peersText);
+    dom.stageStatus.textContent = telemetryLine
+      ? `${sourceTag} · ${telemetryLine}`
+      : `${sourceTag} · ${state.playerState.message || "Esperando buffer."}`;
+    dom.overlayKicker.textContent = "Esperando buffer";
+    dom.overlayTitle.textContent = channel.name;
+    dom.overlayDetail.textContent = state.playerState.message || "Esperando datos del directo.";
+    dom.overlayRetry.hidden = true;
+    dom.overlayNextSource.hidden = sources.length <= 1;
+  } else if (phase === "ended") {
+    dom.stageKicker.textContent = "Finalizado";
+    updateStagePeers(null);
+    dom.stageStatus.textContent = telemetryLine
+      ? `${sourceTag} · ${telemetryLine}`
+      : `${sourceTag} · ${state.playerState.message || "La emisión ha terminado."}`;
+    dom.overlayKicker.textContent = "Finalizado";
+    dom.overlayTitle.textContent = channel.name;
+    dom.overlayDetail.textContent = state.playerState.message || "La emisión ha terminado.";
+    dom.overlayRetry.hidden = false;
+    dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "error") {
     const stageMessage = state.playerState.message;
     const incident = isExplicitStageError(stageMessage)

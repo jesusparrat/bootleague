@@ -18,11 +18,18 @@ import {
   resetPlaybackRound,
   stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
-import { createApi, redeemPairingCode } from "./api.ts";
+import { ApiError, createApi, redeemPairingCode } from "./api.ts";
 import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
+import { createFullscreenAdapter } from "./fullscreen.ts";
 import { applyPairingCodeToDialog } from "./pairing-dialog-flow.ts";
-import { decidePairLanding, takePairCodeFromLocation } from "./pairing-link.ts";
+import {
+  decidePairLanding,
+  PAIRING_CODE_RE,
+  redeemPairAndEnter,
+  takePairCodeFromLocation,
+  type EnterOutcome,
+} from "./pairing-link.ts";
 import { clearPairingOffer, paintPairingOffer } from "./pairing-offer.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
@@ -32,7 +39,12 @@ import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
-import { applyAdminChrome, applyAgendaAddWrap, agendaDeskTabVisible, parseSessionRole } from "./session-role.ts";
+import {
+  applyAdminChrome,
+  applyAgendaAddWrap,
+  agendaDeskTabVisible,
+  enterWithFailClosedRole,
+} from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 
 const state = createAppState();
@@ -43,6 +55,9 @@ const ui = {
   },
   renderStage() {
     renderStage(state, stageActions);
+  },
+  onUnauthorized(message: string) {
+    signOutWithMessage(message);
   },
 };
 
@@ -142,7 +157,6 @@ applyStoredTheme();
 renderThemeSwatches();
 startClock();
 startEngineBadgeRefresh();
-syncFullscreenButton();
 
 dom.themeButton.addEventListener("click", toggleStoredTheme);
 
@@ -162,13 +176,14 @@ dom.settingsDialog.addEventListener("click", (event) => {
   if (event.target === dom.settingsDialog) closeSettings();
 });
 
-function signOut() {
+function signOutWithMessage(message?: string) {
   closeSettings();
   closePairDialog();
   channelEditor.close();
   clearToken();
   clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
   agendaForced = false;
+  state.catalogOpError = "";
   const currentApi = state.api;
   void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
     .then(() => state.player?.destroy())
@@ -187,9 +202,14 @@ function signOut() {
       dom.pairRedeemForm.reset();
       dom.pairRedeemError.textContent = "";
       dom.pairLandingNotice.hidden = true;
-      dom.pairLandingNotice.textContent = "";
+      dom.pairLandingNotice.replaceChildren();
       showGate();
+      if (message) dom.gateError.textContent = message;
     });
+}
+
+function signOut() {
+  signOutWithMessage();
 }
 
 dom.logoutButton.addEventListener("click", signOut);
@@ -204,15 +224,23 @@ dom.pairRedeemForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const code = String(new FormData(dom.pairRedeemForm).get("code") ?? "").trim();
   dom.pairRedeemError.textContent = "";
-  if (!/^\d{6}$/.test(code)) {
-    dom.pairRedeemError.textContent = "El código debe tener 6 dígitos.";
-    return;
-  }
-  void redeemPairingCode(code).then((token) => {
-    saveToken(token, gateRemember());
-    return enter(token);
-  }).catch((error: unknown) => {
-    dom.pairRedeemError.textContent = error instanceof Error ? error.message : "No se ha podido canjear el código.";
+  void redeemPairAndEnter({
+    code,
+    redeem: redeemPairingCode,
+    saveToken: (token) => saveToken(token, gateRemember()),
+    enter: (token) => enter(token),
+    userAgent: navigator.userAgent,
+  }).then((result) => {
+    if (result.status === "redeem-error") {
+      dom.pairRedeemError.textContent = result.message;
+      return;
+    }
+    dom.pairRedeemError.textContent = "";
+    if (result.status === "ok" && result.note) {
+      showPairLandingNotice(result.note);
+    } else if (result.status === "network-error") {
+      showCatalogRetryNotice(result.token, result.message);
+    }
   });
 });
 
@@ -389,6 +417,21 @@ dom.stopButton.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
+const fullscreen = createFullscreenAdapter({
+  container: dom.stageFrame,
+  video: dom.video,
+  onChange: () => syncFullscreenButton(),
+  onResumeBlocked: (message) => {
+    state.playerState = {
+      phase: "paused",
+      message,
+      telemetry: state.playerState.telemetry,
+    };
+    ui.renderStage();
+  },
+});
+syncFullscreenButton();
+
 dom.fullscreenButton.addEventListener("click", () => {
   void toggleFullscreen();
 });
@@ -396,9 +439,6 @@ dom.fullscreenButton.addEventListener("click", () => {
 dom.fullscreenExit.addEventListener("click", () => {
   void toggleFullscreen();
 });
-
-document.addEventListener("fullscreenchange", syncFullscreenButton);
-document.addEventListener("webkitfullscreenchange", syncFullscreenButton);
 
 dom.continueWatching.addEventListener("click", () => {
   continueWatching();
@@ -445,7 +485,112 @@ async function bootWithOptionalPair() {
 
 function showPairLandingNotice(message: string) {
   dom.pairLandingNotice.hidden = false;
-  dom.pairLandingNotice.textContent = message;
+  dom.pairLandingNotice.replaceChildren(document.createTextNode(message));
+}
+
+function showPairKeepOrReplaceChoice(message: string, code: string) {
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = `${message} `;
+  dom.pairLandingNotice.append(text);
+
+  const keepBtn = document.createElement("button");
+  keepBtn.type = "button";
+  keepBtn.className = "btn-quiet";
+  keepBtn.textContent = "Mantener sesión actual";
+  keepBtn.addEventListener("click", () => {
+    dom.pairLandingNotice.hidden = true;
+    dom.pairLandingNotice.replaceChildren();
+  });
+  dom.pairLandingNotice.append(keepBtn);
+
+  if (PAIRING_CODE_RE.test(code)) {
+    const replaceBtn = document.createElement("button");
+    replaceBtn.type = "button";
+    replaceBtn.className = "btn-quiet";
+    replaceBtn.textContent = "Sustituir por este dispositivo";
+    replaceBtn.addEventListener("click", () => {
+      replaceBtn.disabled = true;
+      keepBtn.disabled = true;
+      void redeemPairAndEnter({
+        code,
+        redeem: redeemPairingCode,
+        saveToken: (token) => saveToken(token, gateRemember()),
+        enter: (token) => enter(token),
+        userAgent: navigator.userAgent,
+      }).then((result) => {
+        if (result.status === "redeem-error") {
+          showPairLandingNotice(result.message);
+          return;
+        }
+        dom.pairRedeemError.textContent = "";
+        if (result.status === "ok") {
+          if (result.note) {
+            showPairLandingNotice(result.note);
+          } else {
+            dom.pairLandingNotice.hidden = true;
+            dom.pairLandingNotice.replaceChildren();
+          }
+          return;
+        }
+        if (result.status === "network-error") {
+          showCatalogRetryNotice(result.token, result.message);
+        }
+      });
+    });
+    dom.pairLandingNotice.append(document.createTextNode(" "), replaceBtn);
+  }
+}
+
+function showCatalogRetryNotice(token: string, message: string) {
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = `${message} `;
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "btn-quiet";
+  retryBtn.textContent = "Reintentar";
+  retryBtn.addEventListener("click", () => {
+    retryBtn.disabled = true;
+    void enter(token).then((outcome) => {
+      if (outcome === "ok") {
+        dom.pairLandingNotice.hidden = true;
+        dom.pairLandingNotice.replaceChildren();
+      } else if (outcome === "network-error") {
+        retryBtn.disabled = false;
+      }
+    });
+  });
+  dom.pairLandingNotice.append(text, retryBtn);
+  dom.boot.hidden = true;
+  dom.app.hidden = false;
+  dom.settingsOpen.hidden = false;
+  dom.signoutButton.hidden = false;
+}
+
+function showMeRetryNotice(token: string) {
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = "No se han podido comprobar los permisos de este dispositivo. Los controles de administración están ocultos. ";
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "btn-quiet";
+  retryBtn.textContent = "Reintentar";
+  retryBtn.addEventListener("click", () => {
+    retryBtn.disabled = true;
+    void enter(token).then((outcome) => {
+      if (outcome === "ok" && state.sessionRole !== null) {
+        dom.pairLandingNotice.hidden = true;
+        dom.pairLandingNotice.replaceChildren();
+      } else {
+        retryBtn.disabled = false;
+      }
+    });
+  });
+  dom.pairLandingNotice.append(text, retryBtn);
 }
 
 function fillRedeemCode(code: string) {
@@ -464,7 +609,7 @@ async function applyPendingPairCode(code: string | null) {
   });
   if (decision.kind === "ignore") return;
   if (decision.kind === "keep-session") {
-    showPairLandingNotice(decision.message);
+    showPairKeepOrReplaceChoice(decision.message, decision.code);
     return;
   }
   fillRedeemCode(code);
@@ -473,14 +618,24 @@ async function applyPendingPairCode(code: string | null) {
     return;
   }
   dom.pairRedeemError.textContent = "Canjeando el código.";
-  try {
-    const token = await redeemPairingCode(decision.code);
-    saveToken(token, gateRemember());
-    await enter(token);
-  } catch (error) {
+  const result = await redeemPairAndEnter({
+    code: decision.code,
+    redeem: redeemPairingCode,
+    saveToken: (token) => saveToken(token, gateRemember()),
+    enter: (token) => enter(token),
+    userAgent: navigator.userAgent,
+  });
+  if (result.status === "redeem-error") {
     showGate();
     fillRedeemCode(code);
-    dom.pairRedeemError.textContent = error instanceof Error ? error.message : "No se ha podido canjear el código.";
+    dom.pairRedeemError.textContent = result.message;
+    return;
+  }
+  dom.pairRedeemError.textContent = "";
+  if (result.status === "ok" && result.note) {
+    showPairLandingNotice(result.note);
+  } else if (result.status === "network-error") {
+    showCatalogRetryNotice(result.token, result.message);
   }
 }
 
@@ -488,7 +643,7 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js");
 }
 
-async function enter(token: string) {
+async function enter(token: string): Promise<EnterOutcome> {
   dom.boot.hidden = false;
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
@@ -500,35 +655,52 @@ async function enter(token: string) {
   await state.player?.destroy();
   state.api = createApi(token);
   state.player = createPlayer(dom.video, state.api, token, onPlayerState, {
-    onFatal: () => void handlePlaybackFailure(state, ui),
+    onFatal: (failure) => void handlePlaybackFailure(state, ui, failure),
+    onManualPause: () => fullscreen.markManualPause(),
   });
 
-  try {
-    state.catalog = await state.api.catalog();
-    state.agendaEvents = state.catalog.events;
-  } catch (error) {
-    if (shouldClearTokenOnCatalogError(error)) clearToken();
-    showGate();
-    dom.gateError.textContent = catalogEnterErrorMessage(error);
-    return;
-  }
-
-  state.sessionRole = null;
-  try {
-    const me = await state.api.me();
-    state.sessionRole = parseSessionRole(me);
-  } catch {
-    state.sessionRole = null;
-  }
-  applyAdminChrome(state.sessionRole, {
+  const chromeTargets = {
     addForm: dom.addForm,
     importSection: dom.importSection,
     manageSection: dom.manageChannelsSection,
     pairOpen: dom.pairOpen,
     agendaCreateDetails: dom.agendaCreateDetails,
     agendaImportDetails: dom.agendaImportDetails,
+  };
+
+  const flow = await enterWithFailClosedRole({
+    setRole: (role) => {
+      state.sessionRole = role;
+    },
+    applyChrome: (role) => {
+      applyAdminChrome(role, chromeTargets);
+      syncAgendaTab();
+    },
+    loadCatalog: async () => {
+      state.catalog = await state.api!.catalog();
+      state.agendaEvents = state.catalog.events;
+    },
+    loadMe: () => state.api!.me(),
   });
-  syncAgendaTab();
+
+  if (flow.status === "catalog-error") {
+    const error = flow.error;
+    if (shouldClearTokenOnCatalogError(error)) {
+      clearToken();
+      showGate();
+      dom.gateError.textContent = catalogEnterErrorMessage(error);
+      return "unauthorized";
+    }
+    const isNetworkOrServer = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+    const message = catalogEnterErrorMessage(error);
+    if (isNetworkOrServer) {
+      showCatalogRetryNotice(token, message);
+      return "network-error";
+    }
+    showGate();
+    dom.gateError.textContent = message;
+    return "unauthorized";
+  }
 
   dom.boot.hidden = true;
   dom.app.hidden = false;
@@ -536,6 +708,10 @@ async function enter(token: string) {
   dom.signoutButton.hidden = false;
   setDeskTab(state.activeDeskTab);
   ui.renderStage();
+  if (flow.meFailed) {
+    showMeRetryNotice(token);
+  }
+  return "ok";
 }
 
 function showGate() {
@@ -557,35 +733,19 @@ function closeSettings() {
   if (dom.settingsDialog.open) dom.settingsDialog.close();
 }
 
-function activeFullscreenElement(): Element | null {
-  const doc = document as Document & { webkitFullscreenElement?: Element | null };
-  return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
-}
-
 async function toggleFullscreen() {
-  try {
-    if (activeFullscreenElement()) {
-      const doc = document as Document & { webkitExitFullscreen?: () => Promise<void> | void };
-      if (document.exitFullscreen) {
-        await document.exitFullscreen();
-      } else {
-        await doc.webkitExitFullscreen?.();
-      }
-      return;
-    }
-    if (dom.stageFrame.requestFullscreen) {
-      await dom.stageFrame.requestFullscreen();
-      return;
-    }
-    const webkitVideo = dom.video as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
-    webkitVideo.webkitEnterFullscreen?.();
-  } catch {
-    // Algunos entornos restringen pantalla completa sin gesto directo.
+  const result = await fullscreen.toggle();
+  if (!result.ok) {
+    state.playerState = {
+      ...state.playerState,
+      message: result.message,
+    };
+    dom.stageStatus.textContent = result.message;
   }
 }
 
 function syncFullscreenButton() {
-  const active = Boolean(activeFullscreenElement());
+  const active = fullscreen.isActive();
   dom.fullscreenButton.textContent = active ? "Salir de pantalla completa" : "Pantalla completa";
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
@@ -599,6 +759,7 @@ async function removeChannel(id: string) {
     return;
   }
   state.pendingRemove = null;
+  state.catalogOpError = "";
   try {
     if (state.activeChannelId === id) {
       await stopPlaybackOnState(state, ui);
@@ -607,7 +768,7 @@ async function removeChannel(id: string) {
     ui.renderList();
     ui.renderStage();
   } catch (error) {
-    dom.catalogError.hidden = false;
-    dom.catalogError.textContent = error instanceof Error ? error.message : "No se ha podido quitar.";
+    state.catalogOpError = error instanceof Error ? error.message : "No se ha podido quitar.";
+    ui.renderList();
   }
 }

@@ -99,7 +99,13 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   dom.empty.textContent = nothing
     ? "No hay canales en este aparato. Ábrelos desde Ajustes."
     : "Ningún canal coincide con la búsqueda.";
-  dom.catalogError.hidden = true;
+  if (state.catalogOpError) {
+    dom.catalogError.hidden = false;
+    dom.catalogError.textContent = state.catalogOpError;
+  } else {
+    dom.catalogError.hidden = true;
+    dom.catalogError.textContent = "";
+  }
 
   visible.forEach((item, index) => {
     const row = document.createElement("li");
