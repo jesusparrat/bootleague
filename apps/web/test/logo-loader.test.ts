@@ -198,4 +198,50 @@ describe("createLogoLoader", () => {
     assert.deepEqual(created, ["blob:dispose-1"]);
     assert.deepEqual(revoked, ["blob:dispose-1"]);
   });
+
+  it("no revoca blob URLs activos en el DOM cuando hay más de 64 logos bajo el mismo AbortSignal", async () => {
+    let counter = 0;
+    const revoked: string[] = [];
+    const loader = createLogoLoader({
+      fetchLogo: async () => new Blob(["png"], { type: "image/png" }),
+      createObjectURL: () => `blob:active-${++counter}`,
+      revokeObjectURL: (url) => {
+        revoked.push(url);
+      },
+    });
+
+    const ac = new AbortController();
+    const total = 70;
+    const urls: (string | null)[] = [];
+    for (let i = 1; i <= total; i += 1) {
+      urls.push(await loader.load(`https://cdn.example.com/logo-${i}.png`, ac.signal));
+    }
+
+    // Ninguno de los 70 logos activos debe haber sido revocado mientras el render siga vivo.
+    assert.equal(urls.filter(Boolean).length, total);
+    assert.equal(loader.size(), total);
+    assert.deepEqual(revoked, []);
+
+    // Al abortar el render, los 6 más antiguos se expulsan y revocan para volver al límite de 64.
+    ac.abort();
+    assert.equal(loader.size(), 64);
+    assert.deepEqual(revoked, [
+      "blob:active-1",
+      "blob:active-2",
+      "blob:active-3",
+      "blob:active-4",
+      "blob:active-5",
+      "blob:active-6",
+    ]);
+
+    // Cargar uno más sin signal expulsa el siguiente más antiguo sin fugas.
+    await loader.load("https://cdn.example.com/logo-71.png");
+    assert.equal(loader.size(), 64);
+    assert.equal(revoked.length, 7);
+    assert.equal(revoked.at(-1), "blob:active-7");
+
+    loader.dispose();
+    assert.equal(loader.size(), 0);
+    assert.equal(revoked.length, total + 1);
+  });
 });
