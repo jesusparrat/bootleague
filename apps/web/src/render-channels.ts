@@ -3,6 +3,7 @@ import { formatDial, signalBarAriaLabel, signalBarSegments } from "./agenda-help
 import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
+import { attachHorizontalScrollControls, syncHorizontalScrollVisibility } from "./h-scroll.ts";
 import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
@@ -29,7 +30,10 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
   const showBar = counts.size > 1;
   let bar = existing;
   if (!showBar) {
-    if (bar) bar.hidden = true;
+    if (bar) {
+      bar.hidden = true;
+      syncHorizontalScrollVisibility(bar, true);
+    }
     return;
   }
   if (!bar) {
@@ -38,9 +42,13 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
     bar.className = "sections-bar";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Secciones");
-    dom.groups.before(bar);
+    const groupsAnchor = dom.groups.parentElement?.classList.contains("h-scroll-wrap")
+      ? dom.groups.parentElement
+      : dom.groups;
+    groupsAnchor.before(bar);
   }
   bar.hidden = false;
+  syncHorizontalScrollVisibility(bar, false);
   bar.replaceChildren();
   const options: { id: SectionFilter; label: string; count: number }[] = [
     { id: "all", label: "Todo", count: state.catalog.channels.length },
@@ -62,13 +70,15 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
     });
     bar.append(btn);
   }
+  attachHorizontalScrollControls(bar, "secciones");
 }
 
 let logoRenderAbort: AbortController | null = null;
 
 export function renderList(state: AppState, actions: ChannelListActions): void {
   logoRenderAbort?.abort();
-  logoRenderAbort = new AbortController();
+  const renderAbort = new AbortController();
+  logoRenderAbort = renderAbort;
   const visible = visibleChannels(state);
   const scopedChannels = state.section === "all"
     ? state.catalog.channels
@@ -97,6 +107,7 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     });
     dom.groups.append(button);
   }
+  attachHorizontalScrollControls(dom.groups, "grupos");
 
   dom.channels.replaceChildren();
   const nothing = state.catalog.channels.length === 0;
@@ -131,12 +142,13 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
     const safeLogo = safeLogoUrl(item.channel.logoUrl);
     if (safeLogo && actions.loadLogo) {
+      const renderSignal = renderAbort.signal;
       const placeholder = document.createElement("span");
       placeholder.className = "channel-logo-fallback";
       placeholder.setAttribute("aria-hidden", "true");
       nameRow.append(placeholder);
-      void actions.loadLogo(safeLogo, logoRenderAbort?.signal).then((objectUrl) => {
-        if (!objectUrl || !placeholder.isConnected || logoRenderAbort?.signal.aborted) return;
+      void actions.loadLogo(safeLogo, renderSignal).then((objectUrl) => {
+        if (!objectUrl || !placeholder.isConnected || renderSignal.aborted) return;
         const logo = document.createElement("img");
         logo.className = "channel-logo";
         logo.src = objectUrl;

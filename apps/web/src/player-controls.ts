@@ -22,6 +22,7 @@ export type PlayerControlsActions = {
 export type PlayerControlsOptions = {
   isBlocked?: () => boolean;
   isFullscreen?: () => boolean;
+  isFullscreenSupported?: () => boolean;
   autoHideMs?: number;
   customControlsSupported?: boolean;
 };
@@ -168,16 +169,28 @@ export function createPlayerControls(
     scheduleHide();
   }
 
+  function isFullscreenSupported(): boolean {
+    if (options.isFullscreenSupported) {
+      return options.isFullscreenSupported();
+    }
+    return lastSnapshot.capabilities.fullscreen;
+  }
+
   function syncFullscreenButton(): void {
-    elements.fullscreenButton.setAttribute("aria-pressed", fullscreenActive ? "true" : "false");
+    const supported = isFullscreenSupported();
+    const active = supported && fullscreenActive;
+    elements.fullscreenButton.hidden = !supported;
+    elements.fullscreenButton.disabled = !supported;
+    elements.fullscreenButton.dataset.fullscreen = active ? "true" : "false";
+    elements.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
     elements.fullscreenButton.setAttribute(
       "aria-label",
-      fullscreenActive ? "Salir de pantalla completa" : "Pantalla completa",
+      active ? "Salir de pantalla completa" : "Pantalla completa",
     );
-    elements.fullscreenButton.title = fullscreenActive ? "Salir de pantalla completa (f)" : "Pantalla completa (f)";
+    elements.fullscreenButton.title = active ? "Salir de pantalla completa (f)" : "Pantalla completa (f)";
     const label = elements.fullscreenButton.querySelector<HTMLElement>(".pc-btn-label");
     if (label) {
-      label.textContent = fullscreenActive ? "Salir" : "Pantalla completa";
+      label.textContent = active ? "Salir" : "Pantalla completa";
     }
   }
 
@@ -190,7 +203,9 @@ export function createPlayerControls(
       || snapshot.phase === "buffering";
 
     elements.playPauseButton.disabled = !canTogglePlayback;
-    elements.playPauseButton.setAttribute("aria-label", isPlayingOrBuffering ? "Pausar" : "Reproducir");
+    const playText = isPlayingOrBuffering ? "Pausar" : "Reproducir";
+    elements.playPauseButton.setAttribute("aria-label", playText);
+    elements.playPauseButton.title = `${playText} (Espacio)`;
     elements.playPauseButton.dataset.state = isPlayingOrBuffering ? "playing" : "paused";
     const playLabel = elements.playPauseButton.querySelector<HTMLElement>(".pc-btn-label");
     if (playLabel) {
@@ -200,8 +215,10 @@ export function createPlayerControls(
     elements.liveIndicator.hidden = !snapshot.live;
 
     const muted = snapshot.muted || snapshot.volume === 0;
+    const muteText = muted ? "Activar sonido" : "Silenciar";
     elements.muteButton.setAttribute("aria-pressed", muted ? "true" : "false");
-    elements.muteButton.setAttribute("aria-label", muted ? "Activar sonido" : "Silenciar");
+    elements.muteButton.setAttribute("aria-label", muteText);
+    elements.muteButton.title = `${muteText} (m)`;
     elements.muteButton.dataset.muted = muted ? "true" : "false";
     const muteLabel = elements.muteButton.querySelector<HTMLElement>(".pc-btn-label");
     if (muteLabel) {
@@ -257,6 +274,7 @@ export function createPlayerControls(
   }
 
   function onFullscreenClick(): void {
+    if (!isFullscreenSupported()) return;
     reveal();
     actions.onToggleFullscreen();
   }
@@ -347,6 +365,7 @@ export function createPlayerControls(
     }
 
     if (event.key === "f" || event.key === "F") {
+      if (!isFullscreenSupported()) return;
       event.preventDefault();
       reveal();
       actions.onToggleFullscreen();

@@ -69,8 +69,19 @@ test("la PWA reproduce el stream, permite elegir fuente y parar", async ({ page 
   await expect(page.locator("#stage-kicker")).toHaveText("En directo");
   await expect(page.locator("#fullscreen")).toBeVisible();
 
-  await page.locator(".source-chip").nth(1).click();
-  await expect(page.locator(".source-chip").nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#sources-toggle")).toBeVisible();
+  await expect(page.locator("#sources-panel")).toBeHidden();
+  await page.locator("#sources-toggle").click();
+  await expect(page.locator("#sources-panel")).toBeVisible();
+  const targetChip = page.locator('.source-chip[aria-pressed="false"]');
+  const targetQuality = await targetChip.locator(".quality-pill").innerText();
+  await targetChip.click();
+  await expect(page.locator("#sources-panel")).toBeHidden();
+  await page.locator("#sources-toggle").click();
+  const activeChip = page.locator('.source-chip[aria-pressed="true"]');
+  await expect(activeChip).toHaveCount(1);
+  await expect(activeChip.locator(".quality-pill")).toHaveText(targetQuality);
+  await page.locator("#sources-toggle").click();
   await page.waitForFunction(
     () => {
       const video = document.querySelector("video");

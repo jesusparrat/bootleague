@@ -64,7 +64,17 @@ export {
 } from "./playback.ts";
 export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
-export { formatMadrid, formatMadridClock, madridParts, type MadridParts } from "./time.ts";
+export {
+  formatMadrid,
+  formatMadridClock,
+  formatMadridServiceDay,
+  groupEventsByMadridServiceDay,
+  madridParts,
+  madridServiceDayInfo,
+  type MadridParts,
+  type MadridServiceDayInfo,
+  type ServiceDayGroup,
+} from "./time.ts";
 export {
   channelSection,
   emptyCatalog,

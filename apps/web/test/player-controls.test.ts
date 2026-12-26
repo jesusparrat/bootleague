@@ -108,9 +108,35 @@ describe("player-controls helpers", () => {
     assert.equal(ipadOs.volumeControl, false);
     assert.equal(ipadOs.nativeControlsFallback, true);
 
-    const desktop = detectPlayerCapabilities({}, { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0", platform: "Linux x86_64", maxTouchPoints: 0 });
+    const desktop = detectPlayerCapabilities(
+      {},
+      { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0", platform: "Linux x86_64", maxTouchPoints: 0 },
+      { fullscreenEnabled: true },
+    );
     assert.equal(desktop.volumeControl, true);
     assert.equal(desktop.nativeControlsFallback, false);
+    assert.equal(desktop.fullscreen, true);
+
+    const unsupported = detectPlayerCapabilities(
+      {},
+      { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0", platform: "Linux x86_64", maxTouchPoints: 0 },
+      { fullscreenEnabled: false, webkitFullscreenEnabled: false },
+    );
+    assert.equal(unsupported.fullscreen, false);
+
+    const iosFallback = detectPlayerCapabilities(
+      { webkitEnterFullscreen: () => undefined, webkitSupportsFullscreen: true },
+      { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+      { fullscreenEnabled: false },
+    );
+    assert.equal(iosFallback.fullscreen, true);
+
+    const iosBlocked = detectPlayerCapabilities(
+      { webkitEnterFullscreen: () => undefined, webkitSupportsFullscreen: false },
+      { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+      { fullscreenEnabled: false },
+    );
+    assert.equal(iosBlocked.fullscreen, false);
   });
 });
 
@@ -296,6 +322,53 @@ describe("player-controls lifecycle", () => {
     controls.update(makeSnapshot({ phase: "idle", live: false }));
     const spIdle = dispatchKey(doc.body as unknown as EventTarget, " ");
     assert.equal(spIdle.defaultPrevented, false);
+
+    controls.destroy();
+  });
+
+  it("oculta el botón de pantalla completa y desactiva el atajo F cuando no hay soporte", () => {
+    const env = installDom();
+    restoreDom = env.restore;
+    const { doc, win } = env;
+
+    const frame = doc.querySelector("#stage-frame") as unknown as HTMLElement;
+    const video = doc.querySelector("#video") as unknown as HTMLVideoElement;
+    const bar = doc.querySelector("#player-controls") as unknown as HTMLElement;
+    const playPauseButton = doc.querySelector("#pc-play-pause") as unknown as HTMLButtonElement;
+    const muteButton = doc.querySelector("#pc-mute") as unknown as HTMLButtonElement;
+    const volumeInput = doc.querySelector("#pc-volume") as unknown as HTMLInputElement;
+    const liveIndicator = doc.querySelector("#pc-live") as unknown as HTMLElement;
+    const fullscreenButton = doc.querySelector("#fullscreen") as unknown as HTMLButtonElement;
+
+    const emitted: string[] = [];
+    const controls = createPlayerControls(
+      { frame, video, bar, playPauseButton, muteButton, volumeInput, liveIndicator, fullscreenButton },
+      {
+        onPlay: () => emitted.push("play"),
+        onPause: () => emitted.push("pause"),
+        onToggleMute: () => emitted.push("mute"),
+        onSetVolume: () => undefined,
+        onToggleFullscreen: () => emitted.push("fs"),
+      },
+      { isFullscreenSupported: () => false, autoHideMs: 60_000 },
+    );
+
+    controls.update(makeSnapshot({
+      phase: "playing",
+      capabilities: { volumeControl: true, nativeControlsFallback: false, fullscreen: false },
+    }));
+
+    assert.equal(fullscreenButton.hidden, true);
+    assert.equal(fullscreenButton.disabled, true);
+    assert.equal(fullscreenButton.getAttribute("aria-pressed"), "false");
+
+    const fEvent = new win.KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true });
+    doc.body.dispatchEvent(fEvent);
+    assert.equal(fEvent.defaultPrevented, false);
+    assert.deepEqual(emitted, []);
+
+    fullscreenButton.click();
+    assert.deepEqual(emitted, []);
 
     controls.destroy();
   });

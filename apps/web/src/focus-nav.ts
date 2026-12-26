@@ -64,11 +64,29 @@ function slotFrom(target: HTMLElement, channelButtons: HTMLButtonElement[], grou
   return { zone: "stage" };
 }
 
+function scrollFocusedIntoView(target: HTMLElement | undefined): void {
+  if (!target || typeof target.scrollIntoView !== "function") return;
+  const reduced = typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({
+    inline: "nearest",
+    block: "nearest",
+    behavior: reduced ? "auto" : "smooth",
+  });
+}
+
 function focusSlot(slot: Slot, channelButtons: HTMLButtonElement[], groupButtons: HTMLButtonElement[]) {
   if (slot.zone === "search") dom.search.focus();
-  else if (slot.zone === "group") groupButtons[slot.index]?.focus();
-  else if (slot.zone === "channel") channelButtons[slot.index]?.focus();
-  else if (slot.zone === "add") dom.settingsOpen.focus();
+  else if (slot.zone === "group") {
+    const target = groupButtons[slot.index];
+    target?.focus();
+    scrollFocusedIntoView(target);
+  } else if (slot.zone === "channel") {
+    const target = channelButtons[slot.index];
+    target?.focus();
+    scrollFocusedIntoView(target);
+  } else if (slot.zone === "add") dom.settingsOpen.focus();
   else (dom.stopButton.disabled ? dom.fullscreenButton : dom.stopButton).focus();
 }
 

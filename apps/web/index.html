@@ -75,17 +75,35 @@
             <video id="video" controls playsinline webkit-playsinline width="1280" height="720"></video>
             <button type="button" id="fullscreen-exit" class="fullscreen-exit" hidden>Salir de pantalla completa</button>
             <div id="player-controls" class="player-controls" role="group" aria-label="Controles del reproductor" hidden>
-              <button type="button" id="pc-play-pause" class="pc-btn" aria-label="Reproducir">
-                <span class="pc-btn-label">Reproducir</span>
+              <button type="button" id="pc-play-pause" class="pc-btn" aria-label="Reproducir" title="Reproducir (Espacio)" data-state="paused">
+                <svg class="pc-icon pc-icon-play" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <path d="M8 5.5v13l10.5-6.5z" fill="currentColor" />
+                </svg>
+                <svg class="pc-icon pc-icon-pause" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <rect x="6.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+                  <rect x="13.5" y="5" width="4" height="14" rx="1" fill="currentColor" />
+                </svg>
               </button>
               <span id="pc-live" class="pc-live" hidden>DIRECTO</span>
               <span class="pc-spacer" aria-hidden="true"></span>
-              <button type="button" id="pc-mute" class="pc-btn" aria-label="Silenciar" aria-pressed="false">
-                <span class="pc-btn-label">Sonido</span>
+              <button type="button" id="pc-mute" class="pc-btn" aria-label="Silenciar" title="Silenciar (m)" aria-pressed="false" data-muted="false">
+                <svg class="pc-icon pc-icon-sound" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
+                  <path d="M16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+                <svg class="pc-icon pc-icon-muted" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
+                  <path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
               </button>
               <input id="pc-volume" class="pc-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volumen" />
-              <button type="button" id="fullscreen" class="pc-btn pc-fullscreen" aria-label="Pantalla completa" aria-pressed="false">
-                <span class="pc-btn-label">Pantalla completa</span>
+              <button type="button" id="fullscreen" class="pc-btn pc-fullscreen" aria-label="Pantalla completa" title="Pantalla completa (f)" aria-pressed="false" data-fullscreen="false">
+                <svg class="pc-icon pc-icon-enter" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <path d="M4.5 9.5V5.5a1 1 0 0 1 1-1h4M14.5 4.5h4a1 1 0 0 1 1 1v4M19.5 14.5v4a1 1 0 0 1-1 1h-4M9.5 19.5h-4a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg class="pc-icon pc-icon-exit" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                  <path d="M9.5 4.5v4a1 1 0 0 1-1 1h-4M14.5 4.5v4a1 1 0 0 0 1 1h4M19.5 14.5h-4a1 1 0 0 0-1 1v4M4.5 14.5h4a1 1 0 0 1 1 1v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </button>
             </div>
             <div id="stage-overlay" class="stage-overlay" data-phase="idle">
@@ -105,15 +123,24 @@
           <div class="stage-bar">
             <p id="stage-status" class="stage-status" role="status" aria-live="polite" aria-atomic="true"></p>
             <div class="stage-actions">
-              <button type="button" id="stop" class="btn-solid" disabled>Parar</button>
+              <button type="button" id="stop" class="btn-outline" disabled>Parar</button>
             </div>
           </div>
+        </section>
 
-          <div id="sources-wrap" class="sources-wrap" hidden>
-            <span class="sources-label" id="sources-label">Fuentes del canal</span>
+        <div id="sources-wrap" class="sources-wrap" hidden>
+          <span class="sr-only" id="sources-label">Fuentes del canal</span>
+          <button type="button" id="sources-toggle" class="sources-toggle" aria-expanded="false" aria-controls="sources-panel">
+            <span class="sources-toggle-main">
+              <span id="sources-toggle-dot" class="health-dot" data-tier="idle" aria-hidden="true"></span>
+              <span id="sources-toggle-summary" class="sources-toggle-summary">Fuente 1 de 1</span>
+            </span>
+            <span id="sources-toggle-action" class="sources-toggle-action">Cambiar</span>
+          </button>
+          <div id="sources-panel" class="sources-panel" hidden>
             <div id="sources" class="sources" role="group" aria-labelledby="sources-label"></div>
           </div>
-        </section>
+        </div>
 
         <section class="desk" aria-labelledby="desk-title">
           <div class="desk-top">
@@ -121,7 +148,7 @@
             <p id="channel-count" class="channel-count"></p>
           </div>
 
-          <div class="desk-tabs" role="tablist" aria-label="Vistas de la guía">
+          <div id="desk-tabs" class="desk-tabs" role="tablist" aria-label="Vistas de la guía" hidden>
             <button
               type="button"
               id="tab-channels"

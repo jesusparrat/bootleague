@@ -7,13 +7,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabRow
@@ -24,6 +31,7 @@ import es.bootleague.tv.HomeUi
 import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.EventAgendaFormat
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -65,12 +73,12 @@ fun HomeScreen(
             Text(text = "BootLeague")
             OutlinedButton(onClick = onOpenSettings) { Text("Ajustes") }
         }
-        TabRow(selectedTabIndex = selectedTabIndex) {
-            Tab(
-                selected = ui.selectedTab == HomeTab.Channels,
-                onFocus = { onTab(HomeTab.Channels) },
-            ) { Text("Canales") }
-            if (showAgenda) {
+        if (showAgenda) {
+            TabRow(selectedTabIndex = selectedTabIndex) {
+                Tab(
+                    selected = ui.selectedTab == HomeTab.Channels,
+                    onFocus = { onTab(HomeTab.Channels) },
+                ) { Text("Canales") }
                 Tab(
                     selected = ui.selectedTab == HomeTab.Agenda,
                     onFocus = { onTab(HomeTab.Agenda) },
@@ -101,14 +109,47 @@ private fun ChannelsTab(
     onGroup: (String) -> Unit,
     onPlayChannel: (Channel) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(selectedGroup, groups) {
+        val selectedIndex = groups.indexOf(selectedGroup)
+        if (selectedIndex >= 0) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+
     Column(modifier = Modifier.padding(top = 16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            groups.forEach { group ->
+        LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            itemsIndexed(groups, key = { _, group -> group }) { index, group ->
                 val selected = group == selectedGroup
-                if (selected) {
-                    Button(onClick = { onGroup(group) }) { Text(group) }
+                val colors = if (selected) {
+                    ButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    )
                 } else {
-                    OutlinedButton(onClick = { onGroup(group) }) { Text(group) }
+                    ButtonDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Button(
+                    onClick = { onGroup(group) },
+                    colors = colors,
+                    modifier = Modifier.onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            scope.launch {
+                                listState.animateScrollToItem(index)
+                            }
+                        }
+                    },
+                ) {
+                    Text(group)
                 }
             }
         }

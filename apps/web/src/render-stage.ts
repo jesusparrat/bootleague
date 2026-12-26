@@ -159,6 +159,45 @@ export function renderStage(state: AppState, actions: StageActions): void {
   renderSources(selection, actions);
 }
 
+let sourcesSelectorBound = false;
+let sourcesPanelChannelId: string | null = null;
+
+function setSourcesPanelOpen(open: boolean): void {
+  dom.sourcesPanel.hidden = !open;
+  dom.sourcesToggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function bindSourcesSelectorEvents(): void {
+  if (sourcesSelectorBound) return;
+  sourcesSelectorBound = true;
+
+  dom.sourcesToggle.addEventListener("click", () => {
+    const isOpen = dom.sourcesToggle.getAttribute("aria-expanded") === "true";
+    setSourcesPanelOpen(!isOpen);
+    if (!isOpen) {
+      const active = dom.sourcesContainer.querySelector<HTMLButtonElement>(".source-chip[aria-pressed='true']")
+        ?? dom.sourcesContainer.querySelector<HTMLButtonElement>(".source-chip");
+      active?.focus();
+    }
+  });
+
+  dom.sourcesWrap.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !dom.sourcesPanel.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSourcesPanelOpen(false);
+      dom.sourcesToggle.focus();
+    }
+  });
+
+  document.addEventListener("click", (event) => {
+    if (dom.sourcesPanel.hidden) return;
+    if (event.target instanceof Node && !dom.sourcesWrap.contains(event.target)) {
+      setSourcesPanelOpen(false);
+    }
+  });
+}
+
 function renderSources(
   selection: {
     channel: { id: string };
@@ -167,12 +206,41 @@ function renderSources(
   } | null,
   actions: StageActions,
 ): void {
+  bindSourcesSelectorEvents();
   dom.sourcesContainer.replaceChildren();
   if (!selection || selection.sources.length === 0) {
+    sourcesPanelChannelId = null;
+    setSourcesPanelOpen(false);
     dom.sourcesWrap.hidden = true;
     return;
   }
+
+  if (sourcesPanelChannelId !== selection.channel.id) {
+    sourcesPanelChannelId = selection.channel.id;
+    setSourcesPanelOpen(false);
+  }
+
   dom.sourcesWrap.hidden = false;
+  const activeIndex = Math.max(
+    0,
+    selection.sources.findIndex((item) => item.id === selection.source.id),
+  );
+  const activeSource = selection.sources[activeIndex] ?? selection.source;
+  const activeTier = sourceHealthTier(activeSource as Pick<Source, "health">);
+  const activeTierLabel = sourceHealthTierLabel(activeTier);
+  const activeCount = selection.sources.length;
+  const summaryBase = activeCount > 1
+    ? `Fuente ${activeIndex + 1} de ${activeCount}`
+    : "Fuente única";
+
+  dom.sourcesToggleDot.dataset.tier = activeTier;
+  dom.sourcesToggleSummary.textContent = `${summaryBase} (${activeTierLabel})`;
+  dom.sourcesToggleAction.textContent = activeCount > 1 ? "Cambiar" : "Detalle";
+  dom.sourcesToggle.setAttribute(
+    "aria-label",
+    `${summaryBase}, ${activeTierLabel}. ${activeCount > 1 ? "Cambiar fuente" : "Ver detalle de fuente"}`,
+  );
+
   selection.sources.forEach((source, index) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -226,6 +294,8 @@ function renderSources(
 
     button.append(top, meta);
     button.addEventListener("click", () => {
+      setSourcesPanelOpen(false);
+      dom.sourcesToggle.focus();
       actions.onPickSource(selection.channel.id, source.id);
     });
     dom.sourcesContainer.append(button);

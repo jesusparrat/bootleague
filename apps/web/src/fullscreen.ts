@@ -3,6 +3,9 @@ export type FullscreenVideoLike = {
   ended: boolean;
   readyState?: number;
   webkitDisplayingFullscreen?: boolean;
+  webkitSupportsFullscreen?: boolean;
+  requestFullscreen?: () => Promise<void> | void;
+  webkitRequestFullscreen?: () => Promise<void> | void;
   webkitEnterFullscreen?: () => void;
   webkitExitFullscreen?: () => void;
   play: () => Promise<void> | void;
@@ -16,6 +19,8 @@ export type FullscreenContainerLike = {
 };
 
 export type FullscreenDocumentLike = {
+  fullscreenEnabled?: boolean;
+  webkitFullscreenEnabled?: boolean;
   fullscreenElement?: Element | null;
   webkitFullscreenElement?: Element | null;
   exitFullscreen?: () => Promise<void> | void;
@@ -23,6 +28,50 @@ export type FullscreenDocumentLike = {
   addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
   removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
 };
+
+export type FullscreenCapabilityInput = {
+  container?: FullscreenContainerLike | null;
+  video?: Pick<
+    FullscreenVideoLike,
+    "requestFullscreen" | "webkitRequestFullscreen" | "webkitEnterFullscreen" | "webkitSupportsFullscreen"
+  > | null;
+  doc?: Pick<FullscreenDocumentLike, "fullscreenEnabled" | "webkitFullscreenEnabled"> | null;
+};
+
+export function detectFullscreenSupport(input: FullscreenCapabilityInput = {}): boolean {
+  const doc = input.doc !== undefined
+    ? input.doc
+    : (typeof document !== "undefined"
+      ? document as Document & { webkitFullscreenEnabled?: boolean }
+      : null);
+  const container = input.container ?? null;
+  const video = input.video ?? null;
+
+  const docEnabled = Boolean(doc && (doc.fullscreenEnabled || doc.webkitFullscreenEnabled));
+  const hasContainerApi = Boolean(
+    container && (
+      typeof container.requestFullscreen === "function"
+      || typeof container.webkitRequestFullscreen === "function"
+    ),
+  );
+  const hasStandardVideoApi = Boolean(
+    video && (
+      typeof video.requestFullscreen === "function"
+      || typeof video.webkitRequestFullscreen === "function"
+    ),
+  );
+  const standardSupported = container
+    ? docEnabled && (hasContainerApi || hasStandardVideoApi)
+    : docEnabled;
+
+  const iosVideoSupported = Boolean(
+    video
+    && typeof video.webkitEnterFullscreen === "function"
+    && video.webkitSupportsFullscreen !== false,
+  );
+
+  return standardSupported || iosVideoSupported;
+}
 
 export type FullscreenActionResult =
   | { ok: true; mode: "container" | "video" | "none" }
@@ -37,6 +86,7 @@ export type FullscreenAdapterOptions = {
 };
 
 export type FullscreenAdapter = {
+  isSupported(): boolean;
   isActive(): boolean;
   toggle(): Promise<FullscreenActionResult>;
   enter(): Promise<FullscreenActionResult>;
@@ -54,6 +104,10 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   let manualPauseInFullscreen = false;
   let operationId = 0;
   let destroyed = false;
+
+  function isSupported(): boolean {
+    return detectFullscreenSupport({ container, video, doc });
+  }
 
   function isContainerFullscreen(): boolean {
     return Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement);
@@ -143,7 +197,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
 
     if (destroyed || mine !== operationId) return { ok: true, mode: activeMode ?? "none" };
 
-    if (typeof video.webkitEnterFullscreen === "function") {
+    if (typeof video.webkitEnterFullscreen === "function" && video.webkitSupportsFullscreen !== false) {
       try {
         video.webkitEnterFullscreen();
         activeMode = "video";
@@ -225,6 +279,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   video.addEventListener("webkitendfullscreen", onWebkitEndFullscreen);
 
   return {
+    isSupported,
     isActive,
     toggle,
     enter,

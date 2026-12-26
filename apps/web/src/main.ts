@@ -27,6 +27,9 @@ import { createFullscreenAdapter } from "./fullscreen.ts";
 import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
 import {
   decidePairLanding,
+  dismissIosStandaloneNotice,
+  IOS_STANDALONE_PAIR_NOTE,
+  isIosStandaloneNoticeDismissed,
   PAIRING_CODE_RE,
   redeemPairAndEnter,
   takePairCodeFromLocation,
@@ -193,6 +196,7 @@ function syncAgendaTab() {
     agendaForced,
     activeDeskTab: state.activeDeskTab,
   });
+  dom.deskTabs.hidden = !show;
   dom.tabAgenda.hidden = !show;
   applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, show);
 }
@@ -332,7 +336,7 @@ dom.pairRedeemForm.addEventListener("submit", (event) => {
     }
     dom.pairRedeemError.textContent = "";
     if (result.status === "ok" && result.note) {
-      showPairLandingNotice(result.note);
+      showPairNote(result.note);
     } else if (result.status === "network-error") {
       showCatalogRetryNotice(result.token, result.message);
     }
@@ -521,6 +525,20 @@ const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open ||
 
 let unsubscribePlayerSnapshot: (() => void) | null = null;
 
+const fullscreen = createFullscreenAdapter({
+  container: dom.stageFrame,
+  video: dom.video,
+  onChange: () => syncFullscreenButton(),
+  onResumeBlocked: (message) => {
+    state.playerState = {
+      phase: "paused",
+      message,
+      telemetry: state.playerState.telemetry,
+    };
+    ui.renderStage();
+  },
+});
+
 const playerControls = createPlayerControls(
   {
     frame: dom.stageFrame,
@@ -552,22 +570,10 @@ const playerControls = createPlayerControls(
   {
     isBlocked: anyDialogOpen,
     isFullscreen: () => fullscreen.isActive(),
+    isFullscreenSupported: () => fullscreen.isSupported(),
   },
 );
 
-const fullscreen = createFullscreenAdapter({
-  container: dom.stageFrame,
-  video: dom.video,
-  onChange: () => syncFullscreenButton(),
-  onResumeBlocked: (message) => {
-    state.playerState = {
-      phase: "paused",
-      message,
-      telemetry: state.playerState.telemetry,
-    };
-    ui.renderStage();
-  },
-});
 syncFullscreenButton();
 
 dom.fullscreenExit.addEventListener("click", () => {
@@ -620,9 +626,42 @@ async function bootWithOptionalPair() {
   await applyPendingPairCode(pendingPairCode);
 }
 
+let iosStandaloneNoticeDismissed = isIosStandaloneNoticeDismissed();
+
 function showPairLandingNotice(message: string) {
   dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.classList.remove("is-dismissible");
   dom.pairLandingNotice.replaceChildren(document.createTextNode(message));
+}
+
+function showPairNote(note: string) {
+  if (note !== IOS_STANDALONE_PAIR_NOTE) {
+    showPairLandingNotice(note);
+    return;
+  }
+  if (iosStandaloneNoticeDismissed || isIosStandaloneNoticeDismissed()) {
+    dom.pairLandingNotice.hidden = true;
+    dom.pairLandingNotice.classList.remove("is-dismissible");
+    dom.pairLandingNotice.replaceChildren();
+    return;
+  }
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.classList.add("is-dismissible");
+  const text = document.createElement("span");
+  text.textContent = note;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "pair-notice-close";
+  closeBtn.setAttribute("aria-label", "Cerrar aviso");
+  closeBtn.textContent = "Cerrar";
+  closeBtn.addEventListener("click", () => {
+    iosStandaloneNoticeDismissed = true;
+    dismissIosStandaloneNotice();
+    dom.pairLandingNotice.hidden = true;
+    dom.pairLandingNotice.classList.remove("is-dismissible");
+    dom.pairLandingNotice.replaceChildren();
+  });
+  dom.pairLandingNotice.replaceChildren(text, closeBtn);
 }
 
 function showPairKeepOrReplaceChoice(message: string, code: string) {
@@ -664,7 +703,7 @@ function showPairKeepOrReplaceChoice(message: string, code: string) {
         dom.pairRedeemError.textContent = "";
         if (result.status === "ok") {
           if (result.note) {
-            showPairLandingNotice(result.note);
+            showPairNote(result.note);
           } else {
             dom.pairLandingNotice.hidden = true;
             dom.pairLandingNotice.replaceChildren();
@@ -770,7 +809,7 @@ async function applyPendingPairCode(code: string | null) {
   }
   dom.pairRedeemError.textContent = "";
   if (result.status === "ok" && result.note) {
-    showPairLandingNotice(result.note);
+    showPairNote(result.note);
   } else if (result.status === "network-error") {
     showCatalogRetryNotice(result.token, result.message);
   }
@@ -900,6 +939,7 @@ function closeSettings() {
 }
 
 async function toggleFullscreen() {
+  if (!fullscreen.isSupported()) return;
   const result = await fullscreen.toggle();
   if (!result.ok) {
     state.playerState = {
@@ -911,17 +951,19 @@ async function toggleFullscreen() {
 }
 
 function syncFullscreenButton() {
-  const active = fullscreen.isActive();
+  const supported = fullscreen.isSupported();
+  const active = supported && fullscreen.isActive();
   const label = active ? "Salir de pantalla completa" : "Pantalla completa";
   const labelEl = dom.fullscreenButton.querySelector<HTMLElement>(".pc-btn-label");
   if (labelEl) {
     labelEl.textContent = label;
-  } else {
-    dom.fullscreenButton.textContent = label;
   }
+  dom.fullscreenButton.hidden = !supported;
+  dom.fullscreenButton.disabled = !supported;
   dom.fullscreenButton.setAttribute("aria-label", label);
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
+  playerControls.syncFullscreen(active);
 }
 
 async function removeChannel(id: string) {
