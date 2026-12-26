@@ -17,6 +17,8 @@ import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
 import es.bootleague.tv.prefs.ConnectionPreferences
+import es.bootleague.tv.prefs.UiPreferences
+import es.bootleague.tv.ui.theme.BootLeaguePalette
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +69,10 @@ data class ActivePlayback(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = ConnectionPreferences(application)
+    private val uiPrefs = UiPreferences(application)
+
+    private val _palette = MutableStateFlow(uiPrefs.readPalette())
+    val palette: StateFlow<BootLeaguePalette> = _palette.asStateFlow()
 
     private val _screen = MutableStateFlow(
         if (prefs.isConfigured()) AppScreen.Home else AppScreen.Settings,
@@ -112,6 +118,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (prefs.isConfigured()) {
             reloadHome()
         }
+    }
+
+    fun selectPalette(palette: BootLeaguePalette) {
+        uiPrefs.savePalette(palette)
+        _palette.value = palette
     }
 
     fun openSettings() {
