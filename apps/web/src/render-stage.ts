@@ -48,13 +48,15 @@ export function renderStage(state: AppState, actions: StageActions): void {
   if (isMidStreamRebuffer) {
     dom.stageOverlay.dataset.rebuffer = "true";
     dom.overlayRebufferPill.hidden = false;
-    dom.overlayRebufferStatus.textContent = state.playerState.rebufferAnnounced
-      ? "Esperando buffer..."
-      : "";
   } else {
     delete dom.stageOverlay.dataset.rebuffer;
     dom.overlayRebufferPill.hidden = true;
-    dom.overlayRebufferStatus.textContent = "";
+  }
+  const nextRebufferStatus = isMidStreamRebuffer && state.playerState.rebufferAnnounced
+    ? "Esperando buffer..."
+    : "";
+  if (dom.overlayRebufferStatus.textContent !== nextRebufferStatus) {
+    dom.overlayRebufferStatus.textContent = nextRebufferStatus;
   }
   dom.stageOverlay.hidden = phase === "playing";
   dom.stageKicker.dataset.phase = phase;
