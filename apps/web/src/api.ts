@@ -46,6 +46,23 @@ export type PairingCode = { code: string; expiresAt: string };
 
 export type MeResponse = { role: "admin" | "lector"; deviceId: string };
 
+export type DeviceRole = "admin" | "lector";
+
+export type DeviceRecord = {
+  id: string;
+  name: string;
+  role: DeviceRole;
+  createdAt: string;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+};
+
+export type ListDevicesResponse = { devices: DeviceRecord[] };
+
+export type UpdateDeviceRequest = { name?: string; role?: DeviceRole };
+
+export type UpdateDeviceResponse = { device: DeviceRecord };
+
 export async function createPairingCode(token: string): Promise<PairingCode> {
   const response = await fetch("/v1/pairing", {
     method: "POST",
@@ -68,13 +85,16 @@ export async function createPairingCode(token: string): Promise<PairingCode> {
   );
 }
 
-export async function redeemPairingCode(code: string): Promise<string> {
+export async function redeemPairingCode(code: string, name?: string): Promise<string> {
   let response: Response;
+  const payload: { code: string; name?: string } = { code };
+  const trimmedName = typeof name === "string" ? name.trim() : "";
+  if (trimmedName) payload.name = trimmedName;
   try {
     response = await fetch("/v1/pairing/redeem", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify(payload),
       credentials: "same-origin",
     });
   } catch {
@@ -173,6 +193,37 @@ export function createApi(token: string) {
     open: (aceId: string) =>
       send<SessionResponse>("/v1/sessions", { method: "POST", body: JSON.stringify({ aceId }) }),
     createPairingCode: () => createPairingCode(token),
+    listDevices: () => send<ListDevicesResponse>("/v1/devices"),
+    updateDevice: (id: string, input: UpdateDeviceRequest) =>
+      send<UpdateDeviceResponse>(`/v1/devices/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      }),
+    revokeDevice: (id: string) =>
+      send<{ ok: boolean }>(`/v1/devices/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    fetchLogo: async (url: string, signal?: AbortSignal): Promise<Blob> => {
+      const response = await fetch(`/v1/logo?url=${encodeURIComponent(url)}`, {
+        method: "GET",
+        headers: { authorization: `Bearer ${token}` },
+        credentials: "same-origin",
+        signal,
+      });
+      if (!response.ok) {
+        let message = "No se ha podido cargar el logo.";
+        let code: string | undefined;
+        try {
+          const data = (await response.json()) as { error?: string; code?: string };
+          if (typeof data.error === "string") message = data.error;
+          if (typeof data.code === "string") code = data.code;
+        } catch {
+          // Cuerpo no JSON: conservamos mensaje genérico.
+        }
+        throw new ApiError(message, response.status, code);
+      }
+      return response.blob();
+    },
     clearHlsAuth: () =>
       send<{ ok: boolean }>("/v1/hls/auth", { method: "DELETE" }),
     sessionStat: (sessionId: string) =>

@@ -76,6 +76,14 @@ export type SafeFetchResult = {
   bytes: number;
 };
 
+export type SafeFetchBytesResult = {
+  url: string;
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+  bytes: number;
+};
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
@@ -86,6 +94,24 @@ export async function safeFetchText(
   urlString: string,
   options: SafeFetchOptions = {},
 ): Promise<SafeFetchResult> {
+  const result = await safeFetchBytes(urlString, options);
+  return {
+    url: result.url,
+    status: result.status,
+    headers: result.headers,
+    body: result.body.toString("utf8"),
+    bytes: result.bytes,
+  };
+}
+
+/**
+ * Descarga bytes binarios de una URL remota evitando SSRF, DNS rebinding,
+ * redirecciones a rangos internos, respuestas desmedidas y peticiones colgadas.
+ */
+export async function safeFetchBytes(
+  urlString: string,
+  options: SafeFetchOptions = {},
+): Promise<SafeFetchBytesResult> {
   const allowHttp = options.allowHttp ?? false;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -579,8 +605,8 @@ async function readStreamWithLimit(
   signal: AbortSignal,
   timedOut: boolean,
   timeoutMs: number,
-): Promise<{ body: string; bytes: number }> {
-  return new Promise<{ body: string; bytes: number }>((resolve, reject) => {
+): Promise<{ body: Buffer; bytes: number }> {
+  return new Promise<{ body: Buffer; bytes: number }>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
@@ -630,7 +656,7 @@ async function readStreamWithLimit(
       settled = true;
       cleanup();
       resolve({
-        body: Buffer.concat(chunks).toString("utf8"),
+        body: Buffer.concat(chunks),
         bytes: total,
       });
     };
