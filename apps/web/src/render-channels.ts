@@ -1,5 +1,5 @@
 import { channelSection, groupCounts, sourceHealthTier, type Section } from "@bootleague/domain";
-import { formatDial, formatSourceHealth, signalBarSegments } from "./agenda-helpers.ts";
+import { formatDial, signalBarAriaLabel, signalBarSegments } from "./agenda-helpers.ts";
 import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
@@ -165,19 +165,15 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     const bar = document.createElement("span");
     bar.className = "signal-bars";
     bar.dataset.tier = tier;
-    bar.setAttribute("aria-hidden", "true");
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", signalBarAriaLabel(item.primary.health));
     for (const seg of signalBarSegments(item.primary.health)) {
       const i = document.createElement("i");
       i.dataset.state = seg;
       bar.append(i);
     }
     topRight.append(bar);
-
-    const healthText = document.createElement("span");
-    healthText.className = "channel-health-num";
-    healthText.dataset.tier = tier;
-    healthText.textContent = formatSourceHealth(item.primary.health, false);
-    right.append(topRight, healthText);
+    right.append(topRight);
 
     play.append(dial, textWrap, right);
     play.addEventListener("click", () => {

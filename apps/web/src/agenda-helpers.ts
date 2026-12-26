@@ -82,6 +82,19 @@ export function signalBarSegments(health: SourceHealth): SignalSegment[] {
   return out;
 }
 
+/**
+ * Etiqueta accesible honesta para las 8 barras de señal: describe disponibilidad
+ * observada (checks reales), nunca calidad garantizada ni porcentajes inventados.
+ */
+export function signalBarAriaLabel(health: SourceHealth): string {
+  const checks = Math.max(0, Math.floor(health.checks));
+  if (checks <= 0) {
+    return "Disponibilidad sin pruebas registradas";
+  }
+  const ok = Math.max(0, Math.min(Math.floor(health.ok), checks));
+  return `Disponibilidad observada: ${ok} de ${checks} comprobaciones correctas`;
+}
+
 /** Formatea un índice 1-based como dial numérico de dos dígitos (01, 02...). */
 export function formatDial(index: number): string {
   const value = Math.max(1, Math.floor(index) + 1);

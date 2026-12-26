@@ -59,6 +59,25 @@ export type PlayerCallbacks = {
   loadHls?: () => Promise<{ default: typeof HlsJs }>;
 };
 
+export type PlayerCapabilities = {
+  volumeControl: boolean;
+  nativeControlsFallback: boolean;
+  fullscreen: boolean;
+};
+
+export type PlayerSnapshot = {
+  phase: PlayerPhase;
+  message: string;
+  telemetry: SessionTelemetry | null;
+  live: boolean;
+  sourceTitle: string | null;
+  aceId: string | null;
+  muted: boolean;
+  volume: number;
+  nativeMode: boolean;
+  capabilities: PlayerCapabilities;
+};
+
 export type Player = {
   play(aceId: string, title: string): Promise<void>;
   resume(): Promise<void>;
@@ -66,7 +85,37 @@ export type Player = {
   stop(): Promise<void>;
   destroy(): Promise<void>;
   currentAce(): string | null;
+  getSnapshot(): PlayerSnapshot;
+  subscribe(listener: (snapshot: PlayerSnapshot) => void): () => void;
+  toggleMute(): void;
+  setVolume(volume: number): void;
 };
+
+export type NavigatorLike = {
+  userAgent?: string;
+  platform?: string;
+  maxTouchPoints?: number;
+};
+
+export function detectPlayerCapabilities(
+  video: Partial<HTMLVideoElement> & { webkitEnterFullscreen?: () => void },
+  nav: NavigatorLike = typeof navigator !== "undefined" ? navigator : {},
+): PlayerCapabilities {
+  const ua = nav.userAgent ?? "";
+  const platform = nav.platform ?? "";
+  const maxTouchPoints = nav.maxTouchPoints ?? 0;
+  const isIos = /iPhone|iPad|iPod/i.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1);
+  const doc = typeof document !== "undefined" ? document as Document & { webkitFullscreenEnabled?: boolean } : null;
+  const docFullscreen = Boolean(
+    doc && (doc.fullscreenEnabled || doc.webkitFullscreenEnabled),
+  );
+  const videoFullscreen = typeof video.webkitEnterFullscreen === "function";
+  return {
+    volumeControl: !isIos,
+    nativeControlsFallback: isIos,
+    fullscreen: docFullscreen || videoFullscreen || true,
+  };
+}
 
 let mediaSessionOwner: symbol | null = null;
 
@@ -81,6 +130,9 @@ export function createPlayer(
   const instanceOwner = Symbol("bootleague-player");
   let hls: HlsJs | null = null;
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
+  let currentTitle: string | null = null;
+  const snapshotListeners = new Set<(snapshot: PlayerSnapshot) => void>();
+  const capabilities = detectPlayerCapabilities(video);
   let generation = 0;
   let activeVideoGeneration: number | null = null;
   let hasPlayedCurrentGeneration = false;
@@ -119,11 +171,37 @@ export function createPlayer(
     return 0;
   }
 
+  function buildSnapshot(): PlayerSnapshot {
+    const rawVol = typeof video.volume === "number" && Number.isFinite(video.volume) ? video.volume : 1;
+    const volume = Math.min(1, Math.max(0, rawVol));
+    return {
+      phase,
+      message,
+      telemetry,
+      live: Boolean(current) && (phase === "playing" || phase === "buffering" || phase === "paused" || phase === "ready"),
+      sourceTitle: current ? currentTitle : null,
+      aceId: current?.aceId ?? null,
+      muted: Boolean(video.muted),
+      volume,
+      nativeMode,
+      capabilities,
+    };
+  }
+
+  function notifySnapshots() {
+    if (snapshotListeners.size === 0) return;
+    const snap = buildSnapshot();
+    for (const listener of snapshotListeners) {
+      listener(snap);
+    }
+  }
+
   function emit(next: Partial<PlayerState>) {
     if (next.phase !== undefined) phase = next.phase;
     if (next.message !== undefined) message = next.message;
     if (next.telemetry !== undefined) telemetry = next.telemetry;
     onState({ phase, message, telemetry });
+    notifySnapshots();
   }
 
   function stopStatPolling() {
@@ -418,6 +496,10 @@ export function createPlayer(
     );
   };
 
+  const onVolumeChange = () => {
+    notifySnapshots();
+  };
+
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
   video.addEventListener("playing", onPlaying);
@@ -427,6 +509,7 @@ export function createPlayer(
   video.addEventListener("canplay", onCanPlay);
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onVideoError);
+  video.addEventListener("volumechange", onVolumeChange);
 
   async function releaseCurrent(silent = false) {
     switchingSource = true;
@@ -445,6 +528,7 @@ export function createPlayer(
     video.load();
     const previous = current;
     current = null;
+    currentTitle = null;
     switchingSource = false;
     if (!previous) return;
     try {
@@ -457,6 +541,35 @@ export function createPlayer(
 
   const playerApi: Player = {
     currentAce: () => current?.aceId ?? null,
+
+    getSnapshot: () => buildSnapshot(),
+
+    subscribe(listener) {
+      snapshotListeners.add(listener);
+      listener(buildSnapshot());
+      return () => {
+        snapshotListeners.delete(listener);
+      };
+    },
+
+    toggleMute() {
+      video.muted = !video.muted;
+      notifySnapshots();
+    },
+
+    setVolume(volume: number) {
+      if (!capabilities.volumeControl) return;
+      const clamped = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1;
+      try {
+        video.volume = clamped;
+      } catch {
+        // Algunos navegadores móviles mantienen el volumen en solo lectura.
+      }
+      if (clamped > 0 && video.muted) {
+        video.muted = false;
+      }
+      notifySnapshots();
+    },
 
     async resume() {
       if (!current) return;
@@ -490,6 +603,7 @@ export function createPlayer(
       generation += 1;
       activeVideoGeneration = null;
       clearMediaSessionHandlers(instanceOwner);
+      snapshotListeners.clear();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       video.removeEventListener("playing", onPlaying);
@@ -499,6 +613,7 @@ export function createPlayer(
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onVideoError);
+      video.removeEventListener("volumechange", onVolumeChange);
       await releaseCurrent(true);
     },
 
@@ -510,6 +625,7 @@ export function createPlayer(
       lastStatError = undefined;
       await releaseCurrent(true);
       if (mine !== generation) return;
+      currentTitle = title;
       emit({ phase: "connecting", message: "El motor está buscando pares.", telemetry: null });
 
       let session;

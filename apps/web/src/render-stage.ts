@@ -81,8 +81,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   if (phase === "connecting") {
     dom.stageKicker.textContent = "Buscando pares";
     updateStagePeers(peersText);
-    const statusText = telemetryLine ? `${sourceTag} · ${telemetryLine}` : `${sourceTag} · ${state.playerState.message}`;
-    dom.stageStatus.textContent = statusText;
+    dom.stageStatus.textContent = `${sourceTag} · ${state.playerState.message || "Conectando"}`;
     dom.overlayKicker.textContent = "Buscando pares";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "El motor está buscando pares.";
@@ -91,9 +90,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "ready") {
     dom.stageKicker.textContent = "Señal lista";
     updateStagePeers(null);
-    dom.stageStatus.textContent = telemetryLine
-      ? `${sourceTag} · ${telemetryLine}`
-      : `${sourceTag} · ${state.playerState.message || "Pulsa para reproducir."}`;
+    dom.stageStatus.textContent = sourceTag;
     dom.overlayKicker.textContent = "Señal lista";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa para empezar la reproducción.";
@@ -103,17 +100,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "playing") {
     dom.stageKicker.textContent = "En directo";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = telemetryLine
-      ? `${sourceTag} · ${telemetryLine}`
-      : `${sourceTag} · ${state.playerState.message || "Señal en marcha."}`;
+    dom.stageStatus.textContent = sourceTag;
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
   } else if (phase === "paused") {
     dom.stageKicker.textContent = "En pausa";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = telemetryLine
-      ? `${sourceTag} · ${telemetryLine}`
-      : `${sourceTag} · ${state.playerState.message || "En pausa."}`;
+    dom.stageStatus.textContent = sourceTag;
     dom.overlayKicker.textContent = "En pausa";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa para reanudar la reproducción.";
@@ -123,9 +116,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "buffering") {
     dom.stageKicker.textContent = "Esperando buffer";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = telemetryLine
-      ? `${sourceTag} · ${telemetryLine}`
-      : `${sourceTag} · ${state.playerState.message || "Esperando buffer."}`;
+    dom.stageStatus.textContent = sourceTag;
     dom.overlayKicker.textContent = "Esperando buffer";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Esperando datos del directo.";
@@ -134,9 +125,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "ended") {
     dom.stageKicker.textContent = "Finalizado";
     updateStagePeers(null);
-    dom.stageStatus.textContent = telemetryLine
-      ? `${sourceTag} · ${telemetryLine}`
-      : `${sourceTag} · ${state.playerState.message || "La emisión ha terminado."}`;
+    dom.stageStatus.textContent = sourceTag;
     dom.overlayKicker.textContent = "Finalizado";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "La emisión ha terminado.";
@@ -150,10 +139,10 @@ export function renderStage(state: AppState, actions: StageActions): void {
     const diagnosis = stageDiagnosisMessage(incident, stageMessage);
     dom.stageKicker.textContent = "Error";
     updateStagePeers(null);
-    dom.stageStatus.textContent = telemetryLine ? `${diagnosis} (${telemetryLine})` : diagnosis;
+    dom.stageStatus.textContent = diagnosis;
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = diagnosis;
+    dom.overlayDetail.textContent = telemetryLine ? `${diagnosis} (${telemetryLine})` : diagnosis;
     dom.overlayRetry.hidden = false;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else {
@@ -190,14 +179,21 @@ function renderSources(
     button.className = "source-chip";
     const selected = source.id === selection.source.id;
     const tier = sourceHealthTier(source);
+    const labelText = source.label || `Fuente ${index + 1}`;
+    const healthText = formatSourceHealth(source.health, true);
+    const tierLabel = sourceHealthTierLabel(tier);
     button.setAttribute("aria-pressed", selected ? "true" : "false");
     button.dataset.healthTier = tier;
+    if (healthText) {
+      button.title = `${labelText}: ${tierLabel} (${healthText})`;
+      button.setAttribute("aria-label", `${labelText}, ${tierLabel}${source.quality ? `, ${source.quality}` : ""}, ${healthText}`);
+    }
 
     const top = document.createElement("span");
     top.className = "source-chip-top";
     const title = document.createElement("span");
     title.className = "source-chip-name";
-    title.textContent = source.label || `Fuente ${index + 1}`;
+    title.textContent = labelText;
     const dot = document.createElement("span");
     dot.className = "health-dot";
     dot.dataset.tier = tier;
@@ -207,7 +203,7 @@ function renderSources(
     const meta = document.createElement("span");
     meta.className = "source-chip-meta";
     const tierSpan = document.createElement("span");
-    tierSpan.textContent = sourceHealthTierLabel(tier);
+    tierSpan.textContent = tierLabel;
     meta.append(tierSpan);
 
     if (source.quality) {
@@ -226,12 +222,6 @@ function renderSources(
       orig.className = "origin-pill";
       orig.textContent = source.origin;
       meta.append(orig);
-    }
-    const healthText = formatSourceHealth(source.health, true);
-    if (healthText) {
-      const healthSpan = document.createElement("span");
-      healthSpan.textContent = healthText;
-      meta.append(healthSpan);
     }
 
     button.append(top, meta);

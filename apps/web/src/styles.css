@@ -203,6 +203,11 @@ footer {
   margin-inline: auto;
 }
 
+html.modal-open,
+html.modal-open body {
+  overflow: hidden;
+}
+
 .mast {
   position: sticky;
   top: 0;
@@ -211,7 +216,7 @@ footer {
   justify-content: space-between;
   align-items: center;
   gap: 12px 20px;
-  padding: 10px 16px;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) 10px calc(16px + env(safe-area-inset-left, 0px));
   margin-top: 0;
   width: 100%;
   max-width: none;
@@ -583,8 +588,8 @@ textarea {
 
 .fullscreen-exit {
   position: absolute;
-  top: 14px;
-  right: 14px;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: calc(14px + env(safe-area-inset-right, 0px));
   z-index: 6;
   min-height: 44px;
   padding: 0 14px;
@@ -604,6 +609,101 @@ textarea {
 
 .fullscreen-exit:focus-visible {
   outline-color: #ffffff;
+}
+
+/* BARRA DE CONTROLES PROPIA DEL REPRODUCTOR */
+.player-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 10px 8px;
+  background: linear-gradient(to top, rgba(6, 10, 9, 0.92), rgba(6, 10, 9, 0.52) 60%, transparent);
+  color: #f2f5f3;
+  transition: opacity 180ms ease;
+}
+
+.frame:fullscreen .player-controls {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  padding-left: calc(14px + env(safe-area-inset-left, 0px));
+  padding-right: calc(14px + env(safe-area-inset-right, 0px));
+}
+
+.player-controls[data-visible="false"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pc-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  border: 1px solid rgba(242, 245, 243, 0.34);
+  border-radius: var(--radius);
+  background: rgba(6, 10, 9, 0.62);
+  color: #f2f5f3;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.pc-btn:hover:not(:disabled) {
+  border-color: #f2f5f3;
+  background: rgba(242, 245, 243, 0.14);
+}
+
+.pc-btn:focus-visible {
+  outline-color: #f2f5f3;
+}
+
+.pc-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pc-btn[data-muted="true"] {
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+
+.pc-live {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 3px 6px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  background: rgba(6, 10, 9, 0.65);
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.pc-spacer {
+  flex: 1 1 auto;
+}
+
+.pc-volume {
+  width: 84px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.pc-volume:focus-visible {
+  outline-color: #f2f5f3;
 }
 
 .stage-overlay {
@@ -1418,6 +1518,44 @@ label.check {
   gap: 10px;
 }
 
+.agenda-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.agenda-filter-sport {
+  flex: 1 1 150px;
+}
+
+.agenda-filter-more summary,
+.agenda-more-sources summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.agenda-filter-more .agenda-dates {
+  margin-top: 6px;
+}
+
+.agenda-more-sources {
+  width: 100%;
+}
+
+.agenda-more-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .agenda-dates {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1582,17 +1720,11 @@ label.check {
 
 .link-quiet:hover { color: var(--primary); }
 
-/* RESPONSIVE: MOVIL STICKY SIN TAPAR CONTROLES NATIVOS */
+/* RESPONSIVE: STICKY EN .stage SOLO EN MOVIL PORTRAIT */
 @media (max-width: 960px) {
   .player-shell {
     grid-template-columns: 1fr;
     gap: 20px;
-  }
-
-  .frame {
-    position: sticky;
-    top: 64px;
-    z-index: 10;
   }
 
   .desk {
@@ -1608,15 +1740,56 @@ label.check {
   }
 }
 
+@media (max-width: 960px) and (orientation: portrait) {
+  .stage {
+    position: sticky;
+    top: calc(56px + env(safe-area-inset-top, 0px));
+    z-index: 10;
+    background: var(--bg);
+    padding-top: 6px;
+    padding-bottom: 8px;
+    max-height: 52vh;
+    max-height: 52dvh;
+    overflow-y: auto;
+  }
+
+  .stage .frame {
+    max-height: 36vh;
+    max-height: 36dvh;
+  }
+}
+
+@media (max-width: 960px) and (orientation: landscape) {
+  .stage,
+  .stage .frame {
+    position: static;
+    max-height: none;
+  }
+}
+
 @media (max-width: 640px) {
   main,
   footer,
   .noscript {
-    width: calc(100% - 24px);
+    width: calc(100% - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+
+  footer {
+    padding-bottom: calc(32px + env(safe-area-inset-bottom, 0px));
   }
 
   .mast {
-    padding: 8px 12px;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) calc(12px + env(safe-area-inset-right, 0px)) 8px calc(12px + env(safe-area-inset-left, 0px));
+  }
+
+  .player-controls {
+    gap: 6px;
+    padding: 14px 6px 6px;
+  }
+
+  .pc-btn {
+    padding: 0 8px;
+    font-size: 11px;
   }
 
   .sources {
@@ -1628,9 +1801,19 @@ label.check {
     padding: 20px;
   }
 
+  .settings-dialog {
+    width: calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+    max-height: calc(100vh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+
   .settings-head,
   .settings-body {
     padding: 14px;
+  }
+
+  .settings-body {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
 }
 
