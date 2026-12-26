@@ -525,6 +525,20 @@ const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open ||
 
 let unsubscribePlayerSnapshot: (() => void) | null = null;
 
+const fullscreen = createFullscreenAdapter({
+  container: dom.stageFrame,
+  video: dom.video,
+  onChange: () => syncFullscreenButton(),
+  onResumeBlocked: (message) => {
+    state.playerState = {
+      phase: "paused",
+      message,
+      telemetry: state.playerState.telemetry,
+    };
+    ui.renderStage();
+  },
+});
+
 const playerControls = createPlayerControls(
   {
     frame: dom.stageFrame,
@@ -560,19 +574,6 @@ const playerControls = createPlayerControls(
   },
 );
 
-const fullscreen = createFullscreenAdapter({
-  container: dom.stageFrame,
-  video: dom.video,
-  onChange: () => syncFullscreenButton(),
-  onResumeBlocked: (message) => {
-    state.playerState = {
-      phase: "paused",
-      message,
-      telemetry: state.playerState.telemetry,
-    };
-    ui.renderStage();
-  },
-});
 syncFullscreenButton();
 
 dom.fullscreenExit.addEventListener("click", () => {
