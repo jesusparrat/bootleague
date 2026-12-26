@@ -1,5 +1,4 @@
 import "@fontsource-variable/archivo/wdth.css";
-import "@fontsource-variable/doto";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
@@ -31,6 +30,7 @@ import {
   type EnterOutcome,
 } from "./pairing-link.ts";
 import { clearPairingOffer, paintPairingOffer } from "./pairing-offer.ts";
+import { createPlayerControls } from "./player-controls.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
 import { renderList } from "./render-channels.ts";
@@ -169,12 +169,46 @@ dom.agendaAddFirst.addEventListener("click", () => {
   dom.agendaCreateDetails.scrollIntoView({ block: "nearest" });
 });
 
+const dialogReturnFocus = new WeakMap<HTMLDialogElement, HTMLElement>();
+
+function syncModalScrollLock() {
+  const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.channelDialog.open;
+  document.documentElement.classList.toggle("modal-open", anyOpen);
+}
+
+function captureDialogReturnFocus(dialog: HTMLDialogElement) {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && !dialog.contains(active)) {
+    dialogReturnFocus.set(dialog, active);
+  }
+}
+
+function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) {
+      dialog.close();
+    }
+  });
+  dialog.addEventListener("close", () => {
+    syncModalScrollLock();
+    const prev = dialogReturnFocus.get(dialog);
+    dialogReturnFocus.delete(dialog);
+    if (prev && prev.isConnected) {
+      prev.focus();
+    }
+  });
+  dialog.addEventListener("cancel", () => {
+    syncModalScrollLock();
+  });
+}
+
+bindModalBackdropAndFocus(dom.settingsDialog);
+bindModalBackdropAndFocus(dom.pairDialog);
+bindModalBackdropAndFocus(dom.channelDialog);
+
 dom.settingsOpen.addEventListener("click", openSettings);
 dom.overlaySettings.addEventListener("click", openSettings);
 dom.settingsClose.addEventListener("click", closeSettings);
-dom.settingsDialog.addEventListener("click", (event) => {
-  if (event.target === dom.settingsDialog) closeSettings();
-});
 
 function signOutWithMessage(message?: string) {
   closeSettings();
@@ -185,6 +219,8 @@ function signOutWithMessage(message?: string) {
   agendaForced = false;
   state.catalogOpError = "";
   const currentApi = state.api;
+  unsubscribePlayerSnapshot?.();
+  unsubscribePlayerSnapshot = null;
   void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
     .then(() => state.player?.destroy())
     .then(() => {
@@ -263,7 +299,12 @@ function formatCountdown(ms: number): string {
 
 async function openPairDialog() {
   if (!state.api) return;
-  if (!dom.pairDialog.open) dom.pairDialog.showModal();
+  if (!dom.pairDialog.open) {
+    captureDialogReturnFocus(dom.pairDialog);
+    dom.pairDialog.showModal();
+    syncModalScrollLock();
+    dom.pairClose.focus();
+  }
   clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
   dom.pairStatus.textContent = "";
   dom.pairCountdown.textContent = "Generando el código.";
@@ -417,6 +458,44 @@ dom.stopButton.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
+const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open;
+
+let unsubscribePlayerSnapshot: (() => void) | null = null;
+
+const playerControls = createPlayerControls(
+  {
+    frame: dom.stageFrame,
+    video: dom.video,
+    bar: dom.playerControls,
+    playPauseButton: dom.pcPlayPause,
+    muteButton: dom.pcMute,
+    volumeInput: dom.pcVolume,
+    liveIndicator: dom.pcLive,
+    fullscreenButton: dom.fullscreenButton,
+  },
+  {
+    onPlay: () => {
+      void state.player?.resume();
+    },
+    onPause: () => {
+      state.player?.pause();
+    },
+    onToggleMute: () => {
+      state.player?.toggleMute();
+    },
+    onSetVolume: (volume) => {
+      state.player?.setVolume(volume);
+    },
+    onToggleFullscreen: () => {
+      void toggleFullscreen();
+    },
+  },
+  {
+    isBlocked: anyDialogOpen,
+    isFullscreen: () => fullscreen.isActive(),
+  },
+);
+
 const fullscreen = createFullscreenAdapter({
   container: dom.stageFrame,
   video: dom.video,
@@ -431,10 +510,6 @@ const fullscreen = createFullscreenAdapter({
   },
 });
 syncFullscreenButton();
-
-dom.fullscreenButton.addEventListener("click", () => {
-  void toggleFullscreen();
-});
 
 dom.fullscreenExit.addEventListener("click", () => {
   void toggleFullscreen();
@@ -463,7 +538,10 @@ subscribeIncidents((incidents) => {
   renderDiagnosticsPanel(dom.diagnosticsPanel, incidents);
 });
 
-bindFocusNavigation(() => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open || state.activeDeskTab !== "channels");
+bindFocusNavigation(
+  () => anyDialogOpen() || state.activeDeskTab !== "channels",
+  anyDialogOpen,
+);
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open) return;
@@ -652,11 +730,16 @@ async function enter(token: string): Promise<EnterOutcome> {
   dom.signoutButton.hidden = true;
   dom.gateError.textContent = "";
 
+  unsubscribePlayerSnapshot?.();
+  unsubscribePlayerSnapshot = null;
   await state.player?.destroy();
   state.api = createApi(token);
   state.player = createPlayer(dom.video, state.api, token, onPlayerState, {
     onFatal: (failure) => void handlePlaybackFailure(state, ui, failure),
     onManualPause: () => fullscreen.markManualPause(),
+  });
+  unsubscribePlayerSnapshot = state.player.subscribe((snapshot) => {
+    playerControls.update(snapshot);
   });
 
   const chromeTargets = {

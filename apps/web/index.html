@@ -2,7 +2,7 @@
 <html lang="es" data-theme="dark" data-palette="noche-britanica">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#061310" />
     <meta name="description" content="Reproductor de directos en casa. Los canales los añade quien lo usa." />
@@ -71,6 +71,20 @@
           <div class="frame" id="stage-frame">
             <video id="video" controls playsinline webkit-playsinline width="1280" height="720"></video>
             <button type="button" id="fullscreen-exit" class="fullscreen-exit" hidden>Salir de pantalla completa</button>
+            <div id="player-controls" class="player-controls" role="group" aria-label="Controles del reproductor" hidden>
+              <button type="button" id="pc-play-pause" class="pc-btn" aria-label="Reproducir">
+                <span class="pc-btn-label">Reproducir</span>
+              </button>
+              <span id="pc-live" class="pc-live" hidden>DIRECTO</span>
+              <span class="pc-spacer" aria-hidden="true"></span>
+              <button type="button" id="pc-mute" class="pc-btn" aria-label="Silenciar" aria-pressed="false">
+                <span class="pc-btn-label">Sonido</span>
+              </button>
+              <input id="pc-volume" class="pc-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volumen" />
+              <button type="button" id="fullscreen" class="pc-btn pc-fullscreen" aria-label="Pantalla completa" aria-pressed="false">
+                <span class="pc-btn-label">Pantalla completa</span>
+              </button>
+            </div>
             <div id="stage-overlay" class="stage-overlay" data-phase="idle">
               <p id="overlay-kicker" class="overlay-kicker">En espera</p>
               <p id="overlay-title" class="overlay-title">Elige un canal</p>
@@ -88,7 +102,6 @@
           <div class="stage-bar">
             <p id="stage-status" class="stage-status" role="status" aria-live="polite" aria-atomic="true"></p>
             <div class="stage-actions">
-              <button type="button" id="fullscreen" class="btn-outline">Pantalla completa</button>
               <button type="button" id="stop" class="btn-solid" disabled>Parar</button>
             </div>
           </div>
@@ -138,30 +151,35 @@
 
           <div id="panel-agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
             <form id="agenda-filters" class="agenda-filters">
-              <label>Deporte
-                <select id="agenda-filter-sport" name="sport">
-                  <option value="">Todos</option>
-                  <option value="nfl">NFL</option>
-                  <option value="football">Fútbol</option>
-                  <option value="f1">Fórmula 1</option>
-                  <option value="motogp">MotoGP</option>
-                  <option value="nba">NBA</option>
-                  <option value="tennis">Tenis</option>
-                  <option value="other">Otros</option>
-                </select>
-              </label>
-              <div class="agenda-dates">
-                <label>Desde
-                  <input id="agenda-filter-from" name="from" type="date" />
+              <div class="agenda-filter-row">
+                <label class="agenda-filter-sport">Deporte
+                  <select id="agenda-filter-sport" name="sport">
+                    <option value="">Todos</option>
+                    <option value="nfl">NFL</option>
+                    <option value="football">Fútbol</option>
+                    <option value="f1">Fórmula 1</option>
+                    <option value="motogp">MotoGP</option>
+                    <option value="nba">NBA</option>
+                    <option value="tennis">Tenis</option>
+                    <option value="other">Otros</option>
+                  </select>
                 </label>
-                <label>Hasta
-                  <input id="agenda-filter-to" name="to" type="date" />
-                </label>
+                <div class="agenda-filter-actions">
+                  <button type="submit" class="btn-solid">Filtrar</button>
+                  <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
+                </div>
               </div>
-              <div class="agenda-filter-actions">
-                <button type="submit" class="btn-solid">Filtrar</button>
-                <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
-              </div>
+              <details class="agenda-filter-more">
+                <summary>Fechas</summary>
+                <div class="agenda-dates">
+                  <label>Desde
+                    <input id="agenda-filter-from" name="from" type="date" />
+                  </label>
+                  <label>Hasta
+                    <input id="agenda-filter-to" name="to" type="date" />
+                  </label>
+                </div>
+              </details>
             </form>
 
             <p id="agenda-error" class="form-note" role="alert" hidden></p>
@@ -291,6 +309,8 @@
             <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
           </div>
         </section>
+
+        <section id="devices-panel-slot" class="devices-panel-slot" aria-label="Dispositivos vinculados" hidden></section>
       </div>
     </dialog>
 

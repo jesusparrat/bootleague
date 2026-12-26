@@ -97,15 +97,48 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
         .filter((item): item is NonNullable<typeof item> => item !== null);
 
       if (matched.length > 0) {
-        for (const item of matched) {
+        const [primaryMatch, altMatch, ...restMatches] = matched;
+        if (primaryMatch) {
           const playBtn = document.createElement("button");
           playBtn.type = "button";
           playBtn.className = "btn-solid agenda-play";
-          playBtn.textContent = `Ver en ${item.channel.name}`;
+          playBtn.textContent = `Ver en ${primaryMatch.channel.name}`;
           playBtn.addEventListener("click", () => {
-            actions.onPlayChannel(item.channel.id, item.primary.id);
+            actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
           });
           footer.append(playBtn);
+        }
+        if (altMatch) {
+          const altBtn = document.createElement("button");
+          altBtn.type = "button";
+          altBtn.className = "btn-outline agenda-play-alt";
+          altBtn.textContent = altMatch.channel.name;
+          altBtn.setAttribute("aria-label", `Alternativa: ver en ${altMatch.channel.name}`);
+          altBtn.addEventListener("click", () => {
+            actions.onPlayChannel(altMatch.channel.id, altMatch.primary.id);
+          });
+          footer.append(altBtn);
+        }
+        if (restMatches.length > 0) {
+          const more = document.createElement("details");
+          more.className = "agenda-more-sources";
+          const summary = document.createElement("summary");
+          summary.textContent = `Más canales (${restMatches.length})`;
+          more.append(summary);
+          const moreList = document.createElement("div");
+          moreList.className = "agenda-more-list";
+          for (const item of restMatches) {
+            const extraBtn = document.createElement("button");
+            extraBtn.type = "button";
+            extraBtn.className = "btn-outline agenda-play-alt";
+            extraBtn.textContent = item.channel.name;
+            extraBtn.addEventListener("click", () => {
+              actions.onPlayChannel(item.channel.id, item.primary.id);
+            });
+            moreList.append(extraBtn);
+          }
+          more.append(moreList);
+          footer.append(more);
         }
       } else {
         const noMatch = document.createElement("span");

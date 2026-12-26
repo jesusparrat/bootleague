@@ -1,9 +1,12 @@
 import { moveFocus, type Slot } from "@bootleague/domain";
 import { dom } from "./dom.ts";
 
-export function bindFocusNavigation(settingsOpen: () => boolean): void {
+export function bindFocusNavigation(
+  channelsInactive: () => boolean,
+  dialogsOpen: () => boolean = channelsInactive,
+): void {
   document.addEventListener("keydown", (event) => {
-    if (settingsOpen()) return;
+    if (dialogsOpen()) return;
 
     if (event.key === "Escape") {
       if (event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) {
@@ -13,14 +16,33 @@ export function bindFocusNavigation(settingsOpen: () => boolean): void {
     }
 
     const target = event.target;
-    if (target instanceof HTMLElement && target.matches("input, textarea, select")) return;
+    if (target instanceof HTMLElement && target.matches("input, textarea, select, [contenteditable]")) return;
 
-    if ((event.key === "f" || event.key === "F") && !dom.app.hidden) {
-      event.preventDefault();
-      dom.fullscreenButton.click();
-      return;
+    if (!dom.app.hidden && target instanceof HTMLElement && target.getAttribute("role") === "tab") {
+      const tabs = [...document.querySelectorAll<HTMLButtonElement>('.desk-tabs [role="tab"]')]
+        .filter((tab) => !tab.hidden);
+      const currentIndex = tabs.indexOf(target as HTMLButtonElement);
+      if (currentIndex >= 0 && tabs.length > 1) {
+        let nextIndex = currentIndex;
+        if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") nextIndex = 0;
+        else if (event.key === "End") nextIndex = tabs.length - 1;
+        else nextIndex = -1;
+
+        if (nextIndex >= 0 && nextIndex !== currentIndex) {
+          event.preventDefault();
+          const nextTab = tabs[nextIndex];
+          if (nextTab) {
+            nextTab.focus();
+            nextTab.click();
+          }
+          return;
+        }
+      }
     }
 
+    if (channelsInactive()) return;
     if (dom.app.hidden) return;
     const channelButtons = [...dom.channels.querySelectorAll<HTMLButtonElement>(".channel-play")];
     const groupButtons = [...dom.groups.querySelectorAll<HTMLButtonElement>("button")];
