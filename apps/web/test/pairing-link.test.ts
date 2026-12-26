@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   decidePairLanding,
   pairingShareUrl,
+  redeemPairAndEnter,
   runPairLanding,
   takePairCodeFromLocation,
   urlWithoutPairParam,
@@ -101,5 +102,43 @@ describe("enlace ?pair= y auto-vinculación", () => {
     assert.equal(redeemed, 0);
     assert.match(notices[0] ?? "", /administración/);
     assert.equal(decidePairLanding({ code: "12", authenticated: false, role: null }).kind, "invalid");
+  });
+
+  it("decide mantener o sustituir sesión previa y conserva token si /v1/catalog falla temporalmente tras canje", async () => {
+    const decision = decidePairLanding({
+      code: "654321",
+      authenticated: true,
+      role: "lector",
+    });
+    assert.equal(decision.kind, "keep-session");
+    if (decision.kind === "keep-session") {
+      assert.equal(decision.code, "654321");
+    }
+
+    const saved: string[] = [];
+    const result = await redeemPairAndEnter({
+      code: "654321",
+      redeem: async () => "nuevo-token-201",
+      saveToken: (token) => saved.push(token),
+      enter: async () => "network-error",
+    });
+    assert.deepEqual(saved, ["nuevo-token-201"]);
+    assert.equal(result.status, "network-error");
+    if (result.status === "network-error") {
+      assert.equal(result.token, "nuevo-token-201");
+      assert.match(result.message, /Reintenta sin volver a vincular/i);
+    }
+
+    const iosOk = await redeemPairAndEnter({
+      code: "123456",
+      redeem: async () => "tok-ios",
+      saveToken: () => undefined,
+      enter: async () => "ok",
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+    });
+    assert.equal(iosOk.status, "ok");
+    if (iosOk.status === "ok") {
+      assert.match(iosOk.note ?? "", /pantalla de inicio/i);
+    }
   });
 });

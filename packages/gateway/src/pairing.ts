@@ -112,10 +112,10 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       const now = opts.clock.now();
       prune(now);
       const key = clientKey || "unknown";
-      if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
-        return { ok: false, status: 429, error: "too_many_attempts" };
-      }
       if (typeof rawCode !== "string" || !CODE_RE.test(rawCode)) {
+        if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
+          return { ok: false, status: 429, error: "too_many_attempts" };
+        }
         return { ok: false, status: 400, error: "invalid_code" };
       }
 
@@ -129,6 +129,9 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       }
 
       if (!matchedCode) {
+        if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
+          return { ok: false, status: 429, error: "too_many_attempts" };
+        }
         const exceededPerClient = recordFailure(key, now);
         const exceededGlobal = recordFailure(PAIRING_GLOBAL_RATE_KEY, now);
         if (exceededPerClient || exceededGlobal) {

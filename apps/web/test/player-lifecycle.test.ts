@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { emptyCatalog, addChannel } from "@bootleague/domain";
+import { ApiError, type Api, type SessionTelemetry } from "../src/api.ts";
+import { createAppState } from "../src/app-state.ts";
+import { handlePlaybackFailure } from "../src/playback-controller.ts";
+import { createPlayer, type PlayerFailure, type PlayerState } from "../src/player.ts";
+
+class FakeEventTarget {
+  private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  addEventListener(type: string, listener: (...args: unknown[]) => void) {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: (...args: unknown[]) => void) {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  dispatch(type: string, event: Record<string, unknown> = {}) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+class FakeVideo extends FakeEventTarget {
+  paused = true;
+  ended = false;
+  currentTime = 0;
+  src = "";
+  buffered = { length: 0, start: () => 0, end: () => 0 };
+  pause() {
+    this.paused = true;
+  }
+  play() {
+    this.paused = false;
+    return Promise.resolve();
+  }
+  removeAttribute(name: string) {
+    if (name === "src") this.src = "";
+  }
+  load() {
+    /* noop */
+  }
+  canPlayType(mime: string) {
+    return mime === "application/vnd.apple.mpegurl" ? "probably" : "";
+  }
+}
+
+const origWindow = globalThis.window;
+const origDocument = globalThis.document;
+const origFetch = globalThis.fetch;
+
+let fakeDoc: FakeEventTarget & { hidden: boolean };
+let fakeWin: FakeEventTarget & {
+  setTimeout: typeof setTimeout;
+  clearTimeout: typeof clearTimeout;
+  setInterval: typeof setInterval;
+  clearInterval: typeof clearInterval;
+  MediaSource?: unknown;
+};
+
+beforeEach(() => {
+  fakeDoc = Object.assign(new FakeEventTarget(), { hidden: false });
+  fakeWin = Object.assign(new FakeEventTarget(), {
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    setInterval: globalThis.setInterval.bind(globalThis),
+    clearInterval: globalThis.clearInterval.bind(globalThis),
+    MediaSource: class {},
+  });
+  (globalThis as unknown as { document: unknown }).document = fakeDoc;
+  (globalThis as unknown as { window: unknown }).window = fakeWin;
+  globalThis.fetch = async () =>
+    new Response("#EXTM3U\n#EXTINF:2,\nseg.ts\n", { status: 200 });
+});
+
+afterEach(() => {
+  (globalThis as unknown as { window: unknown }).window = origWindow;
+  (globalThis as unknown as { document: unknown }).document = origDocument;
+  globalThis.fetch = origFetch;
+});
+
+function makeApi(overrides: Partial<Api> = {}): Api {
+  return {
+    catalog: async () => emptyCatalog(),
+    me: async () => ({ role: "admin", deviceId: "d1" }),
+    open: async () => ({
+      sessionId: "sess-1",
+      playbackId: "pb-1",
+      manifestUrl: "/v1/hls/sess-1/index.m3u8",
+    }),
+    release: async () => undefined,
+    sessionStat: async () => ({ available: false, stat: null, statError: null }),
+    reportSourceHealth: async () => ({ source: null as never }),
+    addChannel: async () => { throw new Error("unused"); },
+    removeChannel: async () => emptyCatalog(),
+    importM3u: async () => { throw new Error("unused"); },
+    updateChannel: async () => { throw new Error("unused"); },
+    addSource: async () => { throw new Error("unused"); },
+    updateSource: async () => { throw new Error("unused"); },
+    removeSource: async () => ({ catalog: emptyCatalog() }),
+    reorderSources: async () => ({ catalog: emptyCatalog() }),
+    events: async () => [],
+    addEvent: async () => { throw new Error("unused"); },
+    removeEvent: async () => ({ catalog: emptyCatalog() }),
+    importEvents: async () => { throw new Error("unused"); },
+    createPairingCode: async () => ({ code: "123456", expiresAt: new Date().toISOString() }),
+    clearHlsAuth: async () => undefined,
+    ...overrides,
+  };
+}
+
+describe("ciclo de vida del reproductor y errores de apertura", () => {
+  it("sincroniza playing, pause, waiting, stalled y ended desde el elemento video", async () => {
+    delete fakeWin.MediaSource;
+    const video = new FakeVideo();
+    const states: PlayerState[] = [];
+    const api = makeApi();
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      (s) => states.push(s),
+    );
+
+    await player.play("a".repeat(40), "Canal prueba");
+    video.paused = false;
+    video.dispatch("playing");
+    assert.equal(states.at(-1)?.phase, "playing");
+
+    video.paused = true;
+    video.dispatch("pause");
+    assert.equal(states.at(-1)?.phase, "paused");
+
+    video.paused = false;
+    video.dispatch("waiting");
+    assert.equal(states.at(-1)?.phase, "buffering");
+
+    video.dispatch("playing");
+    assert.equal(states.at(-1)?.phase, "playing");
+
+    video.dispatch("stalled");
+    assert.equal(states.at(-1)?.phase, "buffering");
+
+    video.ended = true;
+    video.dispatch("ended");
+    assert.equal(states.at(-1)?.phase, "ended");
+
+    await player.destroy();
+  });
+
+  it("invokeFatal() preserva mensaje y telemetría en onFatal(failure)", async () => {
+    delete fakeWin.MediaSource;
+    const video = new FakeVideo();
+    const telemetry: SessionTelemetry = {
+      peers: 3,
+      speedDown: 512,
+      speedUp: 64,
+      downloaded: 1024,
+      status: "dl",
+    };
+    const failures: PlayerFailure[] = [];
+    const api = makeApi({
+      sessionStat: async () => ({ available: true, stat: telemetry, statError: null }),
+    });
+    globalThis.fetch = async () => new Response("no listo", { status: 503 });
+
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      () => undefined,
+      {
+        onFatal: (failure) => failures.push(failure),
+      },
+    );
+
+    // Forzamos aborto rápido vía stop no; usamos ruta de manifest inválida? No,
+    // para pasar por invokeFatal con telemetría usamos fallo de video tras recarga única.
+    globalThis.fetch = async () =>
+      new Response("#EXTM3U\n#EXTINF:2,\nseg.ts\n", { status: 200 });
+    await player.play("a".repeat(40), "Canal telemetría");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    // Primer error dispara recarga única; segundo dispara invokeFatal.
+    video.dispatch("error");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    video.dispatch("error");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]?.kind, "stream");
+    assert.match(failures[0]?.message ?? "", /no ha podido abrir el directo/i);
+    assert.deepEqual(failures[0]?.telemetry, telemetry);
+    await player.destroy();
+  });
+
+  it("libera la sesión abierta si falla import('hls.js')", async () => {
+    const video = new FakeVideo();
+    const released: Array<[string, string]> = [];
+    const failures: PlayerFailure[] = [];
+    const api = makeApi({
+      release: async (sessionId, playbackId) => {
+        released.push([sessionId, playbackId]);
+      },
+    });
+
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      () => undefined,
+      {
+        loadHls: async () => {
+          throw new Error("chunk load failed");
+        },
+        onFatal: (failure) => failures.push(failure),
+      },
+    );
+
+    await player.play("a".repeat(40), "Canal HLS");
+    assert.deepEqual(released, [["sess-1", "pb-1"]]);
+    assert.equal(failures.length, 1);
+    assert.match(failures[0]?.message ?? "", /chunk load failed/);
+    await player.destroy();
+  });
+
+  it("errores 401 y 429 al abrir canal no marcan health=false y 401 devuelve a acceso", async () => {
+    const added = addChannel(emptyCatalog(), { name: "Canal 1", acestreamId: "a".repeat(40) });
+    const state = createAppState();
+    state.catalog = added.catalog;
+    state.activeChannelId = added.channel.id;
+    state.activeSourceId = added.source.id;
+
+    const healthReports: boolean[] = [];
+    const unauthorizedMessages: string[] = [];
+    const api = makeApi({
+      reportSourceHealth: async (_id, ok) => {
+        healthReports.push(ok);
+        return { source: added.source };
+      },
+    });
+    state.api = api;
+
+    const ui = {
+      renderList: () => undefined,
+      renderStage: () => undefined,
+      onUnauthorized: (msg: string) => unauthorizedMessages.push(msg),
+    };
+
+    // Caso 429 rate limit
+    await handlePlaybackFailure(state, ui, {
+      kind: "rate_limit",
+      status: 429,
+      message: "Demasiadas aperturas de sesión.",
+      telemetry: null,
+    });
+    assert.deepEqual(healthReports, []);
+    assert.equal(state.playerState.phase, "error");
+    assert.equal(state.playerState.message, "Demasiadas aperturas de sesión.");
+    assert.equal(unauthorizedMessages.length, 0);
+
+    // Caso 401 no autorizado
+    await handlePlaybackFailure(state, ui, {
+      kind: "auth",
+      status: 401,
+      message: "Tu sesión ha caducado o no es válida. Vuelve a entrar.",
+      telemetry: null,
+    });
+    assert.deepEqual(healthReports, []);
+    assert.equal(unauthorizedMessages.length, 1);
+    assert.match(unauthorizedMessages[0] ?? "", /caducado/i);
+
+    // También comprobamos que ApiError 401 / 429 desde player.play emite kind auth / rate_limit
+    const video = new FakeVideo();
+    const emitted: PlayerFailure[] = [];
+    const p401 = createPlayer(
+      video as unknown as HTMLVideoElement,
+      makeApi({
+        open: async () => {
+          throw new ApiError("No autorizado.", 401);
+        },
+      }),
+      "tok",
+      () => undefined,
+      { onFatal: (f) => emitted.push(f) },
+    );
+    await p401.play("a".repeat(40), "Canal 1");
+    assert.equal(emitted[0]?.kind, "auth");
+    await p401.destroy();
+
+    const p429 = createPlayer(
+      video as unknown as HTMLVideoElement,
+      makeApi({
+        open: async () => {
+          throw new ApiError("Cuota alcanzada.", 429);
+        },
+      }),
+      "tok",
+      () => undefined,
+      { onFatal: (f) => emitted.push(f) },
+    );
+    await p429.play("a".repeat(40), "Canal 1");
+    assert.equal(emitted[1]?.kind, "rate_limit");
+    await p429.destroy();
+  });
+});

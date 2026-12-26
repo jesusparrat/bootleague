@@ -37,7 +37,7 @@ export type PairLandingDecision =
   | { kind: "ignore" }
   | { kind: "redeem"; code: string }
   | { kind: "invalid"; message: string }
-  | { kind: "keep-session"; message: string };
+  | { kind: "keep-session"; message: string; code: string };
 
 export function decidePairLanding(input: {
   code: string | null;
@@ -49,7 +49,7 @@ export function decidePairLanding(input: {
     const message = input.role === "admin"
       ? "Ya hay una sesión de administración en este dispositivo. El código de vinculación no se ha usado."
       : "Ya hay una sesión abierta en este dispositivo. El código de vinculación no se ha usado.";
-    return { kind: "keep-session", message };
+    return { kind: "keep-session", message, code: input.code };
   }
   if (!PAIRING_CODE_RE.test(input.code)) {
     return { kind: "invalid", message: "El código debe tener 6 dígitos." };
@@ -62,12 +62,67 @@ export function shareUrlContainsToken(url: string, token: string): boolean {
   return url.includes(token);
 }
 
+export type EnterOutcome = "ok" | "unauthorized" | "network-error";
+
+export const IOS_STANDALONE_PAIR_NOTE =
+  "Nota: en iOS, la app añadida a la pantalla de inicio mantiene su propia sesión independiente de Safari.";
+
+export function isMobileSafari(userAgent: string): boolean {
+  if (!userAgent) return false;
+  const isIos = /iPhone|iPad|iPod/i.test(userAgent);
+  const isSafari = /Safari/i.test(userAgent) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(userAgent);
+  return isIos && isSafari;
+}
+
+export type RedeemPairAndEnterResult =
+  | { status: "ok"; token: string; note: string | null }
+  | { status: "redeem-error"; message: string }
+  | { status: "unauthorized"; token: string }
+  | { status: "network-error"; token: string; message: string };
+
+/**
+ * Canjea un código de vinculación y guarda el token solo tras un 201 válido.
+ * Si /v1/catalog falla después por red o 5xx, conserva el token nuevo y no expulsa al login.
+ */
+export async function redeemPairAndEnter(opts: {
+  code: string;
+  redeem: (code: string) => Promise<string>;
+  saveToken: (token: string) => void;
+  enter: (token: string) => Promise<EnterOutcome>;
+  userAgent?: string;
+}): Promise<RedeemPairAndEnterResult> {
+  if (!PAIRING_CODE_RE.test(opts.code)) {
+    return { status: "redeem-error", message: "El código debe tener 6 dígitos." };
+  }
+  let token: string;
+  try {
+    token = await opts.redeem(opts.code);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "No se ha podido canjear el código.";
+    return { status: "redeem-error", message };
+  }
+  opts.saveToken(token);
+  const entered = await opts.enter(token);
+  if (entered === "unauthorized") {
+    return { status: "unauthorized", token };
+  }
+  if (entered === "network-error") {
+    return {
+      status: "network-error",
+      token,
+      message: "Dispositivo vinculado, pero no se ha podido cargar el catálogo. Reintenta sin volver a vincular.",
+    };
+  }
+  const note = isMobileSafari(opts.userAgent ?? "") ? IOS_STANDALONE_PAIR_NOTE : null;
+  return { status: "ok", token, note };
+}
+
 export type PairLandingHooks = {
   authenticated: boolean;
   role: "admin" | "lector" | null;
   redeem: (code: string) => Promise<void>;
   onInvalid: (message: string) => void;
-  onKeepSession: (message: string) => void;
+  onKeepSession: (message: string, code: string) => void;
   onRedeemStart: (code: string) => void;
   onRedeemError: (message: string) => void;
 };
@@ -86,7 +141,7 @@ export async function runPairLanding(
   });
   if (decision.kind === "ignore") return decision;
   if (decision.kind === "keep-session") {
-    hooks.onKeepSession(decision.message);
+    hooks.onKeepSession(decision.message, decision.code);
     return decision;
   }
   if (decision.kind === "invalid") {

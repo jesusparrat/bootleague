@@ -140,3 +140,21 @@ describe("sortSourcesForPlayback", () => {
     );
   });
 });
+
+describe("matchChannelsForEvent", () => {
+  it("no genera falsos positivos por subcadena entre canales de la misma plataforma", async () => {
+    const { addChannel, emptyCatalog, matchChannelsForEvent, updateChannel } = await import("../src/index.ts");
+    const c1 = addChannel(emptyCatalog(), { name: "DAZN LaLiga HD", acestreamId: "a".repeat(40) });
+    const u1 = updateChannel(c1.catalog, c1.channel.id, { broadcaster: "DAZN LaLiga", sports: ["football"] });
+    const c2 = addChannel(u1.catalog, { name: "DAZN F1", acestreamId: "b".repeat(40) });
+    const u2 = updateChannel(c2.catalog, c2.channel.id, { broadcaster: "DAZN", sports: ["f1"] });
+    const c3 = addChannel(u2.catalog, { name: "DAZN NBA", acestreamId: "c".repeat(40) });
+    const u3 = updateChannel(c3.catalog, c3.channel.id, { broadcaster: "DAZN", sports: ["nba"] });
+
+    const matched = matchChannelsForEvent(
+      { sport: "football", broadcasters: ["DAZN LaLiga"] },
+      u3.catalog.channels,
+    );
+    assert.deepEqual(matched.map((ch) => ch.name), ["DAZN LaLiga HD"]);
+  });
+});

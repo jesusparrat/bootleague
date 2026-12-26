@@ -5,11 +5,12 @@ import { writeLastChannel } from "./continue-watching.ts";
 import { setIncidentPlaybackRound } from "./diagnostics.ts";
 import { pickFailoverSource } from "./failover.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE, isPlayableSource } from "./playable-source.ts";
-import type { PlayerState } from "./player.ts";
+import type { PlayerFailure, PlayerState } from "./player.ts";
 
 export type PlaybackUi = {
   renderList(): void;
   renderStage(): void;
+  onUnauthorized?(message: string): void;
 };
 
 export function resetPlaybackRound(state: AppState, manual: boolean): void {
@@ -29,6 +30,8 @@ export function handlePlayerState(
   if (selection && !isPlayableSource(selection.source)) {
     if (
       playerState.phase === "playing"
+      || playerState.phase === "paused"
+      || playerState.phase === "buffering"
       || playerState.phase === "ready"
       || playerState.phase === "connecting"
     ) {
@@ -119,9 +122,33 @@ export async function playSource(
   await state.player.play(source.acestreamId, channel.name);
 }
 
-export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Promise<void> {
+export async function handlePlaybackFailure(
+  state: AppState,
+  ui: PlaybackUi,
+  failure?: PlayerFailure,
+): Promise<void> {
   if (state.failoverInFlight) return;
   state.failoverInFlight = true;
+
+  const message = failure?.message || state.playerState.message || "El motor no ha entregado vídeo.";
+  const telemetry = failure ? failure.telemetry : state.playerState.telemetry;
+  const kind = failure?.kind ?? "stream";
+
+  // Errores de autenticación, permisos, cuota/rate-limit o red no son culpa de la fuente.
+  if (kind === "auth" || kind === "forbidden" || kind === "rate_limit" || kind === "network") {
+    state.playerState = {
+      phase: "error",
+      message,
+      telemetry,
+    };
+    state.failoverInFlight = false;
+    if (kind === "auth" && ui.onUnauthorized) {
+      ui.onUnauthorized(message);
+      return;
+    }
+    ui.renderStage();
+    return;
+  }
 
   const selection = activeSelection(state);
   const failedSourceId = selection?.source.id ?? state.activeSourceId;
@@ -133,8 +160,8 @@ export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Pr
   if (!selection || state.manualSourcePick) {
     state.playerState = {
       phase: "error",
-      message: state.playerState.message || "El motor no ha entregado vídeo.",
-      telemetry: state.playerState.telemetry,
+      message,
+      telemetry,
     };
     state.failoverInFlight = false;
     ui.renderStage();
@@ -151,8 +178,8 @@ export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Pr
   if (!next) {
     state.playerState = {
       phase: "error",
-      message: "Ninguna fuente de este canal ha respondido.",
-      telemetry: state.playerState.telemetry,
+      message: failure?.message || "Ninguna fuente de este canal ha respondido.",
+      telemetry,
     };
     state.failoverInFlight = false;
     ui.renderStage();
@@ -162,7 +189,7 @@ export async function handlePlaybackFailure(state: AppState, ui: PlaybackUi): Pr
   state.playerState = {
     phase: "connecting",
     message: "Cambiando a otra fuente del canal.",
-    telemetry: state.playerState.telemetry,
+    telemetry,
   };
   ui.renderStage();
   state.failoverInFlight = false;

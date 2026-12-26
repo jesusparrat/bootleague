@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  createFullscreenAdapter,
+  type FullscreenDocumentLike,
+  type FullscreenVideoLike,
+} from "../src/fullscreen.ts";
+
+function makeEmitter() {
+  const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+  return {
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      let set = listeners.get(type);
+      if (!set) {
+        set = new Set();
+        listeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      listeners.get(type)?.delete(listener);
+    },
+    emit(type: string) {
+      for (const listener of listeners.get(type) ?? []) {
+        if (typeof listener === "function") listener(new Event(type));
+        else listener.handleEvent(new Event(type));
+      }
+    },
+  };
+}
+
+function makeFakeDoc(): FullscreenDocumentLike & { emit: (type: string) => void } {
+  const emitter = makeEmitter();
+  return {
+    fullscreenElement: null,
+    webkitFullscreenElement: null,
+    ...emitter,
+  };
+}
+
+function makeFakeVideo(overrides: Partial<FullscreenVideoLike> = {}): FullscreenVideoLike & {
+  emit: (type: string) => void;
+  enterCalls: number;
+  exitCalls: number;
+  playCalls: number;
+} {
+  const emitter = makeEmitter();
+  const state = {
+    paused: true,
+    ended: false,
+    readyState: 2,
+    webkitDisplayingFullscreen: false,
+    enterCalls: 0,
+    exitCalls: 0,
+    playCalls: 0,
+    ...emitter,
+    webkitEnterFullscreen() {
+      state.enterCalls += 1;
+      state.webkitDisplayingFullscreen = true;
+    },
+    webkitExitFullscreen() {
+      state.exitCalls += 1;
+      state.webkitDisplayingFullscreen = false;
+    },
+    async play() {
+      state.playCalls += 1;
+      state.paused = false;
+    },
+    ...overrides,
+  };
+  return state;
+}
+
+describe("adaptador de fullscreen PC + iOS", () => {
+  it("si requestFullscreen() rechaza, hace fallback automático a video.webkitEnterFullscreen()", async () => {
+    const doc = makeFakeDoc();
+    const video = makeFakeVideo();
+    let containerAttempts = 0;
+    const changes: boolean[] = [];
+
+    const adapter = createFullscreenAdapter({
+      container: {
+        requestFullscreen: async () => {
+          containerAttempts += 1;
+          throw new Error("Fullscreen rejected");
+        },
+      },
+      video,
+      doc,
+      onChange: (active) => changes.push(active),
+    });
+
+    const result = await adapter.enter();
+    assert.deepEqual(result, { ok: true, mode: "video" });
+    assert.equal(containerAttempts, 1);
+    assert.equal(video.enterCalls, 1);
+    assert.equal(adapter.isActive(), true);
+    assert.equal(changes.at(-1), true);
+
+    const exitRes = await adapter.exit();
+    assert.deepEqual(exitRes, { ok: true, mode: "none" });
+    assert.equal(video.exitCalls, 1);
+    assert.equal(adapter.isActive(), false);
+    adapter.destroy();
+  });
+
+  it("informa al usuario si el vídeo aún no tiene metadatos y falla webkitEnterFullscreen()", async () => {
+    const doc = makeFakeDoc();
+    const video = makeFakeVideo({
+      readyState: 0,
+      webkitEnterFullscreen() {
+        throw new Error("InvalidStateError");
+      },
+    });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+    });
+
+    const result = await adapter.enter();
+    assert.equal(result.ok, false);
+    if (!result.ok) {
+      assert.match(result.message, /no está listo/i);
+    }
+    adapter.destroy();
+  });
+
+  it("webkitendfullscreen reanuda solo si estaba reproduciendo antes y respeta pausa manual", async () => {
+    const doc = makeFakeDoc();
+    const video = makeFakeVideo({ paused: false });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+    });
+
+    // Caso 1: estaba reproduciendo antes de entrar; Safari pausa en la transición -> reanuda.
+    await adapter.enter();
+    video.paused = true;
+    video.emit("webkitendfullscreen");
+    assert.equal(video.playCalls, 1);
+
+    // Caso 2: usuario pausa manualmente -> NO reanuda al salir.
+    video.paused = false;
+    await adapter.enter();
+    adapter.markManualPause();
+    video.paused = true;
+    video.emit("webkitendfullscreen");
+    assert.equal(video.playCalls, 1);
+
+    // Caso 3: estaba pausado antes de entrar -> NO reanuda al salir.
+    video.paused = true;
+    await adapter.enter();
+    video.emit("webkitendfullscreen");
+    assert.equal(video.playCalls, 1);
+
+    adapter.destroy();
+  });
+
+  it("si Safari bloquea play() al salir de webkitendfullscreen, invoca onResumeBlocked", async () => {
+    const doc = makeFakeDoc();
+    const blocked: string[] = [];
+    const video = makeFakeVideo({
+      paused: false,
+      play: () => Promise.reject(new Error("NotAllowedError")),
+    });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+      onResumeBlocked: (msg) => blocked.push(msg),
+    });
+
+    await adapter.enter();
+    video.paused = true;
+    video.emit("webkitendfullscreen");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(blocked.length, 1);
+    assert.match(blocked[0] ?? "", /reanudar/i);
+    adapter.destroy();
+  });
+});

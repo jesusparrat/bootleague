@@ -21,7 +21,15 @@ import { statPollIntervalMs, readStatError } from "./stat-poll.ts";
 import { createPeersTracker, readUpstreamReason, recordIncident } from "./diagnostics.ts";
 import type HlsJs from "hls.js";
 
-export type PlayerPhase = "idle" | "connecting" | "ready" | "playing" | "error";
+export type PlayerPhase =
+  | "idle"
+  | "connecting"
+  | "ready"
+  | "playing"
+  | "paused"
+  | "buffering"
+  | "ended"
+  | "error";
 
 export type PlayerState = {
   phase: PlayerPhase;
@@ -29,13 +37,32 @@ export type PlayerState = {
   telemetry: SessionTelemetry | null;
 };
 
+export type PlayerFailureKind =
+  | "auth"
+  | "forbidden"
+  | "rate_limit"
+  | "network"
+  | "stream"
+  | "unsupported"
+  | "unknown";
+
+export type PlayerFailure = {
+  message: string;
+  telemetry: SessionTelemetry | null;
+  kind: PlayerFailureKind;
+  status?: number;
+};
+
 export type PlayerCallbacks = {
-  onFatal?: () => void;
+  onFatal?: (failure: PlayerFailure) => void;
+  onManualPause?: () => void;
+  loadHls?: () => Promise<{ default: typeof HlsJs }>;
 };
 
 export type Player = {
   play(aceId: string, title: string): Promise<void>;
   resume(): Promise<void>;
+  pause(): void;
   stop(): Promise<void>;
   destroy(): Promise<void>;
   currentAce(): string | null;
@@ -48,6 +75,7 @@ export function createPlayer(
   onState: (state: PlayerState) => void,
   callbacks: PlayerCallbacks = {},
 ): Player {
+  const loadHls = callbacks.loadHls ?? (() => import("hls.js"));
   let hls: HlsJs | null = null;
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
   let generation = 0;
@@ -189,12 +217,22 @@ export function createPlayer(
     poll();
   }
 
-  async function invokeFatal(mine: number, fallbackMessage: string) {
+  async function invokeFatal(
+    mine: number,
+    fallbackMessage: string,
+    kind: PlayerFailureKind = "stream",
+    status?: number,
+  ) {
     const snapshot = telemetry;
     await releaseCurrent(true);
     if (mine !== generation) return;
     if (callbacks.onFatal) {
-      callbacks.onFatal();
+      callbacks.onFatal({
+        message: fallbackMessage,
+        telemetry: snapshot,
+        kind,
+        ...(status !== undefined ? { status } : {}),
+      });
       return;
     }
     emit({
@@ -299,6 +337,47 @@ export function createPlayer(
     }
   };
 
+  const onPause = () => {
+    if (!current || nativeReloadPending) return;
+    if (video.ended) {
+      emit({ phase: "ended", message: "La emisión ha terminado." });
+      return;
+    }
+    if (phase === "playing" || phase === "buffering" || phase === "ready") {
+      emit({ phase: "paused", message: "En pausa." });
+    }
+  };
+
+  const onWaiting = () => {
+    if (!current || video.paused || video.ended) return;
+    if (phase !== "buffering") {
+      emit({ phase: "buffering", message: "Esperando buffer." });
+    }
+  };
+
+  const onStalled = () => {
+    if (!current || video.paused || video.ended) return;
+    if (phase !== "buffering") {
+      emit({ phase: "buffering", message: "Señal detenida, esperando buffer." });
+    }
+  };
+
+  const onCanPlay = () => {
+    if (!current || video.ended) return;
+    if (!video.paused && phase === "buffering") {
+      emit({ phase: "playing", message: "Señal en marcha." });
+      return;
+    }
+    if (video.paused && phase === "connecting") {
+      emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
+    }
+  };
+
+  const onEnded = () => {
+    if (!current) return;
+    emit({ phase: "ended", message: "La emisión ha terminado." });
+  };
+
   const onVideoError = () => {
     if (!nativeMode || !current || nativeReloadPending) return;
     const mine = generation;
@@ -323,12 +402,18 @@ export function createPlayer(
     void invokeFatal(
       mine,
       "El reproductor no ha podido abrir el directo. Prueba otra fuente o vuelve a intentarlo.",
+      "stream",
     );
   };
 
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
   video.addEventListener("playing", onPlaying);
+  video.addEventListener("pause", onPause);
+  video.addEventListener("waiting", onWaiting);
+  video.addEventListener("stalled", onStalled);
+  video.addEventListener("canplay", onCanPlay);
+  video.addEventListener("ended", onEnded);
   video.addEventListener("error", onVideoError);
 
   async function releaseCurrent(silent = false) {
@@ -354,7 +439,7 @@ export function createPlayer(
     }
   }
 
-  return {
+  const playerApi: Player = {
     currentAce: () => current?.aceId ?? null,
 
     async resume() {
@@ -367,10 +452,19 @@ export function createPlayer(
       }
     },
 
+    pause() {
+      callbacks.onManualPause?.();
+      video.pause();
+      if (current && !video.ended) {
+        emit({ phase: "paused", message: "En pausa." });
+      }
+    },
+
     async stop() {
       const mine = ++generation;
       stableStatPolls = 0;
       hlsRecovery = createHlsRecoveryCounters();
+      callbacks.onManualPause?.();
       await releaseCurrent();
       if (mine !== generation) return;
       emit({ phase: "idle", message: "", telemetry: null });
@@ -381,6 +475,11 @@ export function createPlayer(
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("pause", onPause);
+      video.removeEventListener("waiting", onWaiting);
+      video.removeEventListener("stalled", onStalled);
+      video.removeEventListener("canplay", onCanPlay);
+      video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onVideoError);
       await releaseCurrent(true);
     },
@@ -400,20 +499,28 @@ export function createPlayer(
         session = await api.open(aceId);
       } catch (error) {
         if (mine !== generation) return;
+        const status = error instanceof ApiError ? error.status : undefined;
+        const kind = classifyOpenError(error);
+        const message = formatOpenErrorMessage(error, kind);
         recordIncident({
           source: "api",
-          status: error instanceof ApiError ? error.status : undefined,
+          status,
           code: error instanceof ApiError ? error.code : undefined,
           upstreamReason: error instanceof ApiError ? error.upstreamReason : undefined,
           detail: "No se ha podido abrir la sesión.",
         });
         if (callbacks.onFatal) {
-          callbacks.onFatal();
+          callbacks.onFatal({
+            message,
+            telemetry: null,
+            kind,
+            ...(status !== undefined ? { status } : {}),
+          });
           return;
         }
         emit({
           phase: "error",
-          message: error instanceof Error ? error.message : "No se ha abierto el canal.",
+          message,
           telemetry: null,
         });
         return;
@@ -424,188 +531,234 @@ export function createPlayer(
       }
       if (!session.manifestUrl.startsWith("/v1/hls/")) {
         await api.release(session.sessionId, session.playbackId).catch(() => undefined);
+        const message = "El gateway ha devuelto una ruta que no es suya.";
         if (callbacks.onFatal) {
-          callbacks.onFatal();
+          callbacks.onFatal({ message, telemetry: null, kind: "stream" });
           return;
         }
-        emit({
-          phase: "error",
-          message: "El gateway ha devuelto una ruta que no es suya.",
-          telemetry: null,
-        });
+        emit({ phase: "error", message, telemetry: null });
         return;
       }
 
-      const nativeSupported = supportsNativeHls(video);
-      const preferNative = nativeSupported && !hasStandardMse();
-
-      if (!preferNative) {
-        const { default: Hls } = await import("hls.js");
-        if (mine !== generation) {
-          await api.release(session.sessionId, session.playbackId).catch(() => undefined);
-          return;
-        }
-        if (Hls.isSupported()) {
-          current = {
-            aceId,
-            playbackId: session.playbackId,
-            sessionId: session.sessionId,
-            manifestUrl: session.manifestUrl,
-          };
-          if (!pollingPaused) scheduleStatPoll(session.sessionId, mine);
-
-          const player = new Hls({
-            enableWorker: true,
-            manifestLoadingTimeOut: 20_000,
-            manifestLoadingMaxRetry: 12,
-            manifestLoadingRetryDelay: 1_000,
-            manifestLoadingMaxRetryTimeout: 2_000,
-            levelLoadingMaxRetry: 6,
-            fragLoadingMaxRetry: 6,
-            xhrSetup(xhr) {
-              xhr.setRequestHeader("Authorization", `Bearer ${token}`);
-            },
-            fetchSetup(context, initParams: RequestInit) {
-              const headers = new Headers(initParams.headers ?? undefined);
-              headers.set("Authorization", `Bearer ${token}`);
-              return new Request(context.url, { ...initParams, headers, credentials: "same-origin" });
-            },
-          });
-          hls = player;
-
-          player.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (mine !== generation) return;
-            video.play().then(() => {
-              if (mine !== generation) return;
-              markHlsPlaying(hlsRecovery, Date.now());
-              emit({ phase: "playing", message: "Señal en marcha." });
-            }).catch(() => {
-              if (mine !== generation) return;
-              emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
-            });
-          });
-
-          player.on(Hls.Events.FRAG_BUFFERED, () => {
-            if (mine !== generation) return;
-            if (phase === "playing" && !video.paused) {
-              markHlsPlaying(hlsRecovery, Date.now());
-            }
-          });
-
-          player.on(Hls.Events.ERROR, (_event, data) => {
-            if (mine !== generation || !data.fatal) return;
-            const details = data as {
-              type: string;
-              details?: string;
-              fatal: boolean;
-              response?: { code?: number };
-              networkDetails?: unknown;
-            };
-            recordIncident({
-              source: "hls",
-              hlsType: details.type,
-              hlsDetails: details.details,
-              fatal: details.fatal,
-              status: details.response?.code || undefined,
-              upstreamReason: readUpstreamReason(details.networkDetails),
-              detail: "Error de hls.js.",
-            });
-            const decision = decideHlsFatalError(data, hlsRecovery, Date.now(), bufferAheadSec());
-            if (decision.action === "micro-cut") {
-              stopNetworkRetry();
-              networkRetryTimer = window.setTimeout(() => {
-                networkRetryTimer = null;
-                if (mine !== generation) return;
-                player.startLoad();
-              }, decision.delayMs);
-              return;
-            }
-            if (decision.action === "retry-network") {
-              stopNetworkRetry();
-              networkRetryTimer = window.setTimeout(() => {
-                networkRetryTimer = null;
-                if (mine !== generation) return;
-                player.startLoad();
-              }, decision.delayMs);
-              return;
-            }
-            if (decision.action === "retry-media") {
-              player.recoverMediaError();
-              return;
-            }
-            void invokeFatal(
-              mine,
-              "El motor no ha entregado vídeo. Prueba otra fuente o vuelve a intentarlo.",
-            );
-          });
-
-          player.loadSource(session.manifestUrl);
-          player.attachMedia(video);
-          setMediaMetadata(title);
-          return;
-        }
-      }
-
-      if (!nativeSupported) {
-        await api.release(session.sessionId, session.playbackId).catch(() => undefined);
-        if (callbacks.onFatal) {
-          callbacks.onFatal();
-          return;
-        }
-        emit({
-          phase: "error",
-          message: "Este navegador no soporta vídeo HLS.",
-          telemetry: null,
-        });
-        return;
-      }
-
-      current = {
-        aceId,
-        playbackId: session.playbackId,
-        sessionId: session.sessionId,
-        manifestUrl: session.manifestUrl,
+      const mediaHandlers = {
+        onPlay: () => {
+          void playerApi.resume();
+        },
+        onPause: () => {
+          playerApi.pause();
+        },
+        onStop: () => {
+          void playerApi.stop();
+        },
       };
-      if (!pollingPaused) scheduleStatPoll(session.sessionId, mine);
-      const abort = new AbortController();
-      preheatAbort = abort;
 
-      const ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
-      if (mine !== generation) return;
-      preheatAbort = null;
+      try {
+        const nativeSupported = supportsNativeHls(video);
+        const preferNative = nativeSupported && !hasStandardMse();
 
-      if (!ready) {
-        if (callbacks.onFatal) {
-          await releaseCurrent(true);
-          if (mine !== generation) return;
-          callbacks.onFatal();
+        if (!preferNative) {
+          const { default: Hls } = await loadHls();
+          if (mine !== generation) {
+            await api.release(session.sessionId, session.playbackId).catch(() => undefined);
+            return;
+          }
+          if (Hls.isSupported()) {
+            current = {
+              aceId,
+              playbackId: session.playbackId,
+              sessionId: session.sessionId,
+              manifestUrl: session.manifestUrl,
+            };
+            if (!pollingPaused) scheduleStatPoll(session.sessionId, mine);
+
+            const player = new Hls({
+              enableWorker: true,
+              manifestLoadingTimeOut: 20_000,
+              manifestLoadingMaxRetry: 12,
+              manifestLoadingRetryDelay: 1_000,
+              manifestLoadingMaxRetryTimeout: 2_000,
+              levelLoadingMaxRetry: 6,
+              fragLoadingMaxRetry: 6,
+              xhrSetup(xhr) {
+                xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+              },
+              fetchSetup(context, initParams: RequestInit) {
+                const headers = new Headers(initParams.headers ?? undefined);
+                headers.set("Authorization", `Bearer ${token}`);
+                return new Request(context.url, { ...initParams, headers, credentials: "same-origin" });
+              },
+            });
+            hls = player;
+
+            player.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (mine !== generation) return;
+              video.play().then(() => {
+                if (mine !== generation) return;
+                markHlsPlaying(hlsRecovery, Date.now());
+                emit({ phase: "playing", message: "Señal en marcha." });
+              }).catch(() => {
+                if (mine !== generation) return;
+                emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
+              });
+            });
+
+            player.on(Hls.Events.FRAG_BUFFERED, () => {
+              if (mine !== generation) return;
+              if (phase === "playing" && !video.paused) {
+                markHlsPlaying(hlsRecovery, Date.now());
+              }
+            });
+
+            player.on(Hls.Events.ERROR, (_event, data) => {
+              if (mine !== generation || !data.fatal) return;
+              const details = data as {
+                type: string;
+                details?: string;
+                fatal: boolean;
+                response?: { code?: number };
+                networkDetails?: unknown;
+              };
+              recordIncident({
+                source: "hls",
+                hlsType: details.type,
+                hlsDetails: details.details,
+                fatal: details.fatal,
+                status: details.response?.code || undefined,
+                upstreamReason: readUpstreamReason(details.networkDetails),
+                detail: "Error de hls.js.",
+              });
+              const decision = decideHlsFatalError(data, hlsRecovery, Date.now(), bufferAheadSec());
+              if (decision.action === "micro-cut") {
+                stopNetworkRetry();
+                networkRetryTimer = window.setTimeout(() => {
+                  networkRetryTimer = null;
+                  if (mine !== generation) return;
+                  player.startLoad();
+                }, decision.delayMs);
+                return;
+              }
+              if (decision.action === "retry-network") {
+                stopNetworkRetry();
+                networkRetryTimer = window.setTimeout(() => {
+                  networkRetryTimer = null;
+                  if (mine !== generation) return;
+                  player.startLoad();
+                }, decision.delayMs);
+                return;
+              }
+              if (decision.action === "retry-media") {
+                player.recoverMediaError();
+                return;
+              }
+              void invokeFatal(
+                mine,
+                "El motor no ha entregado vídeo. Prueba otra fuente o vuelve a intentarlo.",
+                "stream",
+              );
+            });
+
+            player.loadSource(session.manifestUrl);
+            player.attachMedia(video);
+            setMediaMetadata(title, mediaHandlers);
+            return;
+          }
+        }
+
+        if (!nativeSupported) {
+          await api.release(session.sessionId, session.playbackId).catch(() => undefined);
+          const message = "Este navegador no soporta vídeo HLS.";
+          if (callbacks.onFatal) {
+            callbacks.onFatal({ message, telemetry: null, kind: "unsupported" });
+            return;
+          }
+          emit({ phase: "error", message, telemetry: null });
           return;
         }
-        const snapshot = telemetry;
-        await releaseCurrent(true);
-        if (mine !== generation) return;
-        emit({
-          phase: "error",
-          message: "El motor no ha entregado vídeo a tiempo. Prueba otra fuente o vuelve a intentarlo.",
-          telemetry: snapshot,
-        });
-        return;
-      }
 
-      nativeMode = true;
-      startNativeStartupGrace(mine);
-      video.src = session.manifestUrl;
-      setMediaMetadata(title);
-      try {
-        await video.play();
+        current = {
+          aceId,
+          playbackId: session.playbackId,
+          sessionId: session.sessionId,
+          manifestUrl: session.manifestUrl,
+        };
+        if (!pollingPaused) scheduleStatPoll(session.sessionId, mine);
+        const abort = new AbortController();
+        preheatAbort = abort;
+
+        const ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
         if (mine !== generation) return;
-        emit({ phase: "playing", message: "Señal en marcha." });
-      } catch {
+        preheatAbort = null;
+
+        if (!ready) {
+          await invokeFatal(
+            mine,
+            "El motor no ha entregado vídeo a tiempo. Prueba otra fuente o vuelve a intentarlo.",
+            "stream",
+          );
+          return;
+        }
+
+        nativeMode = true;
+        startNativeStartupGrace(mine);
+        video.src = session.manifestUrl;
+        setMediaMetadata(title, mediaHandlers);
+        try {
+          await video.play();
+          if (mine !== generation) return;
+          emit({ phase: "playing", message: "Señal en marcha." });
+        } catch {
+          if (mine !== generation) return;
+          emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
+        }
+      } catch (error) {
+        if (current?.sessionId === session.sessionId && current.playbackId === session.playbackId) {
+          await releaseCurrent(true);
+        } else {
+          await api.release(session.sessionId, session.playbackId).catch(() => undefined);
+        }
         if (mine !== generation) return;
-        emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
+        const message = error instanceof Error && error.message
+          ? `No se ha podido iniciar el reproductor: ${error.message}`
+          : "No se ha podido iniciar el reproductor.";
+        recordIncident({
+          source: "hls",
+          detail: "Fallo inesperado al inicializar el reproductor HLS.",
+        });
+        if (callbacks.onFatal) {
+          callbacks.onFatal({ message, telemetry, kind: "stream" });
+          return;
+        }
+        emit({ phase: "error", message, telemetry });
       }
     },
   };
+
+  return playerApi;
+}
+
+function classifyOpenError(error: unknown): PlayerFailureKind {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "auth";
+    if (error.status === 403) return "forbidden";
+    if (error.status === 429) return "rate_limit";
+    if (error.status === 0) return "network";
+    return "stream";
+  }
+  if (error instanceof TypeError) return "network";
+  return "stream";
+}
+
+function formatOpenErrorMessage(error: unknown, kind: PlayerFailureKind): string {
+  if (kind === "auth") return "Tu sesión ha caducado o no es válida. Vuelve a entrar.";
+  if (kind === "rate_limit") {
+    return error instanceof Error && error.message
+      ? error.message
+      : "Demasiadas peticiones o límite de sesiones alcanzado. Espera un momento.";
+  }
+  if (kind === "network") {
+    return "Sin conexión con el gateway. Comprueba la red y vuelve a intentarlo.";
+  }
+  return error instanceof Error && error.message ? error.message : "No se ha abierto el canal.";
 }
 
 export function supportsNativeHls(video: HTMLVideoElement): boolean {
@@ -616,8 +769,30 @@ function hasStandardMse(): boolean {
   return typeof window !== "undefined" && typeof window.MediaSource !== "undefined";
 }
 
-function setMediaMetadata(title: string) {
-  if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title });
+type MediaActionHandlers = {
+  onPlay: () => void;
+  onPause: () => void;
+  onStop: () => void;
+};
+
+function setMediaMetadata(title: string, handlers?: MediaActionHandlers) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    if (typeof MediaMetadata !== "undefined") {
+      navigator.mediaSession.metadata = new MediaMetadata({ title });
+    }
+  } catch {
+    // Algunos entornos no soportan MediaMetadata.
   }
+  if (!handlers || typeof navigator.mediaSession.setActionHandler !== "function") return;
+  const bind = (action: MediaSessionAction, fn: () => void) => {
+    try {
+      navigator.mediaSession.setActionHandler(action, fn);
+    } catch {
+      // Acción no soportada por este navegador.
+    }
+  };
+  bind("play", handlers.onPlay);
+  bind("pause", handlers.onPause);
+  bind("stop", handlers.onStop);
 }

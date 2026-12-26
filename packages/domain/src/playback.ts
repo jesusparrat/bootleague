@@ -121,18 +121,12 @@ function scoreBroadcaster(channel: Channel, broadcasters: string[]): number {
     channelKey(channel.name),
     ...channel.aliases,
   ]);
-  let best = 0;
   for (const target of broadcasters) {
     for (const candidate of candidates) {
       if (candidate === target) return 4;
-      if (target.length >= 2 && candidate.length >= 2) {
-        if (candidate.includes(target) || target.includes(candidate)) {
-          if (best < 2) best = 2;
-        }
-      }
     }
   }
-  return best;
+  return 0;
 }
 
 function uniqueNormalized(values: readonly string[]): string[] {

@@ -602,6 +602,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!isUuid(releaseViewer[1]) || !isUuid(releaseViewer[2])) {
         throw new HttpError(404, "No está ese espectador.");
       }
+      const session = sessions.get(releaseViewer[1]);
+      if (!session) throw new HttpError(404, "No está ese espectador.");
+      if (ctx.role !== "admin") {
+        const owner = session.viewerOwners.get(releaseViewer[2]);
+        if (!owner) throw new HttpError(404, "No está ese espectador.");
+        if (owner !== ctx.deviceId) throw new HttpError(403, "No puedes liberar ese espectador.");
+      }
       await sessions.release(releaseViewer[1], releaseViewer[2]);
       sendJson(res, 200, { ok: true });
       return true;
