@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#061310" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BootLeague" />
     <meta name="description" content="Reproductor de directos en casa. Los canales los añade quien lo usa." />
     <title>BootLeague</title>
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -31,31 +34,31 @@
 
       <section id="gate-panel" class="gate-panel" aria-labelledby="gate-title" hidden>
         <h1 id="gate-title">Entrar a BootLeague</h1>
-        <p class="gate-note">Reproductor en casa. El motor no sale de esta red.</p>
-        <form id="gate" class="gate">
-          <label>Clave del gateway
-            <input name="token" type="password" autocomplete="current-password" required />
+        <p class="gate-note">Reproductor en casa. La señal no sale de esta red.</p>
+        <form id="pair-redeem-form" class="gate">
+          <label>Código de 6 dígitos
+            <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="16" autocomplete="one-time-code" required />
           </label>
-          <label class="check">
-            <input name="remember" type="checkbox" checked />
-            <span>Recordar en este dispositivo</span>
+          <label>Nombre de este dispositivo (opcional)
+            <input id="pair-redeem-name" name="name" type="text" maxlength="80" autocomplete="off" />
           </label>
-          <button type="submit" class="btn-solid">Entrar</button>
-          <p id="gate-error" class="form-note" role="alert"></p>
+          <button type="submit" class="btn-solid">Canjear código</button>
+          <p id="pair-redeem-error" class="form-note" role="alert"></p>
         </form>
-        <details id="pair-redeem-details" class="gate-code">
-          <summary>Tengo un código de 6 dígitos</summary>
-          <form id="pair-redeem-form" class="gate">
-            <label>Código
-              <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
+        <details id="gate-manual-details" class="gate-code">
+          <summary>Clave manual</summary>
+          <form id="gate" class="gate">
+            <label>Clave del servidor
+              <input name="token" type="password" autocomplete="current-password" required />
             </label>
-            <label>Nombre de este dispositivo (opcional)
-              <input id="pair-redeem-name" name="name" type="text" maxlength="80" autocomplete="off" />
+            <label class="check">
+              <input name="remember" type="checkbox" checked />
+              <span>Recordar en este dispositivo</span>
             </label>
-            <button type="submit" class="btn-outline">Canjear código</button>
-            <p id="pair-redeem-error" class="form-note" role="alert"></p>
+            <button type="submit" class="btn-outline">Entrar</button>
           </form>
         </details>
+        <p id="gate-error" class="form-note" role="alert"></p>
       </section>
 
       <div id="app" class="player-shell" hidden>
@@ -173,7 +176,7 @@
               <input id="search" type="search" autocomplete="off" />
             </label>
             <div id="groups" class="groups" aria-label="Grupos"></div>
-            <p id="empty" class="empty" hidden>No hay canales en este aparato. Ábrelos desde Ajustes.</p>
+            <p id="empty" class="empty" hidden>Todavía no hay canales disponibles.</p>
             <p id="catalog-error" class="form-note" role="alert" hidden></p>
             <ul id="channels" class="channels"></ul>
             <p id="agenda-add-wrap" class="agenda-add-wrap" hidden>

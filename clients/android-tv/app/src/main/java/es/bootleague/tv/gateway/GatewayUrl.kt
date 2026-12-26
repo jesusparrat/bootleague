@@ -7,23 +7,29 @@ object GatewayUrl {
 
     fun normalize(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) throw GatewayException("La URL del gateway está vacía.")
-        val withScheme = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        if (trimmed.isEmpty()) throw GatewayException("La dirección del servidor está vacía.")
+        val withScheme = if (trimmed.contains("://")) {
             trimmed
         } else {
-            "http://$trimmed"
+            val probeHost = runCatching { URI("http://$trimmed").host?.trim() }.getOrNull()
+            val defaultScheme = if (probeHost != null && isLocalOrPrivateHost(probeHost)) {
+                "http"
+            } else {
+                "https"
+            }
+            "$defaultScheme://$trimmed"
         }
         val uri = try {
             URI(withScheme)
         } catch (_: Exception) {
-            throw GatewayException("La URL del gateway no es válida.")
+            throw GatewayException("La dirección del servidor no es válida.")
         }
         val scheme = uri.scheme?.lowercase()
         if (scheme != "http" && scheme != "https") {
-            throw GatewayException("La URL del gateway tiene que usar http o https.")
+            throw GatewayException("La dirección del servidor tiene que usar http o https.")
         }
         val host = uri.host?.trim()
-        if (host.isNullOrBlank()) throw GatewayException("La URL del gateway no tiene host.")
+        if (host.isNullOrBlank()) throw GatewayException("La dirección del servidor no tiene host.")
         if (scheme == "http" && !isCleartextAllowedHost(host)) {
             throw GatewayException(
                 "HTTP solo en red local o Tailscale. Usa https para hosts públicos.",
@@ -43,9 +49,14 @@ object GatewayUrl {
 
     internal fun isCleartextAllowedHost(host: String): Boolean {
         val h = host.trim().lowercase().trimEnd('.')
+        if (h.endsWith(".ts.net")) return true
+        return isLocalOrPrivateHost(h)
+    }
+
+    private fun isLocalOrPrivateHost(host: String): Boolean {
+        val h = host.trim().lowercase().trimEnd('.')
         if (h == "localhost") return true
         if (h.endsWith(".local")) return true
-        if (h.endsWith(".ts.net")) return true
         parseIpv4Octets(h)?.let { return isPrivateOrLoopbackIpv4(it) }
         if (isPrivateOrLoopbackIpv6(h)) return true
         return false
@@ -73,9 +84,18 @@ object GatewayUrl {
     }
 
     private fun isPrivateOrLoopbackIpv6(host: String): Boolean {
-        val stripped = host.trim().removePrefix("[").removeSuffix("]").lowercase()
-        if (stripped == "::1") return true
-        val firstHextet = stripped.split(":").firstOrNull { it.isNotEmpty() } ?: return false
+        val stripped = host.trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .substringBefore("%")
+            .lowercase()
+        if (!stripped.contains(":")) return false
+        if (stripped == "::1" || stripped == "0:0:0:0:0:0:0:1") return true
+        // Cualquier dirección que empieza por "::" (salvo ::1) tiene primer hexteto 0x0000,
+        // nunca pertenece a ULA (fc00::/7) ni link-local (fe80::/10).
+        if (stripped.startsWith(":")) return false
+        val firstHextet = stripped.substringBefore(":")
+        if (firstHextet.length !in 1..4) return false
         val value = firstHextet.toIntOrNull(16) ?: return false
         if (value in 0xFC00..0xFDFF) return true
         if (value in 0xFE80..0xFEBF) return true

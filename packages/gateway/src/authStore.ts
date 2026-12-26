@@ -51,15 +51,19 @@ export type UpdateDeviceResult =
   | { ok: false; status: 404; error: string }
   | { ok: false; status: 409; error: string };
 
+export type DeviceAdminMutationOptions = {
+  allowLastAdmin?: boolean;
+};
+
 export type AuthStore = {
   resolveBearer(authorization: string | undefined, masterToken: string): ResolveAuthResult;
   touchLastSeen(deviceId: string, nowMs: number): void;
   getHmacSecret(): Buffer;
   createLectorDevice(name: string, createdAtIso: string): CreateDeviceResult;
   listDevices(): PublicDevice[];
-  revokeDevice(id: string, revokedAtIso: string): RevokeDeviceResult;
-  updateDevice(id: string, patch: DevicePatch): UpdateDeviceResult;
-  isDeviceActive(deviceId: string): boolean;
+  revokeDevice(id: string, revokedAtIso: string, opts?: DeviceAdminMutationOptions): RevokeDeviceResult;
+  updateDevice(id: string, patch: DevicePatch, opts?: DeviceAdminMutationOptions): UpdateDeviceResult;
+  activeDeviceRole(deviceId: string): DeviceRole | null;
   close(): void;
 };
 
@@ -268,7 +272,7 @@ export function createAuthStore(opts: {
       }));
     },
 
-    revokeDevice(id, revokedAtIso) {
+    revokeDevice(id, revokedAtIso, opts) {
       if (id === "master") {
         return { ok: false, status: 400, error: "No se puede revocar el dispositivo maestro." };
       }
@@ -285,7 +289,7 @@ export function createAuthStore(opts: {
           db.exec("COMMIT");
           return { ok: true, status: 200 };
         }
-        if (current.role === "admin" && countActiveAdmins() <= 1) {
+        if (!opts?.allowLastAdmin && current.role === "admin" && countActiveAdmins() <= 1) {
           db.exec("ROLLBACK");
           return {
             ok: false,
@@ -303,7 +307,7 @@ export function createAuthStore(opts: {
       }
     },
 
-    updateDevice(id, patch) {
+    updateDevice(id, patch, opts) {
       if (id === "master") {
         return { ok: false, status: 400, error: "No se puede editar el dispositivo maestro." };
       }
@@ -319,7 +323,7 @@ export function createAuthStore(opts: {
           db.exec("ROLLBACK");
           return { ok: false, status: 404, error: "No existe ese dispositivo." };
         }
-        if (current.role === "admin" && patch.role === "lector" && countActiveAdmins() <= 1) {
+        if (!opts?.allowLastAdmin && current.role === "admin" && patch.role === "lector" && countActiveAdmins() <= 1) {
           db.exec("ROLLBACK");
           return {
             ok: false,
@@ -350,12 +354,12 @@ export function createAuthStore(opts: {
       }
     },
 
-    isDeviceActive(deviceId) {
-      if (deviceId === "master") return true;
+    activeDeviceRole(deviceId) {
+      if (deviceId === "master") return "admin";
       const row = db
-        .prepare("SELECT revoked_at FROM devices WHERE id = ? LIMIT 1")
-        .get(deviceId) as { revoked_at: string | null } | undefined;
-      return Boolean(row && !row.revoked_at);
+        .prepare("SELECT role FROM devices WHERE id = ? AND revoked_at IS NULL LIMIT 1")
+        .get(deviceId) as { role: DeviceRole } | undefined;
+      return row?.role ?? null;
     },
 
     close() {

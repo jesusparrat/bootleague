@@ -1,11 +1,13 @@
 package es.bootleague.tv.update
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import es.bootleague.tv.BuildConfig
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
@@ -19,6 +21,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -45,17 +48,25 @@ class OtaUpdateRepository(
     fun installedVersionName(): String = BuildConfig.VERSION_NAME
 
     suspend fun fetchRemoteLatest(): OtaLatest = withContext(Dispatchers.IO) {
-        val apiUrl = HttpsUrls.requireHttps(RELEASES_API, "API de GitHub")
-        val releasesBody = httpGetBody(apiUrl)
-        val releases = UpdateJson.parseReleases(releasesBody)
+        val apiUrl = HttpsUrls.requireHttps(RELEASES_API, "La dirección de actualizaciones")
+        val releasesBody = httpGetBody(apiUrl, isDownload = false)
+        val releases = try {
+            UpdateJson.parseReleases(releasesBody)
+        } catch (_: SerializationException) {
+            throw UpdateException("No se pudo leer la lista de actualizaciones. Prueba más tarde.")
+        }
         val release = ReleaseSelection.pickNewestAndroidTvRelease(releases)
-            ?: throw UpdateException("No hay ninguna release de Android TV publicada.")
+            ?: throw UpdateException("No hay ninguna actualización publicada todavía.")
         val jsonUrl = ReleaseSelection.findLatestJsonUrl(release)
-            ?: throw UpdateException("La release no incluye latest.json.")
-        val safeJsonUrl = HttpsUrls.requireHttps(jsonUrl, "latest.json")
-        val latestBody = httpGetBody(safeJsonUrl)
-        val latest = UpdateJson.parseLatest(latestBody)
-        HttpsUrls.requireHttps(latest.apkUrl, "apkUrl")
+            ?: throw UpdateException("La actualización publicada está incompleta. Prueba más tarde.")
+        val safeJsonUrl = HttpsUrls.requireHttps(jsonUrl, "La dirección de actualizaciones")
+        val latestBody = httpGetBody(safeJsonUrl, isDownload = false)
+        val latest = try {
+            UpdateJson.parseLatest(latestBody)
+        } catch (_: SerializationException) {
+            throw UpdateException("Los datos de la actualización no son válidos. Prueba más tarde.")
+        }
+        HttpsUrls.requireHttps(latest.apkUrl, "La dirección de descarga")
         latest
     }
 
@@ -71,10 +82,10 @@ class OtaUpdateRepository(
         remote: OtaLatest,
         onProgress: (received: Long, total: Long?) -> Unit,
     ): File = withContext(Dispatchers.IO) {
-        val apkUrl = HttpsUrls.requireHttps(remote.apkUrl, "apkUrl")
+        val apkUrl = HttpsUrls.requireHttps(remote.apkUrl, "La dirección de descarga")
         val expectedSha = remote.sha256.trim().lowercase()
         if (expectedSha.length != 64 || !expectedSha.all { it in '0'..'9' || it in 'a'..'f' }) {
-            throw UpdateException("SHA-256 de la release no es válido.")
+            throw UpdateException("La información de seguridad de la actualización no es válida.")
         }
         cleanupStaleDownloads()
         val part = File(updateDir, "bootleague-tv-${remote.versionName}.apk.part")
@@ -85,14 +96,15 @@ class OtaUpdateRepository(
             val request = Request.Builder().url(apkUrl).build()
             executeCancellable(request) { response ->
                 if (!response.isSuccessful) {
-                    throw UpdateException("No se pudo descargar el APK (${response.code}).")
+                    throw UpdateException(mapHttpError(response.code, isDownload = true))
                 }
-                val body = response.body ?: throw UpdateException("Respuesta de descarga vacía.")
+                val body = response.body
+                    ?: throw UpdateException("La descarga ha llegado vacía. Prueba de nuevo.")
                 val total = body.contentLength().takeIf { it > 0 }
                 if (total != null) {
                     DownloadByteGuard.ensureContentLength(total, MAX_APK_BYTES)
                 }
-                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                val digest = MessageDigest.getInstance("SHA-256")
                 var received = 0L
                 body.byteStream().use { input ->
                     part.outputStream().use { output ->
@@ -103,7 +115,7 @@ class OtaUpdateRepository(
                                 input.read(buffer)
                             } catch (io: IOException) {
                                 coroutineContext.ensureActive()
-                                throw io
+                                throw UpdateException(mapNetworkError(isDownload = true))
                             }
                             if (read < 0) break
                             received = DownloadByteGuard.addReceived(received, read, MAX_APK_BYTES)
@@ -115,13 +127,21 @@ class OtaUpdateRepository(
                 }
                 val computed = digest.digest().joinToString("") { b -> "%02x".format(b) }
                 if (!Sha256Verify.matchesExpected(computed, expectedSha)) {
-                    throw UpdateException("La verificación SHA-256 no coincide.")
+                    throw UpdateException("La verificación de seguridad ha fallado. Vuelve a intentar la descarga.")
                 }
             }
             downloadCompleted = true
         } catch (e: CancellationException) {
             part.delete()
             throw e
+        } catch (e: UpdateException) {
+            part.delete()
+            coroutineContext.ensureActive()
+            throw e
+        } catch (e: IOException) {
+            part.delete()
+            coroutineContext.ensureActive()
+            throw UpdateException(mapNetworkError(isDownload = true))
         } catch (e: Exception) {
             part.delete()
             coroutineContext.ensureActive()
@@ -142,9 +162,8 @@ class OtaUpdateRepository(
 
     fun cleanupStaleCache() {
         cleanupStaleDownloads()
-        val keepVersion = installedVersionName()
         updateDir.listFiles()?.forEach { file ->
-            if (file.isFile && file.name.endsWith(".apk") && !file.name.contains(keepVersion)) {
+            if (file.isFile && file.name.endsWith(".apk")) {
                 file.delete()
             }
         }
@@ -155,19 +174,9 @@ class OtaUpdateRepository(
     }
 
     private fun verifyArchive(apkFile: File, expectedVersionCode: Int) {
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            PackageManager.PackageInfoFlags.of(0)
-        } else {
-            null
-        }
-        @Suppress("DEPRECATION")
-        val archiveInfo = if (flags != null) {
-            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
-        } else {
-            context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
-        } ?: run {
+        val archiveInfo = readArchivePackageInfo(apkFile) ?: run {
             apkFile.delete()
-            throw UpdateException("El APK descargado no es un paquete válido.")
+            throw UpdateException("El archivo descargado está dañado o no es válido.")
         }
         archiveInfo.applicationInfo?.apply {
             sourceDir = apkFile.absolutePath
@@ -175,7 +184,7 @@ class OtaUpdateRepository(
         }
         if (archiveInfo.packageName != ReleaseSelection.BOOTLEAGUE_TV_PACKAGE) {
             apkFile.delete()
-            throw UpdateException("El paquete no coincide con BootLeague TV.")
+            throw UpdateException("El archivo descargado no corresponde a BootLeague TV.")
         }
         val archiveVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             archiveInfo.longVersionCode
@@ -185,22 +194,93 @@ class OtaUpdateRepository(
         }
         if (archiveVersion != expectedVersionCode.toLong()) {
             apkFile.delete()
-            throw UpdateException("La versión del APK no coincide con la release.")
+            throw UpdateException("La versión descargada no coincide con la esperada.")
+        }
+        val installedInfo = readInstalledPackageInfo()
+        val installedSigners = extractSignerInfo(installedInfo)
+        val archiveSigners = extractSignerInfo(archiveInfo)
+        val multipleSigners = installedSigners.hasMultipleSigners || archiveSigners.hasMultipleSigners
+        if (!signingFingerprintsMatch(installedSigners.fingerprints, archiveSigners.fingerprints, multipleSigners)) {
+            apkFile.delete()
+            throw UpdateException("La firma de la actualización no coincide con la aplicación instalada.")
         }
     }
 
-    private suspend fun httpGetBody(url: String): String {
+    private fun readArchivePackageInfo(apkFile: File): PackageInfo? {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                val flags = PackageManager.PackageInfoFlags.of(SIGNING_FLAGS_P_PLUS.toLong())
+                context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    SIGNING_FLAGS_P_PLUS,
+                )
+            }
+            else -> {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.GET_SIGNATURES,
+                )
+            }
+        }
+    }
+
+    private fun readInstalledPackageInfo(): PackageInfo? {
+        return runCatching {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                    val flags = PackageManager.PackageInfoFlags.of(SIGNING_FLAGS_P_PLUS.toLong())
+                    context.packageManager.getPackageInfo(context.packageName, flags)
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(
+                        context.packageName,
+                        SIGNING_FLAGS_P_PLUS,
+                    )
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(
+                        context.packageName,
+                        PackageManager.GET_SIGNATURES,
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    internal data class SignerInfo(
+        val fingerprints: Set<String>,
+        val hasMultipleSigners: Boolean,
+    )
+
+    private suspend fun httpGetBody(url: String, isDownload: Boolean): String {
         val request = Request.Builder().url(url).build()
-        return executeCancellable(request) { response ->
-            if (!response.isSuccessful) {
-                throw UpdateException("Error al consultar $url (${response.code}).")
+        return try {
+            executeCancellable(request) { response ->
+                if (!response.isSuccessful) {
+                    throw UpdateException(mapHttpError(response.code, isDownload = isDownload))
+                }
+                try {
+                    response.body?.string()
+                        ?: throw UpdateException("El servidor de actualizaciones no devolvió datos.")
+                } catch (io: IOException) {
+                    coroutineContext.ensureActive()
+                    throw UpdateException(mapNetworkError(isDownload = isDownload))
+                }
             }
-            try {
-                response.body?.string() ?: throw UpdateException("Respuesta vacía.")
-            } catch (io: IOException) {
-                coroutineContext.ensureActive()
-                throw io
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UpdateException) {
+            throw e
+        } catch (_: IOException) {
+            coroutineContext.ensureActive()
+            throw UpdateException(mapNetworkError(isDownload = isDownload))
         }
     }
 
@@ -265,6 +345,79 @@ class OtaUpdateRepository(
         const val RELEASES_API =
             "https://api.github.com/repos/jesusparrat/bootleague/releases?per_page=100"
         const val MAX_APK_BYTES: Long = 100L * 1024 * 1024
+
+        @Suppress("DEPRECATION")
+        internal const val SIGNING_FLAGS_P_PLUS: Int =
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+
+        internal fun extractSignerInfo(info: PackageInfo?): SignerInfo {
+            if (info == null) return SignerInfo(emptySet(), false)
+            var rawBytes: List<ByteArray> = emptyList()
+            var multiple = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val signingInfo = info.signingInfo
+                if (signingInfo != null) {
+                    multiple = signingInfo.hasMultipleSigners()
+                    val signatures = if (multiple) {
+                        signingInfo.apkContentsSigners
+                    } else {
+                        signingInfo.signingCertificateHistory
+                    }
+                    rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
+                }
+            }
+            if (rawBytes.isEmpty()) {
+                // Fallback seguro en API < 28 y en Android 9/10 (Fire OS 7/8) cuando signingInfo llega null.
+                @Suppress("DEPRECATION")
+                val signatures = info.signatures
+                multiple = (signatures?.size ?: 0) > 1
+                rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val fingerprints = rawBytes.map { bytes ->
+                digest.reset()
+                digest.digest(bytes).joinToString("") { b -> "%02x".format(b) }
+            }.toSet()
+            return SignerInfo(fingerprints = fingerprints, hasMultipleSigners = multiple)
+        }
+
+        internal fun mapHttpError(statusCode: Int, isDownload: Boolean): String {
+            return when (statusCode) {
+                403, 429 -> "Demasiadas comprobaciones ahora mismo. Prueba en unos minutos."
+                404 -> if (isDownload) {
+                    "El archivo de actualización no está disponible ahora mismo."
+                } else {
+                    "No hay ninguna actualización disponible ahora mismo."
+                }
+                in 500..599 -> "El servidor de actualizaciones no responde ahora mismo. Prueba en unos minutos."
+                else -> if (isDownload) {
+                    "No se pudo descargar la actualización. Prueba de nuevo más tarde."
+                } else {
+                    "No se pudo comprobar si hay actualizaciones. Prueba de nuevo más tarde."
+                }
+            }
+        }
+
+        internal fun mapNetworkError(isDownload: Boolean): String {
+            return if (isDownload) {
+                "No se pudo completar la descarga. Comprueba la conexión a internet."
+            } else {
+                "No se pudo comprobar si hay actualizaciones. Comprueba la conexión a internet."
+            }
+        }
+
+        internal fun signingFingerprintsMatch(
+            installed: Set<String>,
+            archive: Set<String>,
+            multipleSigners: Boolean = false,
+        ): Boolean {
+            if (installed.isEmpty() || archive.isEmpty()) return false
+            return if (multipleSigners) {
+                installed == archive
+            } else {
+                installed.intersect(archive).isNotEmpty()
+            }
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)

@@ -22,7 +22,7 @@ object SourceOrdering {
         channelId: String,
         failedIds: Set<String> = emptySet(),
     ): List<Source> {
-        val channelSources = catalogSources.filter { it.channelId == channelId }
+        val channelSources = catalogSources.filter { it.channelId == channelId && it.isPlayable() }
         return sortSourcesForPlayback(channelSources, failedIds)
     }
 

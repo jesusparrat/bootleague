@@ -2,6 +2,7 @@ package es.bootleague.tv.domain
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -10,6 +11,7 @@ data class MadridServiceDayInfo(
     val serviceDay: String,
     val isMadrugada: Boolean,
     val sortMinutes: Int,
+    val epochMillis: Long? = null,
 )
 
 data class ServiceDayItem(
@@ -36,6 +38,10 @@ object MadridServiceDay {
     private val HEADER_FORMATTER: DateTimeFormatter =
         DateTimeFormatter.ofPattern("EEEE d MMM", ES_LOCALE)
 
+    fun parseInstant(raw: String): Instant? {
+        return runCatching { OffsetDateTime.parse(raw.trim()).toInstant() }.getOrNull()
+    }
+
     fun serviceDayInfo(event: AgendaEvent): MadridServiceDayInfo {
         if (!event.timeKnown) {
             val match = DATE_PREFIX_REGEX.find(event.startsAt.trim())
@@ -46,13 +52,15 @@ object MadridServiceDay {
                 serviceDay = parsedDate?.toString() ?: SIN_FECHA,
                 isMadrugada = false,
                 sortMinutes = -1,
+                epochMillis = null,
             )
         }
-        val instant = runCatching { Instant.parse(event.startsAt.trim()) }.getOrNull()
+        val instant = parseInstant(event.startsAt)
             ?: return MadridServiceDayInfo(
                 serviceDay = SIN_FECHA,
                 isMadrugada = false,
                 sortMinutes = -1,
+                epochMillis = null,
             )
         val zdt = instant.atZone(MADRID)
         val localDate = zdt.toLocalDate()
@@ -69,6 +77,7 @@ object MadridServiceDay {
             serviceDay = serviceDayDate.toString(),
             isMadrugada = isMadrugada,
             sortMinutes = sortMinutes,
+            epochMillis = instant.toEpochMilli(),
         )
     }
 
@@ -89,7 +98,10 @@ object MadridServiceDay {
                 if (date == today.minusDays(1)) return "Ayer"
             }
         }
-        return HEADER_FORMATTER.format(date).trimEnd('.')
+        val formatted = HEADER_FORMATTER.format(date).trimEnd('.')
+        return formatted.replaceFirstChar { ch ->
+            if (ch.isLowerCase()) ch.titlecase(ES_LOCALE) else ch.toString()
+        }
     }
 
     fun groupEvents(
@@ -115,7 +127,20 @@ object MadridServiceDay {
             },
         )
         return sortedKeys.map { key ->
-            val items = buckets[key].orEmpty().sortedBy { it.info.sortMinutes }
+            // Alineado con Web: eventos con hora conocida ordenados por instante real
+            // (respeta el cambio de hora de octubre), seguidos por los eventos sin hora.
+            val items = buckets[key].orEmpty().sortedWith(
+                Comparator { a, b ->
+                    val aEpoch = a.info.epochMillis
+                    val bEpoch = b.info.epochMillis
+                    when {
+                        aEpoch != null && bEpoch != null -> aEpoch.compareTo(bEpoch)
+                        aEpoch != null -> -1
+                        bEpoch != null -> 1
+                        else -> 0
+                    }
+                },
+            )
             ServiceDayGroup(
                 serviceDay = key,
                 label = formatDayHeader(key, todayServiceDay = today),

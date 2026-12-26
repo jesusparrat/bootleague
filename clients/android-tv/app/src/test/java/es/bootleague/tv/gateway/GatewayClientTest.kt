@@ -177,4 +177,68 @@ class GatewayClientTest {
         }
         server.shutdown()
     }
+
+    @Test
+    fun parseaCatalogoConFuenteHlsSinAcestreamId() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "version": 1,
+                      "channels": [
+                        {"id": "ch-tdt", "name": "La 1 TDT", "group": "TDT"}
+                      ],
+                      "sources": [
+                        {
+                          "id": "src-hls",
+                          "channelId": "ch-tdt",
+                          "kind": "hls",
+                          "url": "https://stream.ejemplo.test/la1/index.m3u8",
+                          "quality": "FHD"
+                        },
+                        {
+                          "id": "src-empty",
+                          "channelId": "ch-tdt",
+                          "kind": "hls"
+                        }
+                      ],
+                      "events": []
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.start()
+        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "secreto")
+        val catalog = client.getCatalog()
+        assertEquals(2, catalog.sources.size)
+        val hls = catalog.sources.first { it.id == "src-hls" }
+        val empty = catalog.sources.first { it.id == "src-empty" }
+        assertEquals(null, hls.acestreamId)
+        assertTrue(hls.isDirectHls())
+        assertTrue(hls.isPlayable())
+        assertEquals(false, empty.isPlayable())
+        server.shutdown()
+    }
+
+    @Test
+    fun redeemPairingEnviaNombreDeDispositivo() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"token":"tok-tv"}"""),
+        )
+        server.start()
+        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
+        val token = client.redeemPairingCode("654321", deviceName = "Google Chromecast")
+        assertEquals("tok-tv", token)
+        val req = server.takeRequest()
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("\"code\":\"654321\""))
+        assertTrue(body.contains("\"name\":\"Google Chromecast\""))
+        server.shutdown()
+    }
 }

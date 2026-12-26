@@ -27,4 +27,19 @@ describe("invariantes UX 8B-2", () => {
     assert.match(stylesCss, /env\(safe-area-inset-bottom/);
     assert.match(stylesCss, /html\.modal-open/);
   });
+
+  it("invariantes Ola 9.1: fullscreen-exit oculto con controles, iOS PWA, móvil 16px y sticky 61px", () => {
+    const manifest = readFileSync(resolve(webRoot, "public/manifest.webmanifest"), "utf8");
+    assert.match(stylesCss, /\.frame\[data-controls-visible="false"\]\s+\.fullscreen-exit\s*\{[\s\S]*?opacity:\s*0;[\s\S]*?pointer-events:\s*none;/);
+    assert.match(stylesCss, /\.frame\[data-controls-visible="false"\]\s+\.fullscreen-exit:focus-visible/);
+    assert.match(stylesCss, /:-webkit-full-screen/);
+    assert.match(stylesCss, /@media \(max-width: 960px\)\s*\{[\s\S]*?font-size:\s*16px;/);
+    assert.match(stylesCss, /top:\s*calc\(61px \+ env\(safe-area-inset-top, 0px\)\);/);
+    assert.match(stylesCss, /overflow-y:\s*visible;/);
+    assert.match(stylesCss, /overscroll-behavior:\s*contain;/);
+    assert.match(indexHtml, /name="apple-mobile-web-app-status-bar-style"/);
+    assert.match(indexHtml, /name="apple-mobile-web-app-title"/);
+    assert.match(manifest, /"background_color":\s*"#061310"/);
+    assert.match(manifest, /"theme_color":\s*"#061310"/);
+  });
 });

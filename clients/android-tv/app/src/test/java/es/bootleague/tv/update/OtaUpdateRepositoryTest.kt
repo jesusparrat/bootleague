@@ -124,6 +124,108 @@ class OtaUpdateRepositoryTest {
         assertTrue(job.isCancelled)
     }
 
+    @Test
+    fun mapHttpError_traduce403Y429ALenguajeClaroSinUrls() {
+        val expectedRateLimit = "Demasiadas comprobaciones ahora mismo. Prueba en unos minutos."
+        org.junit.Assert.assertEquals(expectedRateLimit, OtaUpdateRepository.mapHttpError(403, isDownload = false))
+        org.junit.Assert.assertEquals(expectedRateLimit, OtaUpdateRepository.mapHttpError(429, isDownload = true))
+
+        for (code in listOf(403, 404, 429, 500, 502, 503, 418)) {
+            for (download in listOf(false, true)) {
+                val msg = OtaUpdateRepository.mapHttpError(code, isDownload = download)
+                assertFalse("No debe contener URLs: $msg", msg.contains("http://") || msg.contains("https://"))
+                assertFalse("No debe contener código HTTP crudo: $msg", msg.contains("HTTP $code"))
+                assertTrue(msg.isNotBlank())
+            }
+        }
+    }
+
+    @Test
+    fun signingFingerprintsMatch_rechazaFirmasDistintasOVacias() {
+        assertTrue(OtaUpdateRepository.signingFingerprintsMatch(setOf("aa"), setOf("aa")))
+        assertFalse(OtaUpdateRepository.signingFingerprintsMatch(setOf("aa"), setOf("bb")))
+        assertFalse(OtaUpdateRepository.signingFingerprintsMatch(emptySet(), setOf("aa")))
+        assertFalse(OtaUpdateRepository.signingFingerprintsMatch(setOf("aa"), emptySet()))
+        assertTrue(
+            OtaUpdateRepository.signingFingerprintsMatch(
+                setOf("aa", "bb"),
+                setOf("bb", "aa"),
+                multipleSigners = true,
+            ),
+        )
+        assertFalse(
+            OtaUpdateRepository.signingFingerprintsMatch(
+                setOf("aa", "bb"),
+                setOf("aa"),
+                multipleSigners = true,
+            ),
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun extractSignerInfo_fallbackASignaturesCuandoSigningInfoEsNullEnApi28Plus() {
+        val flags = OtaUpdateRepository.SIGNING_FLAGS_P_PLUS
+        assertTrue((flags and android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES) != 0)
+        assertTrue((flags and android.content.pm.PackageManager.GET_SIGNATURES) != 0)
+
+        val certA = android.content.pm.Signature(byteArrayOf(0x30, 0x82.toByte(), 0x01, 0x0A))
+        val certB = android.content.pm.Signature(byteArrayOf(0x30, 0x82.toByte(), 0x02, 0x0B))
+
+        val installedPkg = android.content.pm.PackageInfo().apply {
+            signingInfo = null
+            signatures = arrayOf(certA)
+        }
+        val matchingArchivePkg = android.content.pm.PackageInfo().apply {
+            signingInfo = null
+            signatures = arrayOf(certA)
+        }
+        val otherArchivePkg = android.content.pm.PackageInfo().apply {
+            signingInfo = null
+            signatures = arrayOf(certB)
+        }
+        val multiArchivePkg = android.content.pm.PackageInfo().apply {
+            signingInfo = null
+            signatures = arrayOf(certA, certB)
+        }
+
+        val installed = OtaUpdateRepository.extractSignerInfo(installedPkg)
+        val matching = OtaUpdateRepository.extractSignerInfo(matchingArchivePkg)
+        val other = OtaUpdateRepository.extractSignerInfo(otherArchivePkg)
+        val multi = OtaUpdateRepository.extractSignerInfo(multiArchivePkg)
+
+        assertFalse(installed.hasMultipleSigners)
+        assertTrue(installed.fingerprints.size == 1)
+        assertTrue(OtaUpdateRepository.signingFingerprintsMatch(installed.fingerprints, matching.fingerprints))
+        assertFalse(OtaUpdateRepository.signingFingerprintsMatch(installed.fingerprints, other.fingerprints))
+
+        assertTrue(multi.hasMultipleSigners)
+        assertTrue(multi.fingerprints.size == 2)
+        assertFalse(
+            OtaUpdateRepository.signingFingerprintsMatch(
+                installed.fingerprints,
+                multi.fingerprints,
+                multipleSigners = multi.hasMultipleSigners,
+            ),
+        )
+    }
+
+    @Test
+    fun cleanupStaleCache_eliminaApksYPartsAntiguos() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+        val oldApk = File(updatesDir, "bootleague-tv-0.1.0.apk").apply { writeText("old-apk") }
+        val oldPart = File(updatesDir, "bootleague-tv-0.2.0.apk.part").apply { writeText("partial") }
+        assertTrue(oldApk.exists())
+        assertTrue(oldPart.exists())
+
+        val repo = OtaUpdateRepository(app, OkHttpClient())
+        repo.cleanupStaleCache()
+
+        assertFalse("El APK obsoleto debe eliminarse", oldApk.exists())
+        assertFalse("El .part obsoleto debe eliminarse", oldPart.exists())
+    }
+
     private suspend fun awaitJobFinished(job: Job) {
         withTimeout(5_000) {
             job.join()

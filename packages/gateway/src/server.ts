@@ -191,8 +191,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   function maybeRenewHlsCookie(req: IncomingMessage, res: ServerResponse, deviceId: string): void {
     const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
     if (!hlsCookies.shouldRenew(cookieHeader, config.clock.now(), config.hlsCookieTtlSec)) return;
-    const renewId = hlsCookies.readDeviceId(cookieHeader) ?? deviceId;
-    res.setHeader("set-cookie", issueHlsCookie(req, renewId));
+    res.setHeader("set-cookie", issueHlsCookie(req, deviceId));
   }
 
   function rejectHlsAuth(req: IncomingMessage, res: ServerResponse): void {
@@ -206,17 +205,19 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return false;
   }
 
-  function roleForDevice(deviceId: string): AuthContext["role"] {
-    if (deviceId === "master") return "admin";
-    const device = authStore.listDevices().find((item) => item.id === deviceId);
-    return device?.role ?? "lector";
-  }
-
   function consumeSessionOpen(deviceId: string): { ok: true } | { ok: false; retryAfterSec: number } {
     const now = config.clock.now();
     const windowMs = config.sessionOpenRateWindowMs;
     const limit = config.sessionOpenRateLimit;
-    const hits = (sessionOpenHits.get(deviceId) ?? []).filter((at) => now - at < windowMs);
+    for (const [id, timestamps] of sessionOpenHits) {
+      const fresh = timestamps.filter((at) => now - at < windowMs);
+      if (fresh.length === 0) {
+        sessionOpenHits.delete(id);
+      } else if (fresh.length !== timestamps.length) {
+        sessionOpenHits.set(id, fresh);
+      }
+    }
+    const hits = sessionOpenHits.get(deviceId) ?? [];
     if (hits.length >= limit) {
       const oldest = hits[0] ?? now;
       sessionOpenHits.set(deviceId, hits);
@@ -251,7 +252,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     security(res);
-    const url = new URL(req.url ?? "/", "http://gateway.local");
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://gateway.local");
+    } catch {
+      sendJson(res, 400, { error: "URL no válida." });
+      return;
+    }
     if (queryCarriesToken(url)) {
       sendJson(res, 400, { error: TOKEN_IN_QUERY });
       return;
@@ -306,13 +313,14 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         authStore.touchLastSeen(ctx.deviceId, config.clock.now());
       } else if (isHlsReadRequest(req.method, url.pathname)) {
         const verified = hlsCookies.verify(cookieHeader, config.clock.now());
-        if (!verified.ok || !authStore.isDeviceActive(verified.deviceId)) {
+        const activeRole = verified.ok ? authStore.activeDeviceRole(verified.deviceId) : null;
+        if (!verified.ok || !activeRole) {
           rejectHlsAuth(req, res);
           return;
         }
         ctx = {
           deviceId: verified.deviceId,
-          role: roleForDevice(verified.deviceId),
+          role: activeRole,
           isMaster: verified.deviceId === "master",
         };
       } else {
@@ -381,7 +389,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const patch = parseDevicePatch(body);
-      const result = authStore.updateDevice(deviceMatch[1], patch);
+      const result = authStore.updateDevice(deviceMatch[1], patch, { allowLastAdmin: ctx.isMaster });
       if (!result.ok) {
         sendJson(res, result.status, { error: result.error });
         return true;
@@ -391,7 +399,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (req.method === "DELETE" && deviceMatch?.[1]) {
       if (!requireAdmin(ctx, res)) return true;
-      const result = authStore.revokeDevice(deviceMatch[1], new Date(config.clock.now()).toISOString());
+      const result = authStore.revokeDevice(
+        deviceMatch[1],
+        new Date(config.clock.now()).toISOString(),
+        { allowLastAdmin: ctx.isMaster },
+      );
       if (!result.ok) {
         sendJson(res, result.status, { error: result.error });
         return true;

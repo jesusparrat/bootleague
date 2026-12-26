@@ -299,4 +299,35 @@ class AppViewModelTest {
             Dispatchers.setMain(UnconfinedTestDispatcher())
         }
     }
+
+    @Test
+    fun pickNextAlternativeSource_evitaPingPongCuandoFuentesYaFallaron() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        val ch = es.bootleague.tv.domain.Channel(id = "ch-1", name = "Canal 1", group = "Deportes")
+        val s1 = es.bootleague.tv.domain.Source(
+            id = "s-1",
+            channelId = "ch-1",
+            acestreamId = "0123456789abcdef0123456789abcdef01234567",
+            priority = 1,
+        )
+        val s2 = es.bootleague.tv.domain.Source(
+            id = "s-2",
+            channelId = "ch-1",
+            acestreamId = "abcdef0123456789abcdef0123456789abcdef01",
+            priority = 2,
+        )
+        val activeOnS1 = ActivePlayback(channel = ch, source = s1, sources = listOf(s1, s2))
+        val activeOnS2 = ActivePlayback(channel = ch, source = s2, sources = listOf(s1, s2))
+
+        vm.playerRound.reset(manual = false)
+        vm.markAttempt(s1.id)
+        vm.playerRound.failedSourceIds.add(s1.id)
+        assertEquals(s2.id, vm.pickNextAlternativeSource(activeOnS1)?.id)
+
+        // Tras fallar s2 también, no debe volver a s1 (sin ping-pong).
+        vm.markAttempt(s2.id)
+        vm.playerRound.failedSourceIds.add(s2.id)
+        assertNull(vm.pickNextAlternativeSource(activeOnS2))
+    }
 }

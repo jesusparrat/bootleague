@@ -49,6 +49,10 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
   }
   bar.hidden = false;
   syncHorizontalScrollVisibility(bar, false);
+  const activeEl = document.activeElement;
+  const focusedSection = activeEl instanceof HTMLButtonElement && bar.contains(activeEl)
+    ? activeEl.dataset.section ?? null
+    : null;
   bar.replaceChildren();
   const options: { id: SectionFilter; label: string; count: number }[] = [
     { id: "all", label: "Todo", count: state.catalog.channels.length },
@@ -61,6 +65,7 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "section-tab";
+    btn.dataset.section = option.id;
     btn.setAttribute("aria-pressed", state.section === option.id ? "true" : "false");
     btn.textContent = `${option.label} ${option.count}`;
     btn.addEventListener("click", () => {
@@ -69,6 +74,11 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
       renderList(state, actions);
     });
     bar.append(btn);
+  }
+  if (focusedSection) {
+    const match = Array.from(bar.querySelectorAll<HTMLButtonElement>("button"))
+      .find((btn) => btn.dataset.section === focusedSection);
+    match?.focus();
   }
   attachHorizontalScrollControls(bar, "secciones");
 }
@@ -92,8 +102,13 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
   renderSectionBar(state, actions);
 
+  const activeGroupEl = document.activeElement;
+  const focusedGroup = activeGroupEl instanceof HTMLButtonElement && dom.groups.contains(activeGroupEl)
+    ? activeGroupEl.dataset.group ?? null
+    : null;
   dom.groups.replaceChildren();
   const all = chip("Todos", scopedChannels.length, state.group === "Todos");
+  all.dataset.group = "Todos";
   all.addEventListener("click", () => {
     state.group = "Todos";
     renderList(state, actions);
@@ -101,11 +116,17 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   dom.groups.append(all);
   for (const item of names) {
     const button = chip(item.name, item.count, state.group === item.name);
+    button.dataset.group = item.name;
     button.addEventListener("click", () => {
       state.group = item.name;
       renderList(state, actions);
     });
     dom.groups.append(button);
+  }
+  if (focusedGroup) {
+    const match = Array.from(dom.groups.querySelectorAll<HTMLButtonElement>("button"))
+      .find((btn) => btn.dataset.group === focusedGroup);
+    match?.focus();
   }
   attachHorizontalScrollControls(dom.groups, "grupos");
 
@@ -113,7 +134,9 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   const nothing = state.catalog.channels.length === 0;
   dom.empty.hidden = visible.length > 0;
   dom.empty.textContent = nothing
-    ? "No hay canales en este aparato. Ábrelos desde Ajustes."
+    ? (canManageCatalog(state.sessionRole)
+      ? "No hay canales todavía. Añádelos desde Ajustes."
+      : "Todavía no hay canales disponibles.")
     : "Ningún canal coincide con la búsqueda.";
   if (state.catalogOpError) {
     dom.catalogError.hidden = false;

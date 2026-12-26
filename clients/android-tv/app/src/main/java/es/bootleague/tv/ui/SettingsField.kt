@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,33 +89,38 @@ fun SettingsField(
     onValueChange: (String) -> Unit,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardType: KeyboardType = KeyboardType.Text,
+    fieldFocusRequester: FocusRequester? = null,
 ) {
     val palette = BootLeagueThemeTokens.palette
     val keyboardController = LocalSoftwareKeyboardController.current
-    val containerFocus = remember { FocusRequester() }
+    val internalContainerFocus = remember { FocusRequester() }
+    val containerFocus = fieldFocusRequester ?: internalContainerFocus
     val inputFocus = remember { FocusRequester() }
 
     var fieldState by remember { mutableStateOf(SettingsFieldState()) }
     var restoreFocusOnExit by remember { mutableStateOf(false) }
+    var hadEditFocus by remember(fieldState.editing) { mutableStateOf(false) }
 
-    fun exitEditing() {
+    fun exitEditing(restoreFocus: Boolean = true) {
         keyboardController?.hide()
         fieldState = SettingsFieldStateMachine.onExitEdit(fieldState)
-        restoreFocusOnExit = true
+        restoreFocusOnExit = restoreFocus
     }
 
     LaunchedEffect(fieldState.editing) {
         if (fieldState.editing) {
+            withFrameNanos { }
             runCatching { inputFocus.requestFocus() }
             keyboardController?.show()
         } else if (restoreFocusOnExit) {
             restoreFocusOnExit = false
+            withFrameNanos { }
             runCatching { containerFocus.requestFocus() }
         }
     }
 
     BackHandler(enabled = fieldState.editing) {
-        exitEditing()
+        exitEditing(restoreFocus = true)
     }
 
     val isPassword = visualTransformation is PasswordVisualTransformation
@@ -175,9 +180,16 @@ fun SettingsField(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(inputFocus)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    hadEditFocus = true
+                                } else if (hadEditFocus && fieldState.editing) {
+                                    exitEditing(restoreFocus = false)
+                                }
+                            }
                             .onKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyUp && event.key == Key.Back) {
-                                    exitEditing()
+                                    exitEditing(restoreFocus = true)
                                     true
                                 } else {
                                     false
@@ -192,7 +204,7 @@ fun SettingsField(
                             imeAction = ImeAction.Done,
                         ),
                         keyboardActions = KeyboardActions(
-                            onDone = { exitEditing() },
+                            onDone = { exitEditing(restoreFocus = true) },
                         ),
                     )
                 }
@@ -201,22 +213,12 @@ fun SettingsField(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(containerFocus)
-                        .onFocusChanged {
-                            fieldState = SettingsFieldStateMachine.onFocusChanged(fieldState, it.isFocused)
+                        .onFocusChanged { state ->
+                            fieldState = SettingsFieldStateMachine.onFocusChanged(
+                                fieldState,
+                                state.isFocused || state.hasFocus,
+                            )
                         }
-                        .onKeyEvent { event ->
-                            if (event.type == KeyEventType.KeyUp &&
-                                (event.key == Key.DirectionCenter ||
-                                    event.key == Key.Enter ||
-                                    event.key == Key.NumPadEnter)
-                            ) {
-                                fieldState = SettingsFieldStateMachine.onConfirm(fieldState)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        .focusable()
                         .clickable(
                             role = Role.Button,
                             interactionSource = remember { MutableInteractionSource() },

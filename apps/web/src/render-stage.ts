@@ -6,7 +6,7 @@ import { readLastChannel, resolveContinueTarget } from "./continue-watching.ts";
 import { getLastIncidentSince } from "./diagnostics.ts";
 import { isExplicitStageError, stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
-import { shouldShowOverlaySettings } from "./session-role.ts";
+import { canManageCatalog, shouldShowOverlaySettings } from "./session-role.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
 export type StageActions = {
@@ -37,6 +37,7 @@ function updateStagePeers(text: string | null): void {
 export function renderStage(state: AppState, actions: StageActions): void {
   const selection = activeSelection(state);
   const hasChannels = state.catalog.channels.length > 0;
+  const canManage = canManageCatalog(state.sessionRole);
   const telemetryLine = formatTelemetry(state.playerState.telemetry);
   const phase = selection ? state.playerState.phase : "idle";
   const isMidStreamRebuffer = Boolean(
@@ -64,14 +65,18 @@ export function renderStage(state: AppState, actions: StageActions): void {
   if (!selection) {
     dom.stageKicker.textContent = hasChannels ? "En espera" : "Sin canales";
     updateStagePeers(null);
-    dom.stageTitle.textContent = hasChannels ? "Elige un canal" : "Añade tus canales";
+    dom.stageTitle.textContent = hasChannels
+      ? "Elige un canal"
+      : (canManage ? "Añade tus canales" : "Sin canales");
     dom.stageStatus.textContent = "";
 
     dom.overlayKicker.textContent = hasChannels ? "En espera" : "Catálogo vacío";
     dom.overlayTitle.textContent = hasChannels ? "Elige un canal" : "No hay canales todavía";
     dom.overlayDetail.textContent = hasChannels
       ? "Selecciona un canal de la lista para abrir el directo."
-      : "Abre Ajustes para añadir un identificador o importar tu lista m3u.";
+      : (canManage
+        ? "Abre Ajustes para añadir un identificador o importar tu lista m3u."
+        : "Todavía no hay canales disponibles.");
     dom.overlayPlay.hidden = true;
     dom.overlaySettings.hidden = !shouldShowOverlaySettings(state.sessionRole, hasChannels);
     dom.overlayRetry.hidden = true;
@@ -95,12 +100,12 @@ export function renderStage(state: AppState, actions: StageActions): void {
   dom.overlayPlay.hidden = true;
 
   if (phase === "connecting") {
-    dom.stageKicker.textContent = "Buscando pares";
+    dom.stageKicker.textContent = "Conectando señal";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = `${sourceTag} · ${state.playerState.message || "Conectando"}`;
-    dom.overlayKicker.textContent = "Buscando pares";
+    dom.stageStatus.textContent = `${sourceTag} · ${state.playerState.message || "Conectando señal..."}`;
+    dom.overlayKicker.textContent = "Conectando señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "El motor está buscando pares.";
+    dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "Conectando señal...";
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "ready") {
@@ -125,8 +130,9 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.stageStatus.textContent = sourceTag;
     dom.overlayKicker.textContent = "En pausa";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = state.playerState.message || "Pulsa para reanudar la reproducción.";
-    dom.overlayPlay.hidden = false;
+    dom.overlayDetail.textContent = state.playerState.message || "Pulsa Reproducir para reanudar.";
+    // Cuando la barra propia está visible en pausa ya ofrece el botón Play/Pausa: evitamos duplicarlo.
+    dom.overlayPlay.hidden = !dom.playerControls.hidden;
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "buffering") {
@@ -137,10 +143,10 @@ export function renderStage(state: AppState, actions: StageActions): void {
       dom.overlayRetry.hidden = true;
       dom.overlayNextSource.hidden = !(state.playerState.rebufferStalled && sources.length > 1);
     } else {
-      dom.stageKicker.textContent = "Buscando pares";
+      dom.stageKicker.textContent = "Conectando señal";
       updateStagePeers(peersText);
       dom.stageStatus.textContent = sourceTag;
-      dom.overlayKicker.textContent = "Buscando pares";
+      dom.overlayKicker.textContent = "Conectando señal";
       dom.overlayTitle.textContent = channel.name;
       dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "Esperando datos del directo.";
       dom.overlayRetry.hidden = true;
@@ -185,6 +191,8 @@ export function renderStage(state: AppState, actions: StageActions): void {
 
 let sourcesSelectorBound = false;
 let sourcesPanelChannelId: string | null = null;
+let lastSourcesSignature: string | null = null;
+let latestStageActions: StageActions | null = null;
 
 function setSourcesPanelOpen(open: boolean): void {
   dom.sourcesPanel.hidden = !open;
@@ -222,6 +230,29 @@ function bindSourcesSelectorEvents(): void {
   });
 }
 
+function sourcesSignature(
+  selection: {
+    channel: { id: string };
+    source: { id: string };
+    sources: (Pick<Source, "id" | "quality" | "label" | "kind" | "origin"> & { health: SourceHealth })[];
+  },
+): string {
+  return JSON.stringify([
+    selection.channel.id,
+    selection.source.id,
+    selection.sources.map((s) => [
+      s.id,
+      s.label ?? "",
+      s.quality ?? "",
+      s.kind ?? "",
+      s.origin ?? "",
+      s.health.checks,
+      s.health.ok,
+      s.health.lastOkAt ?? "",
+    ]),
+  ]);
+}
+
 function renderSources(
   selection: {
     channel: { id: string };
@@ -231,9 +262,11 @@ function renderSources(
   actions: StageActions,
 ): void {
   bindSourcesSelectorEvents();
-  dom.sourcesContainer.replaceChildren();
+  latestStageActions = actions;
   if (!selection || selection.sources.length === 0) {
+    lastSourcesSignature = null;
     sourcesPanelChannelId = null;
+    dom.sourcesContainer.replaceChildren();
     setSourcesPanelOpen(false);
     dom.sourcesWrap.hidden = true;
     return;
@@ -245,6 +278,12 @@ function renderSources(
   }
 
   dom.sourcesWrap.hidden = false;
+  const nextSignature = sourcesSignature(selection);
+  if (nextSignature === lastSourcesSignature && dom.sourcesContainer.children.length > 0) {
+    return;
+  }
+  lastSourcesSignature = nextSignature;
+  dom.sourcesContainer.replaceChildren();
   const activeIndex = Math.max(
     0,
     selection.sources.findIndex((item) => item.id === selection.source.id),
@@ -320,7 +359,7 @@ function renderSources(
     button.addEventListener("click", () => {
       setSourcesPanelOpen(false);
       dom.sourcesToggle.focus();
-      actions.onPickSource(selection.channel.id, source.id);
+      latestStageActions?.onPickSource(selection.channel.id, source.id);
     });
     dom.sourcesContainer.append(button);
   });

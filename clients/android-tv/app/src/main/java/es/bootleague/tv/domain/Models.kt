@@ -32,12 +32,18 @@ data class SourceHealth(
 data class Source(
     val id: String,
     val channelId: String,
-    val acestreamId: String,
+    val acestreamId: String? = null,
+    val kind: String? = null,
+    val url: String? = null,
     val quality: String? = null,
     val label: String? = null,
     val priority: Int = 0,
     val health: SourceHealth = SourceHealth(),
-)
+) {
+    fun isDirectHls(): Boolean = kind == "hls" && !url.isNullOrBlank()
+
+    fun isPlayable(): Boolean = isDirectHls() || !acestreamId.isNullOrBlank()
+}
 
 @Serializable
 data class AgendaEvent(
@@ -94,6 +100,7 @@ data class OpenSessionRequest(
 @Serializable
 data class PairingRedeemRequest(
     val code: String,
+    val name: String? = null,
 )
 
 @Serializable

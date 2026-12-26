@@ -23,8 +23,7 @@ sealed class UpdateUiState {
         val apkUrl: String,
     ) : UpdateUiState()
     data class Downloading(val percent: Int?, val label: String) : UpdateUiState()
-    data object Verifying : UpdateUiState()
-    data class Ready(val apkFile: File) : UpdateUiState()
+    data class Ready(val apkFile: File, val notice: String? = null) : UpdateUiState()
     data class Error(val message: String, val canRetry: Boolean) : UpdateUiState()
 }
 
@@ -62,6 +61,15 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 
     fun reportError(message: String, canRetry: Boolean = true) {
         _state.value = UpdateUiState.Error(message, canRetry)
+    }
+
+    fun showInstallNotice(message: String) {
+        val current = _state.value
+        if (current is UpdateUiState.Ready) {
+            _state.value = current.copy(notice = message)
+        } else {
+            _state.value = UpdateUiState.Error(message, canRetry = true)
+        }
     }
 
     @VisibleForTesting
@@ -155,7 +163,6 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                         label = if (pct != null) "Descargando… $pct %" else "Descargando…",
                     )
                 }
-                _state.value = UpdateUiState.Verifying
                 _state.value = UpdateUiState.Ready(file)
             } catch (e: UpdateException) {
                 _state.value = UpdateUiState.Error(e.message ?: "Error en la descarga.", true)

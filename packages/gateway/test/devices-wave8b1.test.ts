@@ -193,14 +193,14 @@ describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
       fetch(`${base}/v1/devices/${adminA.id}`, {
         method: "PATCH",
         headers: {
-          authorization: `Bearer ${MASTER_TOKEN}`,
+          authorization: `Bearer ${adminA.token}`,
           "content-type": "application/json",
         },
         body: JSON.stringify({ role: "lector" }),
       }),
       fetch(`${base}/v1/devices/${adminB.id}`, {
         method: "DELETE",
-        headers: { authorization: `Bearer ${MASTER_TOKEN}` },
+        headers: { authorization: `Bearer ${adminB.token}` },
       }),
     ]);
 

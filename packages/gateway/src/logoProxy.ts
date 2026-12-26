@@ -10,7 +10,10 @@ export const LOGO_MAX_BYTES = 256 * 1024;
 export const LOGO_DEFAULT_TIMEOUT_MS = 5_000;
 export const LOGO_DEFAULT_RATE_LIMIT = 30;
 export const LOGO_DEFAULT_RATE_WINDOW_MS = 60_000;
-export const LOGO_DEFAULT_MAX_CONCURRENCY = 4;
+export const LOGO_DEFAULT_MAX_CONCURRENCY = 10;
+export const LOGO_DEFAULT_CACHE_MAX_ENTRIES = 128;
+export const LOGO_DEFAULT_CACHE_TTL_MS = 60 * 60 * 1000;
+export const LOGO_DEFAULT_MAX_REDIRECTS = 2;
 
 export type LogoMime = "image/png" | "image/jpeg" | "image/webp";
 
@@ -21,6 +24,9 @@ export type LogoProxyOptions = {
   rateLimit?: number;
   rateWindowMs?: number;
   maxConcurrency?: number;
+  cacheMaxEntries?: number;
+  cacheTtlMs?: number;
+  maxRedirects?: number;
   resolver?: SafeFetchResolver;
   transport?: SafeFetchTransport;
 };
@@ -65,18 +71,40 @@ export function detectLogoMime(bytes: Buffer): LogoMime | null {
   return null;
 }
 
+type LogoCacheEntry = {
+  mime: LogoMime;
+  body: Buffer;
+  expiresAt: number;
+};
+
 export function createLogoProxy(opts: LogoProxyOptions): LogoProxy {
   const maxBytes = opts.maxBytes ?? LOGO_MAX_BYTES;
   const timeoutMs = opts.timeoutMs ?? LOGO_DEFAULT_TIMEOUT_MS;
   const rateLimit = opts.rateLimit ?? LOGO_DEFAULT_RATE_LIMIT;
   const rateWindowMs = opts.rateWindowMs ?? LOGO_DEFAULT_RATE_WINDOW_MS;
   const maxConcurrency = opts.maxConcurrency ?? LOGO_DEFAULT_MAX_CONCURRENCY;
+  const cacheMaxEntries = opts.cacheMaxEntries ?? LOGO_DEFAULT_CACHE_MAX_ENTRIES;
+  const cacheTtlMs = opts.cacheTtlMs ?? LOGO_DEFAULT_CACHE_TTL_MS;
+  const maxRedirects = opts.maxRedirects ?? LOGO_DEFAULT_MAX_REDIRECTS;
   const hitsByDevice = new Map<string, number[]>();
+  const cache = new Map<string, LogoCacheEntry>();
   let inFlight = 0;
+
+  function pruneExpiredHits(now: number): void {
+    for (const [id, timestamps] of hitsByDevice) {
+      const active = timestamps.filter((at) => now - at < rateWindowMs);
+      if (active.length === 0) {
+        hitsByDevice.delete(id);
+      } else if (active.length !== timestamps.length) {
+        hitsByDevice.set(id, active);
+      }
+    }
+  }
 
   function consumeRateLimit(deviceId: string): { ok: true } | { ok: false; retryAfterSec: number } {
     const now = opts.clock.now();
-    const hits = (hitsByDevice.get(deviceId) ?? []).filter((at) => now - at < rateWindowMs);
+    pruneExpiredHits(now);
+    const hits = hitsByDevice.get(deviceId) ?? [];
     if (hits.length >= rateLimit) {
       const oldest = hits[0] ?? now;
       hitsByDevice.set(deviceId, hits);
@@ -88,6 +116,35 @@ export function createLogoProxy(opts: LogoProxyOptions): LogoProxy {
     hits.push(now);
     hitsByDevice.set(deviceId, hits);
     return { ok: true };
+  }
+
+  function readCache(key: string): LogoCacheEntry | null {
+    if (cacheMaxEntries <= 0 || cacheTtlMs <= 0) return null;
+    const entry = cache.get(key);
+    if (!entry) return null;
+    if (opts.clock.now() >= entry.expiresAt) {
+      cache.delete(key);
+      return null;
+    }
+    // Refresca posición LRU.
+    cache.delete(key);
+    cache.set(key, entry);
+    return entry;
+  }
+
+  function writeCache(key: string, mime: LogoMime, body: Buffer): void {
+    if (cacheMaxEntries <= 0 || cacheTtlMs <= 0) return;
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= cacheMaxEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(key, {
+      mime,
+      body,
+      expiresAt: opts.clock.now() + cacheTtlMs,
+    });
   }
 
   return {
@@ -102,14 +159,13 @@ export function createLogoProxy(opts: LogoProxyOptions): LogoProxy {
         };
       }
 
-      const rate = consumeRateLimit(deviceId);
-      if (!rate.ok) {
+      const cached = readCache(trimmed);
+      if (cached) {
         return {
-          ok: false,
-          status: 429,
-          code: "logo_rate_limit",
-          error: "Demasiadas peticiones de logo. Espera un momento.",
-          retryAfterSec: rate.retryAfterSec,
+          ok: true,
+          status: 200,
+          mime: cached.mime,
+          body: cached.body,
         };
       }
 
@@ -123,12 +179,23 @@ export function createLogoProxy(opts: LogoProxyOptions): LogoProxy {
         };
       }
 
+      const rate = consumeRateLimit(deviceId);
+      if (!rate.ok) {
+        return {
+          ok: false,
+          status: 429,
+          code: "logo_rate_limit",
+          error: "Demasiadas peticiones de logo. Espera un momento.",
+          retryAfterSec: rate.retryAfterSec,
+        };
+      }
+
       inFlight += 1;
       try {
         const fetched = await safeFetchBytes(trimmed, {
           allowHttp: true,
           maxBytes,
-          maxRedirects: 0,
+          maxRedirects,
           timeoutMs,
           signal,
           resolver: opts.resolver,
@@ -148,6 +215,7 @@ export function createLogoProxy(opts: LogoProxyOptions): LogoProxy {
           };
         }
 
+        writeCache(trimmed, mime, fetched.body);
         return {
           ok: true,
           status: 200,

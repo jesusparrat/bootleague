@@ -374,22 +374,37 @@ function isBlockedIpv6(address: string): boolean {
   if (allZeroPrefix && g[5] === 0xffff) {
     return isBlockedIpv4(embeddedIpv4FromGroups(g));
   }
+  // ::ffff:0:0:0/96 (SIIT IPv4-translated, RFC 2765)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return true;
+  }
   // ::/96 (IPv4-compatible IPv6, deprecated)
   if (allZeroPrefix && g[5] === 0) return true;
+  // 100::/64 (Discard-Only, RFC 6666)
+  if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return true;
   // 64:ff9b::/96 (NAT64 well-known prefix)
   if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
     return isBlockedIpv4(embeddedIpv4FromGroups(g));
   }
   // 64:ff9b:1::/48 (NAT64 local-use prefix)
   if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 0x0001) return true;
+  // 2001::/32 (Teredo, RFC 4380)
+  if (g[0] === 0x2001 && g[1] === 0x0000) return true;
+  // 2001:db8::/32 (documentation)
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
+  // 2002::/16 (6to4, RFC 3056 / RFC 7526, bloqueado completo incluida IPv4 embebida)
+  if (g[0] === 0x2002) {
+    const embedded = `${(g[1] >> 8) & 0xff}.${g[1] & 0xff}.${(g[2] >> 8) & 0xff}.${g[2] & 0xff}`;
+    return isBlockedIpv4(embedded) || true;
+  }
   // fc00::/7 (unique local / private)
   if ((g[0] & 0xfe00) === 0xfc00) return true;
   // fe80::/10 (link-local)
   if ((g[0] & 0xffc0) === 0xfe80) return true;
+  // fec0::/10 (site-local deprecated, RFC 3879)
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
   // ff00::/8 (multicast)
   if ((g[0] & 0xff00) === 0xff00) return true;
-  // 2001:db8::/32 (documentation)
-  if (g[0] === 0x2001 && g[1] === 0x0db8) return true;
 
   return false;
 }
@@ -499,7 +514,7 @@ async function resolveAndPinHost(
     }
   }
 
-  return addresses[0];
+  return addresses.find((entry) => entry.family === 4) ?? addresses[0];
 }
 
 function createPinnedLookup(pinned: ResolvedAddress): typeof import("node:dns").lookup {

@@ -165,10 +165,10 @@ describe("GET /v1/logo", () => {
       `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/redirect.png")}`,
       { headers: authHeaders() },
     );
-    assert.equal(redirectRes.status, 502);
+    assert.equal(redirectRes.status, 403);
     assert.equal(redirectRes.headers.get("cache-control"), "no-store");
     const redirectBody = (await redirectRes.json()) as { code: string };
-    assert.equal(redirectBody.code, "redirect_not_allowed");
+    assert.equal(redirectBody.code, "ip_blocked");
     assert.equal(transportCalls, 1);
   });
 
@@ -326,8 +326,15 @@ describe("GET /v1/logo", () => {
     const firstRes = await firstPromise;
     assert.equal(firstRes.status, 200);
 
-    const limitedRes = await fetch(
+    // El 503 anterior no consumió cupo de rate limit: esta segunda petición entra.
+    const secondRes = await fetch(
       `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/fast.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(secondRes.status, 200);
+
+    const limitedRes = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/third.png")}`,
       { headers: authHeaders() },
     );
     assert.equal(limitedRes.status, 429);
@@ -335,9 +342,78 @@ describe("GET /v1/logo", () => {
 
     clock.advance(61_000);
     const afterWindowRes = await fetch(
-      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/fast.png")}`,
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/third.png")}`,
       { headers: authHeaders() },
     );
     assert.equal(afterWindowRes.status, 200);
+  });
+
+  it("sirve hits desde la caché LRU sin volver al origen y caduca al vencer el TTL", async () => {
+    let upstreamCalls = 0;
+    const transport: SafeFetchTransport = async () => {
+      upstreamCalls += 1;
+      return {
+        status: 200,
+        headers: { "content-type": "image/png" },
+        body: Readable.from([PNG_BYTES]),
+      };
+    };
+
+    const { base, clock } = await startLogoGateway({
+      resolver: publicResolver,
+      transport,
+      cacheMaxEntries: 2,
+      cacheTtlMs: 60_000,
+    });
+
+    const url = "https://cdn.example.com/cached.png";
+    const r1 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r1.status, 200);
+    assert.equal(upstreamCalls, 1);
+
+    const r2 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r2.status, 200);
+    assert.deepEqual(Buffer.from(await r2.arrayBuffer()), PNG_BYTES);
+    assert.equal(upstreamCalls, 1, "el segundo pedido debe servirse desde la caché LRU");
+
+    // Al caducar el TTL vuelve a pedir al origen.
+    clock.advance(61_000);
+    const r3 = await fetch(`${base}/v1/logo?url=${encodeURIComponent(url)}`, { headers: authHeaders() });
+    assert.equal(r3.status, 200);
+    assert.equal(upstreamCalls, 2);
+  });
+
+  it("permite hasta 2 redirecciones seguras en /v1/logo y bloquea la tercera", async () => {
+    const transport: SafeFetchTransport = async (req) => {
+      if (req.url.pathname === "/hop0.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop1.png" }, body: Readable.from([]) };
+      }
+      if (req.url.pathname === "/hop1.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop2.png" }, body: Readable.from([]) };
+      }
+      if (req.url.pathname === "/hop2.png") {
+        return { status: 200, headers: { "content-type": "image/png" }, body: Readable.from([PNG_BYTES]) };
+      }
+      if (req.url.pathname === "/too-many.png") {
+        return { status: 302, headers: { location: "https://cdn.example.com/hop0.png" }, body: Readable.from([]) };
+      }
+      return { status: 404, headers: {}, body: Readable.from([]) };
+    };
+
+    const { base } = await startLogoGateway({ resolver: publicResolver, transport });
+
+    const okTwoHops = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/hop0.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(okTwoHops.status, 200);
+
+    const tooManyHops = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/too-many.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(tooManyHops.status, 502);
+    const body = (await tooManyHops.json()) as { code: string };
+    assert.equal(body.code, "redirect_not_allowed");
   });
 });

@@ -14,6 +14,7 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/v1/") || url.pathname === "/v1" || url.pathname.startsWith("/health")) return;
+  if (url.searchParams.has("pair")) return;
   event.respondWith(networkThenCache(event.request));
 });
 

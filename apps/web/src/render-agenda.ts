@@ -208,6 +208,12 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     void refresh();
   });
 
+  dom.agendaFilterSport.addEventListener("change", () => {
+    const sportRaw = dom.agendaFilterSport.value;
+    state.agendaSport = (SPORTS as readonly string[]).includes(sportRaw) ? (sportRaw as Sport) : "";
+    void refresh();
+  });
+
   dom.agendaFilterClear.addEventListener("click", () => {
     state.agendaSport = "";
     state.agendaFrom = "";

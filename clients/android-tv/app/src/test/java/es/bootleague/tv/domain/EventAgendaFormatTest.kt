@@ -48,4 +48,28 @@ class EventAgendaFormatTest {
         )
         assertEquals("Hora no válida", EventAgendaFormat.formatWhenLabel(event))
     }
+
+    @Test
+    fun formateaInstantesConOffsetExplicito() {
+        val winter = AgendaEvent(
+            id = "e4",
+            sport = "football",
+            competition = "Liga",
+            title = "Invierno",
+            startsAt = "2026-12-22T21:00:00+01:00",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val summer = AgendaEvent(
+            id = "e5",
+            sport = "f1",
+            competition = "GP",
+            title = "Verano",
+            startsAt = "2026-07-12T15:30:00+02:00",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        assertEquals("21:00", EventAgendaFormat.formatWhenLabel(winter))
+        assertEquals("15:30", EventAgendaFormat.formatWhenLabel(summer))
+    }
 }

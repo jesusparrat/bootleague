@@ -1,7 +1,7 @@
 package es.bootleague.tv.domain
 
-import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -16,9 +16,9 @@ object EventAgendaFormat {
     fun formatWhenLabel(event: AgendaEvent): String {
         return runCatching {
             if (event.timeKnown) {
-                fmtTime.format(Instant.parse(event.startsAt))
+                fmtTime.format(OffsetDateTime.parse(event.startsAt.trim()).toInstant())
             } else {
-                val dateOnly = LocalDate.parse(event.startsAt)
+                val dateOnly = LocalDate.parse(event.startsAt.trim().take(10))
                 val noonUtc = dateOnly.atTime(12, 0).atZone(ZoneId.of("UTC")).toInstant()
                 fmtDate.format(noonUtc)
             }
