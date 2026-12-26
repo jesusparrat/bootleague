@@ -57,9 +57,12 @@ export {
   type ParseResult,
 } from "./m3u.ts";
 export {
+  FAILED_IN_SESSION_RANK,
   matchChannelsForEvent,
+  parseIsoTimestampMs,
   sortSourcesForPlayback,
   sourceHealthTier,
+  TIER_RANK,
   type SourceHealthTier,
 } from "./playback.ts";
 export { detectQuality } from "./quality.ts";
