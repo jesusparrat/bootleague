@@ -165,10 +165,10 @@ describe("GET /v1/logo", () => {
       `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/redirect.png")}`,
       { headers: authHeaders() },
     );
-    assert.equal(redirectRes.status, 502);
+    assert.equal(redirectRes.status, 403);
     assert.equal(redirectRes.headers.get("cache-control"), "no-store");
     const redirectBody = (await redirectRes.json()) as { code: string };
-    assert.equal(redirectBody.code, "redirect_not_allowed");
+    assert.equal(redirectBody.code, "ip_blocked");
     assert.equal(transportCalls, 1);
   });
 
@@ -326,8 +326,15 @@ describe("GET /v1/logo", () => {
     const firstRes = await firstPromise;
     assert.equal(firstRes.status, 200);
 
-    const limitedRes = await fetch(
+    // El 503 anterior no consumió cupo de rate limit: esta segunda petición entra.
+    const secondRes = await fetch(
       `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/fast.png")}`,
+      { headers: authHeaders() },
+    );
+    assert.equal(secondRes.status, 200);
+
+    const limitedRes = await fetch(
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/third.png")}`,
       { headers: authHeaders() },
     );
     assert.equal(limitedRes.status, 429);
@@ -335,7 +342,7 @@ describe("GET /v1/logo", () => {
 
     clock.advance(61_000);
     const afterWindowRes = await fetch(
-      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/fast.png")}`,
+      `${base}/v1/logo?url=${encodeURIComponent("https://cdn.example.com/third.png")}`,
       { headers: authHeaders() },
     );
     assert.equal(afterWindowRes.status, 200);

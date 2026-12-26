@@ -460,7 +460,9 @@ describe("PATCH /v1/devices/:id", () => {
         headers: headers(jsonHeaders),
         body: JSON.stringify({ role: "lector" }),
       });
-      assert.equal(masterDemote.status, 409);
+      assert.equal(masterDemote.status, 200);
+      const afterMasterDemote = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
+      assert.equal((await afterMasterDemote.json() as { role: string }).role, "lector");
     } finally {
       await stack.close();
     }
