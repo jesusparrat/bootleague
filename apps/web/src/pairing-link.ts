@@ -67,6 +67,37 @@ export type EnterOutcome = "ok" | "unauthorized" | "network-error";
 export const IOS_STANDALONE_PAIR_NOTE =
   "Nota: en iOS, la app añadida a la pantalla de inicio mantiene su propia sesión independiente de Safari.";
 
+export const IOS_STANDALONE_NOTICE_DISMISSED_KEY = "bootleague:ios-standalone-notice-dismissed:v1";
+
+type NoticeStorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function defaultNoticeStorage(): NoticeStorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isIosStandaloneNoticeDismissed(storage: NoticeStorageLike | null = defaultNoticeStorage()): boolean {
+  if (!storage) return false;
+  try {
+    return storage.getItem(IOS_STANDALONE_NOTICE_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissIosStandaloneNotice(storage: NoticeStorageLike | null = defaultNoticeStorage()): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(IOS_STANDALONE_NOTICE_DISMISSED_KEY, "1");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isMobileSafari(userAgent: string): boolean {
   if (!userAgent) return false;
   const isIos = /iPhone|iPad|iPod/i.test(userAgent);

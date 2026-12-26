@@ -27,6 +27,9 @@ import { createFullscreenAdapter } from "./fullscreen.ts";
 import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
 import {
   decidePairLanding,
+  dismissIosStandaloneNotice,
+  IOS_STANDALONE_PAIR_NOTE,
+  isIosStandaloneNoticeDismissed,
   PAIRING_CODE_RE,
   redeemPairAndEnter,
   takePairCodeFromLocation,
@@ -332,7 +335,7 @@ dom.pairRedeemForm.addEventListener("submit", (event) => {
     }
     dom.pairRedeemError.textContent = "";
     if (result.status === "ok" && result.note) {
-      showPairLandingNotice(result.note);
+      showPairNote(result.note);
     } else if (result.status === "network-error") {
       showCatalogRetryNotice(result.token, result.message);
     }
@@ -621,9 +624,42 @@ async function bootWithOptionalPair() {
   await applyPendingPairCode(pendingPairCode);
 }
 
+let iosStandaloneNoticeDismissed = isIosStandaloneNoticeDismissed();
+
 function showPairLandingNotice(message: string) {
   dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.classList.remove("is-dismissible");
   dom.pairLandingNotice.replaceChildren(document.createTextNode(message));
+}
+
+function showPairNote(note: string) {
+  if (note !== IOS_STANDALONE_PAIR_NOTE) {
+    showPairLandingNotice(note);
+    return;
+  }
+  if (iosStandaloneNoticeDismissed || isIosStandaloneNoticeDismissed()) {
+    dom.pairLandingNotice.hidden = true;
+    dom.pairLandingNotice.classList.remove("is-dismissible");
+    dom.pairLandingNotice.replaceChildren();
+    return;
+  }
+  dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.classList.add("is-dismissible");
+  const text = document.createElement("span");
+  text.textContent = note;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "pair-notice-close";
+  closeBtn.setAttribute("aria-label", "Cerrar aviso");
+  closeBtn.textContent = "Cerrar";
+  closeBtn.addEventListener("click", () => {
+    iosStandaloneNoticeDismissed = true;
+    dismissIosStandaloneNotice();
+    dom.pairLandingNotice.hidden = true;
+    dom.pairLandingNotice.classList.remove("is-dismissible");
+    dom.pairLandingNotice.replaceChildren();
+  });
+  dom.pairLandingNotice.replaceChildren(text, closeBtn);
 }
 
 function showPairKeepOrReplaceChoice(message: string, code: string) {
@@ -665,7 +701,7 @@ function showPairKeepOrReplaceChoice(message: string, code: string) {
         dom.pairRedeemError.textContent = "";
         if (result.status === "ok") {
           if (result.note) {
-            showPairLandingNotice(result.note);
+            showPairNote(result.note);
           } else {
             dom.pairLandingNotice.hidden = true;
             dom.pairLandingNotice.replaceChildren();
@@ -771,7 +807,7 @@ async function applyPendingPairCode(code: string | null) {
   }
   dom.pairRedeemError.textContent = "";
   if (result.status === "ok" && result.note) {
-    showPairLandingNotice(result.note);
+    showPairNote(result.note);
   } else if (result.status === "network-error") {
     showCatalogRetryNotice(result.token, result.message);
   }

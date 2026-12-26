@@ -181,6 +181,7 @@ export function createPlayerControls(
     const active = supported && fullscreenActive;
     elements.fullscreenButton.hidden = !supported;
     elements.fullscreenButton.disabled = !supported;
+    elements.fullscreenButton.dataset.fullscreen = active ? "true" : "false";
     elements.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
     elements.fullscreenButton.setAttribute(
       "aria-label",
@@ -202,7 +203,9 @@ export function createPlayerControls(
       || snapshot.phase === "buffering";
 
     elements.playPauseButton.disabled = !canTogglePlayback;
-    elements.playPauseButton.setAttribute("aria-label", isPlayingOrBuffering ? "Pausar" : "Reproducir");
+    const playText = isPlayingOrBuffering ? "Pausar" : "Reproducir";
+    elements.playPauseButton.setAttribute("aria-label", playText);
+    elements.playPauseButton.title = `${playText} (Espacio)`;
     elements.playPauseButton.dataset.state = isPlayingOrBuffering ? "playing" : "paused";
     const playLabel = elements.playPauseButton.querySelector<HTMLElement>(".pc-btn-label");
     if (playLabel) {
@@ -212,8 +215,10 @@ export function createPlayerControls(
     elements.liveIndicator.hidden = !snapshot.live;
 
     const muted = snapshot.muted || snapshot.volume === 0;
+    const muteText = muted ? "Activar sonido" : "Silenciar";
     elements.muteButton.setAttribute("aria-pressed", muted ? "true" : "false");
-    elements.muteButton.setAttribute("aria-label", muted ? "Activar sonido" : "Silenciar");
+    elements.muteButton.setAttribute("aria-label", muteText);
+    elements.muteButton.title = `${muteText} (m)`;
     elements.muteButton.dataset.muted = muted ? "true" : "false";
     const muteLabel = elements.muteButton.querySelector<HTMLElement>(".pc-btn-label");
     if (muteLabel) {

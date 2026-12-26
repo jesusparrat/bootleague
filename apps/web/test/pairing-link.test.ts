@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   decidePairLanding,
+  dismissIosStandaloneNotice,
+  IOS_STANDALONE_NOTICE_DISMISSED_KEY,
+  isIosStandaloneNoticeDismissed,
   pairingShareUrl,
   redeemPairAndEnter,
   runPairLanding,
@@ -140,5 +143,30 @@ describe("enlace ?pair= y auto-vinculación", () => {
     if (iosOk.status === "ok") {
       assert.match(iosOk.note ?? "", /pantalla de inicio/i);
     }
+  });
+
+  it("persiste el cierre del aviso de iOS con clave versionada y tolera fallos de localStorage", () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+    assert.equal(isIosStandaloneNoticeDismissed(fakeStorage), false);
+    assert.equal(dismissIosStandaloneNotice(fakeStorage), true);
+    assert.equal(store.get(IOS_STANDALONE_NOTICE_DISMISSED_KEY), "1");
+    assert.equal(isIosStandaloneNoticeDismissed(fakeStorage), true);
+
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    assert.equal(isIosStandaloneNoticeDismissed(throwingStorage), false);
+    assert.equal(dismissIosStandaloneNotice(throwingStorage), false);
   });
 });
