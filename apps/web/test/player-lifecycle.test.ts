@@ -467,4 +467,47 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
       if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
     }
   });
+
+  it("pause atrasado de A tras activar generación de B (antes de playing o con video.paused=false) no pausa B", async () => {
+    delete fakeWin.MediaSource;
+    const video = new FakeVideo();
+    const states: PlayerState[] = [];
+    let openCount = 0;
+    const api = makeApi({
+      open: async () => {
+        openCount += 1;
+        return {
+          sessionId: `sess-${openCount}`,
+          playbackId: `pb-${openCount}`,
+          manifestUrl: `/v1/hls/sess-${openCount}/index.m3u8`,
+        };
+      },
+    });
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      (s) => states.push(s),
+    );
+
+    await player.play("a".repeat(40), "Canal A");
+    video.paused = false;
+    video.dispatch("playing");
+
+    // Cambiamos a Canal B: su generación ya está activa y todavía no ha emitido 'playing'.
+    await player.play("b".repeat(40), "Canal B");
+    // Caso 1: pause atrasado de A con video.paused=true antes de que B emita 'playing'.
+    video.paused = true;
+    video.dispatch("pause");
+    assert.notEqual(states.at(-1)?.phase, "paused");
+
+    // Caso 2: B ya está reproduciendo (video.paused=false) y llega pause atrasado de A.
+    video.paused = false;
+    video.dispatch("playing");
+    assert.equal(states.at(-1)?.phase, "playing");
+    video.dispatch("pause");
+    assert.equal(states.at(-1)?.phase, "playing");
+
+    await player.destroy();
+  });
 });

@@ -229,4 +229,30 @@ describe("adaptador de fullscreen PC + iOS", () => {
     assert.match(notices[0] ?? "", /pausado/i);
     adapter.destroy();
   });
+
+  it("destroy() mientras requestFullscreen() sigue pendiente no ejecuta fallback ni muta estado", async () => {
+    const doc = makeFakeDoc();
+    let rejectReq: ((err: Error) => void) | null = null;
+    const changes: boolean[] = [];
+    const video = makeFakeVideo();
+    const adapter = createFullscreenAdapter({
+      container: {
+        requestFullscreen: () => new Promise<void>((_resolve, reject) => {
+          rejectReq = reject;
+        }),
+      },
+      video,
+      doc,
+      onChange: (active) => changes.push(active),
+    });
+
+    const enterPromise = adapter.enter();
+    adapter.destroy();
+    rejectReq?.(new Error("aborted after destroy"));
+    await enterPromise;
+
+    assert.equal(video.enterCalls, 0);
+    assert.equal(changes.length, 0);
+    assert.equal(adapter.isActive(), false);
+  });
 });

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import type { IncomingMessage } from "node:http";
 import { describe, it } from "node:test";
 import { manualClock } from "../src/clock.ts";
 import { createPairingManager } from "../src/pairing.ts";
 import { filterEvents } from "../src/payloads.ts";
+import { pairingClientKey } from "../src/server.ts";
 import type { AgendaEvent } from "@bootleague/domain";
 import { ace, headers, startStack } from "./stack.ts";
 
@@ -223,5 +225,93 @@ describe("Ola 8A gateway (endurecimiento Astra)", () => {
     } finally {
       await stack.close();
     }
+  });
+
+  it("pairingClientKey usa Tailscale-User-Login solo en loopback e ignora la cabecera desde IP remota", async () => {
+    const fakeReq = (remoteAddress: string, login?: string) =>
+      ({
+        socket: { remoteAddress },
+        headers: login ? { "tailscale-user-login": login } : {},
+      }) as unknown as IncomingMessage;
+
+    assert.equal(pairingClientKey(fakeReq("127.0.0.1", "Alice@Example.com")), "ts:alice@example.com");
+    assert.equal(pairingClientKey(fakeReq("::1", "bob@example.com")), "ts:bob@example.com");
+    assert.equal(pairingClientKey(fakeReq("::ffff:127.0.0.1", "carol@example.com")), "ts:carol@example.com");
+    assert.equal(pairingClientKey(fakeReq("127.0.0.1")), "127.0.0.1");
+    assert.equal(pairingClientKey(fakeReq("203.0.113.10", "spoofed@example.com")), "203.0.113.10");
+
+    // Integración HTTP sobre loopback: 10 fallos de alice no bloquean el canje válido de bob.
+    const stack = await startStack();
+    try {
+      const issuedRes = await fetch(`${stack.base}/v1/pairing`, {
+        method: "POST",
+        headers: headers(),
+      });
+      assert.equal(issuedRes.status, 201);
+      const { code } = (await issuedRes.json()) as { code: string };
+
+      for (let i = 0; i < 10; i += 1) {
+        const failRes = await fetch(`${stack.base}/v1/pairing/redeem`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "tailscale-user-login": "alice@example.com",
+          },
+          body: JSON.stringify({ code: String(900_000 + i), name: "Alice" }),
+        });
+        assert.equal(failRes.status, 401);
+      }
+
+      const aliceBlocked = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "tailscale-user-login": "alice@example.com",
+        },
+        body: JSON.stringify({ code, name: "Alice" }),
+      });
+      assert.equal(aliceBlocked.status, 429);
+
+      const bobAllowed = await fetch(`${stack.base}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "tailscale-user-login": "bob@example.com",
+        },
+        body: JSON.stringify({ code, name: "Bob" }),
+      });
+      assert.equal(bobAllowed.status, 201);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("filterEvents incluye eventos de día completo YYYY-MM-DD (timeKnown: false) en Europe/Madrid y fechas DST", () => {
+    const allDayDst: AgendaEvent = {
+      ...makeEvent("all-day-dst", "2026-03-29"),
+      timeKnown: false,
+    };
+    const allDayFall: AgendaEvent = {
+      ...makeEvent("all-day-fall", "2026-10-25"),
+      timeKnown: false,
+    };
+    const events = [allDayDst, allDayFall];
+
+    assert.deepEqual(
+      filterEvents(events, new URLSearchParams({ from: "2026-03-28", to: "2026-03-28" })),
+      [],
+    );
+    assert.deepEqual(
+      filterEvents(events, new URLSearchParams({ from: "2026-03-29", to: "2026-03-29" })).map((e) => e.id),
+      ["all-day-dst"],
+    );
+    assert.deepEqual(
+      filterEvents(events, new URLSearchParams({ from: "2026-03-30", to: "2026-03-30" })),
+      [],
+    );
+    assert.deepEqual(
+      filterEvents(events, new URLSearchParams({ from: "2026-10-25", to: "2026-10-25" })).map((e) => e.id),
+      ["all-day-fall"],
+    );
   });
 });

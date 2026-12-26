@@ -83,6 +83,7 @@ export function createPlayer(
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
   let generation = 0;
   let activeVideoGeneration: number | null = null;
+  let hasPlayedCurrentGeneration = false;
   let switchingSource = false;
   let statTimer: number | null = null;
   let networkRetryTimer: number | null = null;
@@ -336,6 +337,7 @@ export function createPlayer(
 
   const onPlaying = () => {
     if (!isVideoEventActive()) return;
+    hasPlayedCurrentGeneration = true;
     markHlsPlaying(hlsRecovery, Date.now());
     if (phase !== "playing") {
       emit({ phase: "playing", message: "Señal en marcha." });
@@ -346,7 +348,9 @@ export function createPlayer(
   };
 
   const onPause = () => {
-    if (!isVideoEventActive() || nativeReloadPending) return;
+    if (!isVideoEventActive() || nativeReloadPending || !video.paused || !hasPlayedCurrentGeneration) {
+      return;
+    }
     if (video.ended) {
       emit({ phase: "ended", message: "La emisión ha terminado." });
       return;
@@ -427,6 +431,7 @@ export function createPlayer(
   async function releaseCurrent(silent = false) {
     switchingSource = true;
     activeVideoGeneration = null;
+    hasPlayedCurrentGeneration = false;
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();

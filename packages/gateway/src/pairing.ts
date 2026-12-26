@@ -5,6 +5,8 @@ import { HttpError } from "./errors.ts";
 export const DEFAULT_PAIRING_TTL_MS = 5 * 60_000;
 export const DEFAULT_MAX_ACTIVE_PAIRING_CODES = 5;
 export const DEFAULT_PAIRING_MAX_FAILURES = 10;
+// En despliegue doméstico tailnet only se acepta un techo global de 30 fallos/min
+// (ventana de 60 s) para impedir fuerza bruta sin introducir oráculo.
 export const DEFAULT_PAIRING_MAX_GLOBAL_FAILURES = 30;
 export const DEFAULT_PAIRING_RATE_WINDOW_MS = 60_000;
 
