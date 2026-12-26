@@ -209,16 +209,14 @@ class OtaUpdateRepository(
     private fun readArchivePackageInfo(apkFile: File): PackageInfo? {
         return when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                val flags = PackageManager.PackageInfoFlags.of(
-                    PackageManager.GET_SIGNING_CERTIFICATES.toLong(),
-                )
+                val flags = PackageManager.PackageInfoFlags.of(SIGNING_FLAGS_P_PLUS.toLong())
                 context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags)
             }
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
                 @Suppress("DEPRECATION")
                 context.packageManager.getPackageArchiveInfo(
                     apkFile.absolutePath,
-                    PackageManager.GET_SIGNING_CERTIFICATES,
+                    SIGNING_FLAGS_P_PLUS,
                 )
             }
             else -> {
@@ -235,16 +233,14 @@ class OtaUpdateRepository(
         return runCatching {
             when {
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                    val flags = PackageManager.PackageInfoFlags.of(
-                        PackageManager.GET_SIGNING_CERTIFICATES.toLong(),
-                    )
+                    val flags = PackageManager.PackageInfoFlags.of(SIGNING_FLAGS_P_PLUS.toLong())
                     context.packageManager.getPackageInfo(context.packageName, flags)
                 }
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
                     @Suppress("DEPRECATION")
                     context.packageManager.getPackageInfo(
                         context.packageName,
-                        PackageManager.GET_SIGNING_CERTIFICATES,
+                        SIGNING_FLAGS_P_PLUS,
                     )
                 }
                 else -> {
@@ -258,37 +254,10 @@ class OtaUpdateRepository(
         }.getOrNull()
     }
 
-    private data class SignerInfo(
+    internal data class SignerInfo(
         val fingerprints: Set<String>,
         val hasMultipleSigners: Boolean,
     )
-
-    private fun extractSignerInfo(info: PackageInfo?): SignerInfo {
-        if (info == null) return SignerInfo(emptySet(), false)
-        val rawBytes: List<ByteArray>
-        val multiple: Boolean
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val signingInfo = info.signingInfo ?: return SignerInfo(emptySet(), false)
-            multiple = signingInfo.hasMultipleSigners()
-            val signatures = if (multiple) {
-                signingInfo.apkContentsSigners
-            } else {
-                signingInfo.signingCertificateHistory
-            }
-            rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
-        } else {
-            @Suppress("DEPRECATION")
-            val signatures = info.signatures
-            multiple = (signatures?.size ?: 0) > 1
-            rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        val fingerprints = rawBytes.map { bytes ->
-            digest.reset()
-            digest.digest(bytes).joinToString("") { b -> "%02x".format(b) }
-        }.toSet()
-        return SignerInfo(fingerprints = fingerprints, hasMultipleSigners = multiple)
-    }
 
     private suspend fun httpGetBody(url: String, isDownload: Boolean): String {
         val request = Request.Builder().url(url).build()
@@ -376,6 +345,41 @@ class OtaUpdateRepository(
         const val RELEASES_API =
             "https://api.github.com/repos/jesusparrat/bootleague/releases?per_page=100"
         const val MAX_APK_BYTES: Long = 100L * 1024 * 1024
+
+        @Suppress("DEPRECATION")
+        internal const val SIGNING_FLAGS_P_PLUS: Int =
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+
+        internal fun extractSignerInfo(info: PackageInfo?): SignerInfo {
+            if (info == null) return SignerInfo(emptySet(), false)
+            var rawBytes: List<ByteArray> = emptyList()
+            var multiple = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val signingInfo = info.signingInfo
+                if (signingInfo != null) {
+                    multiple = signingInfo.hasMultipleSigners()
+                    val signatures = if (multiple) {
+                        signingInfo.apkContentsSigners
+                    } else {
+                        signingInfo.signingCertificateHistory
+                    }
+                    rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
+                }
+            }
+            if (rawBytes.isEmpty()) {
+                // Fallback seguro en API < 28 y en Android 9/10 (Fire OS 7/8) cuando signingInfo llega null.
+                @Suppress("DEPRECATION")
+                val signatures = info.signatures
+                multiple = (signatures?.size ?: 0) > 1
+                rawBytes = signatures?.map { it.toByteArray() }.orEmpty()
+            }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val fingerprints = rawBytes.map { bytes ->
+                digest.reset()
+                digest.digest(bytes).joinToString("") { b -> "%02x".format(b) }
+            }.toSet()
+            return SignerInfo(fingerprints = fingerprints, hasMultipleSigners = multiple)
+        }
 
         internal fun mapHttpError(statusCode: Int, isDownload: Boolean): String {
             return when (statusCode) {
