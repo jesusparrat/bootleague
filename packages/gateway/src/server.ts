@@ -277,7 +277,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return;
       }
       const body = await readJson(req);
-      const clientKey = req.socket.remoteAddress ?? "unknown";
+      const clientKey = pairingClientKey(req);
       const result = pairing.redeem(body.code, clientKey);
       if (!result.ok) {
         sendJson(res, result.status, { error: result.error });
@@ -925,4 +925,17 @@ function clientGone(req: IncomingMessage, res: ServerResponse): AbortSignal {
 function isHlsReadRequest(method: string | undefined, pathname: string): boolean {
   if (method !== "GET") return false;
   return /^\/v1\/hls\/[^/]+\/(index\.m3u8|media)$/.test(pathname);
+}
+
+function isLoopbackAddress(addr: string | undefined): boolean {
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function pairingClientKey(req: IncomingMessage): string {
+  const remote = req.socket.remoteAddress ?? "unknown";
+  if (isLoopbackAddress(remote)) {
+    const tsLogin = headerOne(req.headers["tailscale-user-login"])?.trim().toLowerCase();
+    if (tsLogin) return `ts:${tsLogin}`;
+  }
+  return remote;
 }

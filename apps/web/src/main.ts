@@ -39,7 +39,12 @@ import { clearToken, loadToken, saveToken } from "./session.ts";
 import { getIncidents, subscribeIncidents } from "./diagnostics.ts";
 import { renderDiagnosticsPanel } from "./render-diagnostics.ts";
 import { renderStage } from "./render-stage.ts";
-import { applyAdminChrome, applyAgendaAddWrap, agendaDeskTabVisible, parseSessionRole } from "./session-role.ts";
+import {
+  applyAdminChrome,
+  applyAgendaAddWrap,
+  agendaDeskTabVisible,
+  enterWithFailClosedRole,
+} from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 
 const state = createAppState();
@@ -654,10 +659,32 @@ async function enter(token: string): Promise<EnterOutcome> {
     onManualPause: () => fullscreen.markManualPause(),
   });
 
-  try {
-    state.catalog = await state.api.catalog();
-    state.agendaEvents = state.catalog.events;
-  } catch (error) {
+  const chromeTargets = {
+    addForm: dom.addForm,
+    importSection: dom.importSection,
+    manageSection: dom.manageChannelsSection,
+    pairOpen: dom.pairOpen,
+    agendaCreateDetails: dom.agendaCreateDetails,
+    agendaImportDetails: dom.agendaImportDetails,
+  };
+
+  const flow = await enterWithFailClosedRole({
+    setRole: (role) => {
+      state.sessionRole = role;
+    },
+    applyChrome: (role) => {
+      applyAdminChrome(role, chromeTargets);
+      syncAgendaTab();
+    },
+    loadCatalog: async () => {
+      state.catalog = await state.api!.catalog();
+      state.agendaEvents = state.catalog.events;
+    },
+    loadMe: () => state.api!.me(),
+  });
+
+  if (flow.status === "catalog-error") {
+    const error = flow.error;
     if (shouldClearTokenOnCatalogError(error)) {
       clearToken();
       showGate();
@@ -675,32 +702,13 @@ async function enter(token: string): Promise<EnterOutcome> {
     return "unauthorized";
   }
 
-  state.sessionRole = null;
-  let meFailed = false;
-  try {
-    const me = await state.api.me();
-    state.sessionRole = parseSessionRole(me);
-  } catch {
-    state.sessionRole = null;
-    meFailed = true;
-  }
-  applyAdminChrome(state.sessionRole, {
-    addForm: dom.addForm,
-    importSection: dom.importSection,
-    manageSection: dom.manageChannelsSection,
-    pairOpen: dom.pairOpen,
-    agendaCreateDetails: dom.agendaCreateDetails,
-    agendaImportDetails: dom.agendaImportDetails,
-  });
-  syncAgendaTab();
-
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
   dom.signoutButton.hidden = false;
   setDeskTab(state.activeDeskTab);
   ui.renderStage();
-  if (meFailed) {
+  if (flow.meFailed) {
     showMeRetryNotice(token);
   }
   return "ok";

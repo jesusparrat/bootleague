@@ -311,4 +311,160 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
     assert.equal(emitted[1]?.kind, "rate_limit");
     await p429.destroy();
   });
+
+  it("P1.2: errores fatales HLS.js 401, 403 y 429 se clasifican sin marcar health=false y 401 cierra sesión", async () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    class FakeHls {
+      static isSupported() {
+        return true;
+      }
+      static Events = {
+        MANIFEST_PARSED: "manifestParsed",
+        FRAG_BUFFERED: "fragBuffered",
+        ERROR: "error",
+      };
+      on(event: string, fn: (...args: unknown[]) => void) {
+        listeners.set(event, fn);
+      }
+      loadSource() { /* noop */ }
+      attachMedia() { /* noop */ }
+      destroy() { /* noop */ }
+      startLoad() { /* noop */ }
+      recoverMediaError() { /* noop */ }
+    }
+
+    const added = addChannel(emptyCatalog(), { name: "Canal HLS", acestreamId: "a".repeat(40) });
+    const state = createAppState();
+    state.catalog = added.catalog;
+    state.activeChannelId = added.channel.id;
+    state.activeSourceId = added.source.id;
+    const healthReports: boolean[] = [];
+    const unauth: string[] = [];
+    state.api = makeApi({
+      reportSourceHealth: async (_id, ok) => {
+        healthReports.push(ok);
+        return { source: added.source };
+      },
+    });
+    const ui = {
+      renderList: () => undefined,
+      renderStage: () => undefined,
+      onUnauthorized: (msg: string) => unauth.push(msg),
+    };
+
+    for (const [code, expectedKind] of [
+      [403, "forbidden"],
+      [429, "rate_limit"],
+      [401, "auth"],
+    ] as const) {
+      listeners.clear();
+      const video = new FakeVideo();
+      const failures: PlayerFailure[] = [];
+      const player = createPlayer(
+        video as unknown as HTMLVideoElement,
+        state.api,
+        "tok",
+        () => undefined,
+        {
+          loadHls: async () => ({ default: FakeHls as never }),
+          onFatal: (failure) => failures.push(failure),
+        },
+      );
+      await player.play("a".repeat(40), "Canal HLS");
+      listeners.get("error")?.("error", {
+        type: "networkError",
+        fatal: true,
+        response: { code },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0]?.kind, expectedKind);
+      assert.equal(failures[0]?.status, code);
+      await handlePlaybackFailure(state, ui, failures[0]);
+      await player.destroy();
+    }
+
+    assert.deepEqual(healthReports, []);
+    assert.equal(unauth.length, 1);
+  });
+
+  it("P2.3: evento pause atrasado al cambiar de canal A a B no pone B en pausa", async () => {
+    delete fakeWin.MediaSource;
+    const video = new FakeVideo();
+    const states: PlayerState[] = [];
+    let openCount = 0;
+    const api = makeApi({
+      open: async () => {
+        openCount += 1;
+        return {
+          sessionId: `sess-${openCount}`,
+          playbackId: `pb-${openCount}`,
+          manifestUrl: `/v1/hls/sess-${openCount}/index.m3u8`,
+        };
+      },
+    });
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      (s) => states.push(s),
+    );
+
+    await player.play("a".repeat(40), "Canal A");
+    video.paused = false;
+    video.dispatch("playing");
+
+    // Cambiamos a Canal B: durante el cambio releaseCurrent pausa el video.
+    const switchPromise = player.play("b".repeat(40), "Canal B");
+    video.dispatch("pause");
+    await switchPromise;
+
+    video.paused = false;
+    video.dispatch("playing");
+    assert.equal(states.at(-1)?.phase, "playing");
+    await player.destroy();
+  });
+
+  it("P2.4: destroy() limpia MediaSession solo si la instancia sigue siendo propietaria activa", async () => {
+    delete fakeWin.MediaSource;
+    const origNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    const handlers = new Map<string, unknown>();
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        mediaSession: {
+          metadata: null,
+          setActionHandler(action: string, fn: unknown) {
+            handlers.set(action, fn);
+          },
+        },
+      },
+    });
+    try {
+      const video = new FakeVideo();
+      const api = makeApi();
+      const p1 = createPlayer(video as unknown as HTMLVideoElement, api, "t1", () => undefined);
+      const p2 = createPlayer(video as unknown as HTMLVideoElement, api, "t2", () => undefined);
+
+      await p1.play("a".repeat(40), "Canal 1");
+      assert.equal(typeof handlers.get("play"), "function");
+
+      await p2.play("b".repeat(40), "Canal 2");
+      const p2Play = handlers.get("play");
+      assert.equal(typeof p2Play, "function");
+
+      // Destruir p1 NO debe limpiar los handlers de p2.
+      await p1.destroy();
+      assert.equal(handlers.get("play"), p2Play);
+
+      // Destruir p2 SÍ limpia los handlers.
+      await p2.destroy();
+      assert.equal(handlers.get("play"), null);
+      assert.equal(handlers.get("pause"), null);
+      assert.equal(handlers.get("stop"), null);
+    } finally {
+      if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
+    }
+  });
 });

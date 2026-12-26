@@ -4,7 +4,8 @@ import { HttpError } from "./errors.ts";
 
 export const DEFAULT_PAIRING_TTL_MS = 5 * 60_000;
 export const DEFAULT_MAX_ACTIVE_PAIRING_CODES = 5;
-export const DEFAULT_PAIRING_MAX_FAILURES = 5;
+export const DEFAULT_PAIRING_MAX_FAILURES = 10;
+export const DEFAULT_PAIRING_MAX_GLOBAL_FAILURES = 30;
 export const DEFAULT_PAIRING_RATE_WINDOW_MS = 60_000;
 
 const CODE_RE = /^\d{6}$/;
@@ -37,6 +38,7 @@ export type PairingOptions = {
   ttlMs?: number;
   maxActiveCodes?: number;
   maxFailures?: number;
+  maxGlobalFailures?: number;
   rateWindowMs?: number;
 };
 
@@ -50,6 +52,8 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
   const ttlMs = opts.ttlMs ?? DEFAULT_PAIRING_TTL_MS;
   const maxActiveCodes = opts.maxActiveCodes ?? DEFAULT_MAX_ACTIVE_PAIRING_CODES;
   const maxFailures = opts.maxFailures ?? DEFAULT_PAIRING_MAX_FAILURES;
+  const maxGlobalFailures = opts.maxGlobalFailures
+    ?? (opts.maxFailures !== undefined ? opts.maxFailures : DEFAULT_PAIRING_MAX_GLOBAL_FAILURES);
   const rateWindowMs = opts.rateWindowMs ?? DEFAULT_PAIRING_RATE_WINDOW_MS;
 
   const active = new Map<string, ActiveCode>();
@@ -64,24 +68,24 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
     }
   }
 
-  function isRateLimited(clientKey: string, now: number): boolean {
+  function isRateLimited(clientKey: string, now: number, limit: number): boolean {
     const win = attempts.get(clientKey);
     if (!win) return false;
     if (now >= win.resetAt) {
       attempts.delete(clientKey);
       return false;
     }
-    return win.failures >= maxFailures;
+    return win.failures >= limit;
   }
 
-  function recordFailure(clientKey: string, now: number): boolean {
+  function recordFailure(clientKey: string, now: number, limit: number): boolean {
     const current = attempts.get(clientKey);
     const win: AttemptWindow = current && now < current.resetAt
       ? current
       : { failures: 0, resetAt: now + rateWindowMs };
     win.failures += 1;
     attempts.set(clientKey, win);
-    return win.failures > maxFailures;
+    return win.failures > limit;
   }
 
   function generateUniqueCode(): string {
@@ -112,10 +116,14 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       const now = opts.clock.now();
       prune(now);
       const key = clientKey || "unknown";
+      // Comprobar rate limit SIEMPRE antes de comparar contra active (cero oráculo).
+      if (
+        isRateLimited(PAIRING_GLOBAL_RATE_KEY, now, maxGlobalFailures)
+        || isRateLimited(key, now, maxFailures)
+      ) {
+        return { ok: false, status: 429, error: "too_many_attempts" };
+      }
       if (typeof rawCode !== "string" || !CODE_RE.test(rawCode)) {
-        if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
-          return { ok: false, status: 429, error: "too_many_attempts" };
-        }
         return { ok: false, status: 400, error: "invalid_code" };
       }
 
@@ -129,11 +137,8 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
       }
 
       if (!matchedCode) {
-        if (isRateLimited(PAIRING_GLOBAL_RATE_KEY, now) || isRateLimited(key, now)) {
-          return { ok: false, status: 429, error: "too_many_attempts" };
-        }
-        const exceededPerClient = recordFailure(key, now);
-        const exceededGlobal = recordFailure(PAIRING_GLOBAL_RATE_KEY, now);
+        const exceededPerClient = recordFailure(key, now, maxFailures);
+        const exceededGlobal = recordFailure(PAIRING_GLOBAL_RATE_KEY, now, maxGlobalFailures);
         if (exceededPerClient || exceededGlobal) {
           return { ok: false, status: 429, error: "too_many_attempts" };
         }
@@ -142,7 +147,7 @@ export function createPairingManager(opts: PairingOptions): PairingManager {
 
       active.delete(matchedCode);
       attempts.delete(key);
-      attempts.delete(PAIRING_GLOBAL_RATE_KEY);
+      // Nunca borrar el contador global en un canje válido.
       return { ok: true };
     },
 

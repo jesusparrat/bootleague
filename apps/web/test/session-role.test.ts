@@ -5,8 +5,10 @@ import {
   applyAdminChrome,
   applyAgendaAddWrap,
   canManageCatalog,
+  enterWithFailClosedRole,
   parseSessionRole,
   shouldShowOverlaySettings,
+  type SessionRole,
 } from "../src/session-role.ts";
 
 describe("session-role", () => {
@@ -89,5 +91,62 @@ describe("session-role", () => {
     applyAgendaAddWrap(null, wrap, addButton, false);
     assert.equal(wrap.hidden, true);
     assert.equal(addButton.disabled, true);
+  });
+
+  it("P1.3: enterWithFailClosedRole limpia permisos visuales antes de cargar catálogo y ante 503 o fallo de /v1/me", async () => {
+    const makeTargets = () => ({
+      addForm: { hidden: false } as HTMLElement,
+      importSection: { hidden: false } as HTMLElement,
+      manageSection: { hidden: false } as HTMLElement,
+      pairOpen: { hidden: false } as HTMLButtonElement,
+      agendaCreateDetails: { hidden: false } as HTMLElement,
+      agendaImportDetails: { hidden: false } as HTMLElement,
+    });
+
+    // admin -> lector con catálogo 503
+    let role: SessionRole | null = "admin";
+    let targets = makeTargets();
+    const res1 = await enterWithFailClosedRole({
+      setRole: (r) => { role = r; },
+      applyChrome: (r) => applyAdminChrome(r, targets),
+      loadCatalog: async () => { throw new Error("503 Service Unavailable"); },
+      loadMe: async () => ({ role: "lector" }),
+    });
+    assert.equal(res1.status, "catalog-error");
+    assert.equal(role, null);
+    assert.equal(targets.addForm.hidden, true);
+    assert.equal(targets.pairOpen.hidden, true);
+
+    // admin -> lector con fallo temporal de /v1/me
+    role = "admin";
+    targets = makeTargets();
+    const res2 = await enterWithFailClosedRole({
+      setRole: (r) => { role = r; },
+      applyChrome: (r) => applyAdminChrome(r, targets),
+      loadCatalog: async () => undefined,
+      loadMe: async () => { throw new Error("network error"); },
+    });
+    assert.equal(res2.status, "ok");
+    if (res2.status === "ok") {
+      assert.equal(res2.role, null);
+      assert.equal(res2.meFailed, true);
+    }
+    assert.equal(role, null);
+    assert.equal(targets.addForm.hidden, true);
+    assert.equal(targets.pairOpen.hidden, true);
+
+    // lector -> admin con catálogo 503 (reintento fallido tampoco restaura ni habilita admin)
+    role = "lector";
+    targets = makeTargets();
+    const res3 = await enterWithFailClosedRole({
+      setRole: (r) => { role = r; },
+      applyChrome: (r) => applyAdminChrome(r, targets),
+      loadCatalog: async () => { throw new Error("503 Service Unavailable"); },
+      loadMe: async () => ({ role: "admin" }),
+    });
+    assert.equal(res3.status, "catalog-error");
+    assert.equal(role, null);
+    assert.equal(targets.addForm.hidden, true);
+    assert.equal(targets.pairOpen.hidden, true);
   });
 });

@@ -68,6 +68,8 @@ export type Player = {
   currentAce(): string | null;
 };
 
+let mediaSessionOwner: symbol | null = null;
+
 export function createPlayer(
   video: HTMLVideoElement,
   api: Api,
@@ -76,9 +78,12 @@ export function createPlayer(
   callbacks: PlayerCallbacks = {},
 ): Player {
   const loadHls = callbacks.loadHls ?? (() => import("hls.js"));
+  const instanceOwner = Symbol("bootleague-player");
   let hls: HlsJs | null = null;
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
   let generation = 0;
+  let activeVideoGeneration: number | null = null;
+  let switchingSource = false;
   let statTimer: number | null = null;
   let networkRetryTimer: number | null = null;
   let preheatAbort: AbortController | null = null;
@@ -325,12 +330,15 @@ export function createPlayer(
     });
   };
 
+  function isVideoEventActive(): boolean {
+    return !switchingSource && Boolean(current) && activeVideoGeneration === generation;
+  }
+
   const onPlaying = () => {
-    if (current) {
-      markHlsPlaying(hlsRecovery, Date.now());
-      if (phase !== "playing") {
-        emit({ phase: "playing", message: "Señal en marcha." });
-      }
+    if (!isVideoEventActive()) return;
+    markHlsPlaying(hlsRecovery, Date.now());
+    if (phase !== "playing") {
+      emit({ phase: "playing", message: "Señal en marcha." });
     }
     if (nativeMode && current && nativeWatchdogGeneration !== generation) {
       startNativeWatchdog(generation);
@@ -338,7 +346,7 @@ export function createPlayer(
   };
 
   const onPause = () => {
-    if (!current || nativeReloadPending) return;
+    if (!isVideoEventActive() || nativeReloadPending) return;
     if (video.ended) {
       emit({ phase: "ended", message: "La emisión ha terminado." });
       return;
@@ -349,21 +357,21 @@ export function createPlayer(
   };
 
   const onWaiting = () => {
-    if (!current || video.paused || video.ended) return;
+    if (!isVideoEventActive() || video.paused || video.ended) return;
     if (phase !== "buffering") {
       emit({ phase: "buffering", message: "Esperando buffer." });
     }
   };
 
   const onStalled = () => {
-    if (!current || video.paused || video.ended) return;
+    if (!isVideoEventActive() || video.paused || video.ended) return;
     if (phase !== "buffering") {
       emit({ phase: "buffering", message: "Señal detenida, esperando buffer." });
     }
   };
 
   const onCanPlay = () => {
-    if (!current || video.ended) return;
+    if (!isVideoEventActive() || video.ended) return;
     if (!video.paused && phase === "buffering") {
       emit({ phase: "playing", message: "Señal en marcha." });
       return;
@@ -374,14 +382,14 @@ export function createPlayer(
   };
 
   const onEnded = () => {
-    if (!current) return;
+    if (!isVideoEventActive()) return;
     emit({ phase: "ended", message: "La emisión ha terminado." });
   };
 
   const onVideoError = () => {
-    if (!nativeMode || !current || nativeReloadPending) return;
+    if (!isVideoEventActive() || !nativeMode || nativeReloadPending) return;
     const mine = generation;
-    const manifestUrl = current.manifestUrl;
+    const manifestUrl = current!.manifestUrl;
     if (!nativeReloadUsed) {
       nativeReloadPending = true;
       nativeReloadUsed = true;
@@ -417,6 +425,8 @@ export function createPlayer(
   video.addEventListener("error", onVideoError);
 
   async function releaseCurrent(silent = false) {
+    switchingSource = true;
+    activeVideoGeneration = null;
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();
@@ -430,6 +440,7 @@ export function createPlayer(
     video.load();
     const previous = current;
     current = null;
+    switchingSource = false;
     if (!previous) return;
     try {
       await api.release(previous.sessionId, previous.playbackId);
@@ -472,6 +483,8 @@ export function createPlayer(
 
     async destroy() {
       generation += 1;
+      activeVideoGeneration = null;
+      clearMediaSessionHandlers(instanceOwner);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       video.removeEventListener("playing", onPlaying);
@@ -618,15 +631,43 @@ export function createPlayer(
                 response?: { code?: number };
                 networkDetails?: unknown;
               };
+              const status = details.response?.code;
               recordIncident({
                 source: "hls",
                 hlsType: details.type,
                 hlsDetails: details.details,
                 fatal: details.fatal,
-                status: details.response?.code || undefined,
+                status: status || undefined,
                 upstreamReason: readUpstreamReason(details.networkDetails),
                 detail: "Error de hls.js.",
               });
+              if (status === 401) {
+                void invokeFatal(
+                  mine,
+                  "Tu sesión ha caducado o no es válida. Vuelve a entrar.",
+                  "auth",
+                  status,
+                );
+                return;
+              }
+              if (status === 403) {
+                void invokeFatal(
+                  mine,
+                  "No tienes permiso para reproducir este canal.",
+                  "forbidden",
+                  status,
+                );
+                return;
+              }
+              if (status === 429) {
+                void invokeFatal(
+                  mine,
+                  "Demasiadas peticiones o límite de sesiones alcanzado. Espera un momento.",
+                  "rate_limit",
+                  status,
+                );
+                return;
+              }
               const decision = decideHlsFatalError(data, hlsRecovery, Date.now(), bufferAheadSec());
               if (decision.action === "micro-cut") {
                 stopNetworkRetry();
@@ -657,9 +698,10 @@ export function createPlayer(
               );
             });
 
+            activeVideoGeneration = mine;
             player.loadSource(session.manifestUrl);
             player.attachMedia(video);
-            setMediaMetadata(title, mediaHandlers);
+            setMediaMetadata(title, mediaHandlers, instanceOwner);
             return;
           }
         }
@@ -699,9 +741,10 @@ export function createPlayer(
         }
 
         nativeMode = true;
+        activeVideoGeneration = mine;
         startNativeStartupGrace(mine);
         video.src = session.manifestUrl;
-        setMediaMetadata(title, mediaHandlers);
+        setMediaMetadata(title, mediaHandlers, instanceOwner);
         try {
           await video.play();
           if (mine !== generation) return;
@@ -775,7 +818,7 @@ type MediaActionHandlers = {
   onStop: () => void;
 };
 
-function setMediaMetadata(title: string, handlers?: MediaActionHandlers) {
+function setMediaMetadata(title: string, handlers: MediaActionHandlers | undefined, owner: symbol) {
   if (!("mediaSession" in navigator)) return;
   try {
     if (typeof MediaMetadata !== "undefined") {
@@ -785,6 +828,7 @@ function setMediaMetadata(title: string, handlers?: MediaActionHandlers) {
     // Algunos entornos no soportan MediaMetadata.
   }
   if (!handlers || typeof navigator.mediaSession.setActionHandler !== "function") return;
+  mediaSessionOwner = owner;
   const bind = (action: MediaSessionAction, fn: () => void) => {
     try {
       navigator.mediaSession.setActionHandler(action, fn);
@@ -795,4 +839,17 @@ function setMediaMetadata(title: string, handlers?: MediaActionHandlers) {
   bind("play", handlers.onPlay);
   bind("pause", handlers.onPause);
   bind("stop", handlers.onStop);
+}
+
+function clearMediaSessionHandlers(owner: symbol) {
+  if (mediaSessionOwner !== owner) return;
+  mediaSessionOwner = null;
+  if (!("mediaSession" in navigator) || typeof navigator.mediaSession.setActionHandler !== "function") return;
+  for (const action of ["play", "pause", "stop"] as const) {
+    try {
+      navigator.mediaSession.setActionHandler(action, null);
+    } catch {
+      // Acción no soportada por este navegador.
+    }
+  }
 }

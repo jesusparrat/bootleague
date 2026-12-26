@@ -181,4 +181,52 @@ describe("adaptador de fullscreen PC + iOS", () => {
     assert.match(blocked[0] ?? "", /reanudar/i);
     adapter.destroy();
   });
+
+  it("P2.1: promesa obsoleta de requestFullscreen() no dispara fallback webkitEnterFullscreen() tras exit/destroy", async () => {
+    const doc = makeFakeDoc();
+    let rejectReq: ((err: Error) => void) | null = null;
+    const video = makeFakeVideo();
+    const adapter = createFullscreenAdapter({
+      container: {
+        requestFullscreen: () => new Promise<void>((_resolve, reject) => {
+          rejectReq = reject;
+        }),
+      },
+      video,
+      doc,
+    });
+
+    const enterPromise = adapter.enter();
+    await adapter.exit();
+    rejectReq?.(new Error("late rejection"));
+    await enterPromise;
+
+    assert.equal(video.enterCalls, 0);
+    assert.equal(adapter.isActive(), false);
+    adapter.destroy();
+  });
+
+  it("P2.2: pausa dentro de fullscreen nativo (webkitDisplayingFullscreen) no fuerza play() al salir", async () => {
+    const doc = makeFakeDoc();
+    const notices: string[] = [];
+    const video = makeFakeVideo({ paused: false });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+      onResumeBlocked: (msg) => notices.push(msg),
+    });
+
+    await adapter.enter();
+    video.webkitDisplayingFullscreen = true;
+    video.paused = true;
+    video.emit("pause");
+    video.webkitDisplayingFullscreen = false;
+    video.emit("webkitendfullscreen");
+
+    assert.equal(video.playCalls, 0);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0] ?? "", /pausado/i);
+    adapter.destroy();
+  });
 });
