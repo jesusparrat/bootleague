@@ -272,45 +272,26 @@ export function createAuthStore(opts: {
       if (id === "master") {
         return { ok: false, status: 400, error: "No se puede revocar el dispositivo maestro." };
       }
-      const existing = db
-        .prepare("SELECT id, role, revoked_at FROM devices WHERE id = ? LIMIT 1")
-        .get(id) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
-      if (!existing) {
-        return { ok: false, status: 404, error: "No existe ese dispositivo." };
-      }
-      if (existing.revoked_at) {
-        return { ok: true, status: 200 };
-      }
-      if (existing.role === "admin") {
-        const adminCount = db
-          .prepare(
-            "SELECT COUNT(*) AS n FROM devices WHERE role = 'admin' AND revoked_at IS NULL",
-          )
-          .get() as { n: number };
-        if (adminCount.n <= 1) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const current = db
+          .prepare("SELECT id, role, revoked_at FROM devices WHERE id = ? LIMIT 1")
+          .get(id) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
+        if (!current) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe ese dispositivo." };
+        }
+        if (current.revoked_at) {
+          db.exec("COMMIT");
+          return { ok: true, status: 200 };
+        }
+        if (current.role === "admin" && countActiveAdmins() <= 1) {
+          db.exec("ROLLBACK");
           return {
             ok: false,
             status: 409,
             error: "No se puede revocar el último administrador registrado.",
           };
-        }
-      }
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        if (existing.role === "admin") {
-          const again = db
-            .prepare(
-              "SELECT COUNT(*) AS n FROM devices WHERE role = 'admin' AND revoked_at IS NULL",
-            )
-            .get() as { n: number };
-          if (again.n <= 1) {
-            db.exec("ROLLBACK");
-            return {
-              ok: false,
-              status: 409,
-              error: "No se puede revocar el último administrador registrado.",
-            };
-          }
         }
         db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").run(revokedAtIso, id);
         lastSeenWrites.delete(id);
@@ -328,22 +309,6 @@ export function createAuthStore(opts: {
       }
       if (patch.name === undefined && patch.role === undefined) {
         return { ok: false, status: 400, error: "Indica name o role." };
-      }
-      const existing = db
-        .prepare("SELECT id, role, revoked_at FROM devices WHERE id = ? LIMIT 1")
-        .get(id) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
-      if (!existing || existing.revoked_at) {
-        return { ok: false, status: 404, error: "No existe ese dispositivo." };
-      }
-      const demotingLastAdmin = existing.role === "admin"
-        && patch.role === "lector"
-        && countActiveAdmins() <= 1;
-      if (demotingLastAdmin) {
-        return {
-          ok: false,
-          status: 409,
-          error: "No se puede degradar el último administrador registrado.",
-        };
       }
       db.exec("BEGIN IMMEDIATE");
       try {
@@ -431,10 +396,20 @@ export function sanitizeDeviceName(raw: unknown): string {
   return trimmed.slice(0, DEVICE_NAME_MAX);
 }
 
-/** Nombre válido para PATCH: recortado, no vacío y de 1 a 80 caracteres. */
+function hasControlOrZeroWidth(raw: string): boolean {
+  for (const ch of raw) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ZERO_WIDTH.has(code)) return true;
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Nombre válido para PATCH: recortado, sin controles ni ancho cero y de 1 a 80 caracteres. */
 export function normalizeDeviceName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
-  const trimmed = stripDeviceName(raw);
+  if (hasControlOrZeroWidth(raw)) return null;
+  const trimmed = raw.trim().replace(/\s+/g, " ");
   if (!trimmed || trimmed.length > DEVICE_NAME_MAX) return null;
   return trimmed;
 }

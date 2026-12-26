@@ -1,0 +1,222 @@
+.devices-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: var(--glass-base);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+
+.devices-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.devices-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.devices-status {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-tint);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.devices-status[data-kind="error"] {
+  border-color: var(--tier-bad);
+  color: var(--tier-bad);
+}
+
+.devices-status[data-kind="ok"] {
+  border-color: var(--tier-ok);
+  color: var(--tier-ok);
+}
+
+.devices-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.devices-empty {
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  color: var(--ink-3);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.devices-item {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-tint);
+}
+
+.devices-item--revoked {
+  opacity: 0.65;
+}
+
+.devices-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.devices-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.devices-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.devices-name {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.devices-meta {
+  font-size: 0.8125rem;
+  color: var(--ink-3);
+}
+
+.devices-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+
+.devices-badge--admin {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.devices-badge--lector {
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+
+.devices-badge--current {
+  border-color: var(--secondary);
+  color: var(--secondary);
+}
+
+.devices-badge--revoked {
+  border-color: var(--tier-bad);
+  color: var(--tier-bad);
+}
+
+.devices-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.devices-rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.devices-input {
+  min-width: 180px;
+  flex: 1 1 180px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.devices-input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.devices-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.devices-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.devices-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.devices-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.devices-btn--primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.devices-btn--primary:hover:not(:disabled) {
+  background: var(--primary);
+  opacity: 0.9;
+}
+
+.devices-btn--ghost {
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+
+.devices-btn--danger {
+  border-color: var(--tier-bad);
+  color: var(--tier-bad);
+}
+
+.devices-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tier-bad) 14%, transparent);
+}

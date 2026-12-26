@@ -47,6 +47,7 @@ import {
 } from "./healthReportThrottle.ts";
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
+import { createLogoProxy, type LogoProxy, type LogoProxyOptions } from "./logoProxy.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
 import { createPairingManager, type PairingManager, type PairingOptions } from "./pairing.ts";
 import {
@@ -77,6 +78,8 @@ export type AppDeps = {
   authStore?: AuthStore;
   healthReportThrottle?: HealthReportThrottle;
   healthReportThrottleMs?: number;
+  logoProxy?: LogoProxy;
+  logoProxyOptions?: Omit<LogoProxyOptions, "clock">;
 };
 
 export type AppServer = Server & {
@@ -115,6 +118,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const healthReportThrottle = deps.healthReportThrottle ?? createHealthReportThrottle({
     clock: config.clock,
     windowMs: deps.healthReportThrottleMs ?? DEFAULT_HEALTH_REPORT_THROTTLE_MS,
+  });
+  const logoProxy = deps.logoProxy ?? createLogoProxy({
+    clock: config.clock,
+    ...deps.logoProxyOptions,
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
   const sessionOpenHits = new Map<string, number[]>();
@@ -336,6 +343,27 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (req.method === "GET" && url.pathname === "/v1/stats") {
       sendJson(res, 200, ctx.role === "admin" ? sessions.stats() : sessions.statsForDevice(ctx.deviceId));
+      return true;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/logo") {
+      const targetUrl = url.searchParams.get("url") ?? "";
+      const gone = clientGone(req, res);
+      const result = await logoProxy.fetchLogo(ctx.deviceId, targetUrl, gone);
+      if (gone.aborted || res.writableEnded) return true;
+      if (!result.ok) {
+        const extraHeaders = result.retryAfterSec
+          ? { "retry-after": String(result.retryAfterSec) }
+          : undefined;
+        sendJson(res, result.status, { error: result.error, code: result.code }, extraHeaders);
+        return true;
+      }
+      res.writeHead(200, {
+        "content-type": result.mime,
+        "content-length": result.body.byteLength,
+        "cache-control": "private, max-age=86400",
+        "x-content-type-options": "nosniff",
+      });
+      res.end(result.body);
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/pairing") {
@@ -821,7 +849,7 @@ function security(res: ServerResponse) {
       "script-src 'self' blob:",
       "style-src 'self'",
       "font-src 'self' data:",
-      "img-src 'self' data:",
+      "img-src 'self' data: blob:",
       "connect-src 'self'",
       "media-src 'self' blob:",
       "worker-src 'self' blob:",
