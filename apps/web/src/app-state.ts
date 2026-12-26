@@ -11,6 +11,7 @@ export type AppState = {
   query: string;
   section: SectionFilter;
   group: string;
+  favoriteChannelIds: Set<string>;
   activeDeskTab: DeskTab;
   editingChannelId: string | null;
   agendaEvents: AgendaEvent[];
@@ -49,6 +50,7 @@ export function createAppState(): AppState {
     query: "",
     section: "all",
     group: "Todos",
+    favoriteChannelIds: new Set(),
     activeDeskTab: "channels",
     editingChannelId: null,
     agendaEvents: [],

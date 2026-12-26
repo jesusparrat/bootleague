@@ -107,6 +107,12 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.locator("#settings-close").click();
     await expect(page.locator("#settings-dialog")).toBeHidden();
     await expect(page.locator(".channel-play", { hasText: "DAZN F1" })).toBeVisible();
+
+    // Favoritos locales en dispositivo con botón estrella accesible (nunca en catalog.json).
+    await page.getByRole("button", { name: "Añadir DAZN F1 a favoritos" }).click();
+    await expect(page.getByRole("button", { name: "Quitar DAZN F1 de favoritos" })).toHaveAttribute("aria-pressed", "true");
+    const storedFavs = await page.evaluate(() => localStorage.getItem("bootleague.channel-favorites.v1"));
+    expect(storedFavs).toBeTruthy();
   });
 
   test("crea evento en Agenda, reproduce desde el canal coincidente y pasa axe en claro, oscuro y móvil 390 px", async ({ page }) => {

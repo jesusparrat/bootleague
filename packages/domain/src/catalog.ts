@@ -69,6 +69,9 @@ function parseChannel(value: unknown): Channel {
   if (record.logoUrl !== undefined) {
     channel.logoUrl = asNullableHttpsUrl(record.logoUrl);
   }
+  if (record.order !== undefined && record.order !== null) {
+    channel.order = asOptionalOrder(record.order);
+  }
   return channel;
 }
 
@@ -227,6 +230,13 @@ function asQuality(value: unknown): Quality | null {
 function asInt(value: unknown, min: number): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
     throw new CatalogError("Se esperaba un entero.");
+  }
+  return value;
+}
+
+function asOptionalOrder(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    throw new CatalogError("order tiene que ser un entero.");
   }
   return value;
 }

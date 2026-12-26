@@ -86,6 +86,9 @@ fun HomeScreen(
     onTab: (HomeTab) -> Unit,
     onGroup: (String) -> Unit,
     onToggleShowFinished: () -> Unit = {},
+    onToggleFavorite: (String) -> Unit = {},
+    onToggleEditingFavorites: () -> Unit = {},
+    onExitEditingFavorites: () -> Unit = {},
     onPlayChannel: (Channel) -> Unit,
     onPlayEventChannel: (AgendaEvent, Channel) -> Unit,
     onOpenSettings: () -> Unit,
@@ -98,12 +101,15 @@ fun HomeScreen(
     val currentOnResumeRefresh = rememberUpdatedState(onResumeRefresh)
     val errorRetryFocus = remember { FocusRequester() }
 
-    // Atrás desde Agenda vuelve a Canales; desde un grupo filtrado vuelve a "Todos".
-    BackHandler(enabled = ui.selectedTab == HomeTab.Agenda || ui.selectedGroup != "Todos") {
-        if (ui.selectedTab == HomeTab.Agenda) {
-            onTab(HomeTab.Channels)
-        } else if (ui.selectedGroup != "Todos") {
-            onGroup("Todos")
+    // Atrás sale primero del modo de edición de favoritos; desde Agenda vuelve a Canales;
+    // desde un grupo filtrado vuelve a "Todos".
+    BackHandler(
+        enabled = ui.editingFavorites || ui.selectedTab == HomeTab.Agenda || ui.selectedGroup != "Todos",
+    ) {
+        when {
+            ui.editingFavorites -> onExitEditingFavorites()
+            ui.selectedTab == HomeTab.Agenda -> onTab(HomeTab.Channels)
+            ui.selectedGroup != "Todos" -> onGroup("Todos")
         }
     }
 
@@ -262,8 +268,12 @@ fun HomeScreen(
                     groupCounts = groupCounts,
                     selectedGroup = ui.selectedGroup,
                     channels = channels,
+                    favoriteChannelIds = ui.favoriteChannelIds,
+                    editingFavorites = ui.editingFavorites,
                     lastFocusTarget = lastFocusTarget,
                     onGroup = onGroup,
+                    onToggleFavorite = onToggleFavorite,
+                    onToggleEditingFavorites = onToggleEditingFavorites,
                     onPlayChannel = onPlayChannel,
                 )
             }
@@ -279,8 +289,12 @@ private fun ChannelsTab(
     groupCounts: Map<String, Int>,
     selectedGroup: String,
     channels: List<AppViewModel.ChannelRow>,
+    favoriteChannelIds: Set<String>,
+    editingFavorites: Boolean,
     lastFocusTarget: HomeFocusTarget?,
     onGroup: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
+    onToggleEditingFavorites: () -> Unit,
     onPlayChannel: (Channel) -> Unit,
 ) {
     val palette = BootLeagueThemeTokens.palette
@@ -316,29 +330,49 @@ private fun ChannelsTab(
             .fillMaxSize()
             .padding(top = 20.dp),
     ) {
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            itemsIndexed(groups, key = { _, group -> group }) { index, group ->
-                val selected = group == selectedGroup
-                val count = groupCounts[group]
-                val chipLabel = if (count != null) "$group ($count)" else group
-                TvChip(
-                    text = chipLabel,
-                    selected = selected,
-                    onClick = { onGroup(group) },
-                    onFocusChanged = { isFocused ->
-                        if (isFocused) {
-                            scope.launch {
-                                listState.animateScrollToItem(index)
+            LazyRow(
+                state = listState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                itemsIndexed(groups, key = { _, group -> group }) { index, group ->
+                    val selected = group == selectedGroup
+                    val count = groupCounts[group]
+                    val chipLabel = if (count != null) "$group ($count)" else group
+                    TvChip(
+                        text = chipLabel,
+                        selected = selected,
+                        onClick = { onGroup(group) },
+                        onFocusChanged = { isFocused ->
+                            if (isFocused) {
+                                scope.launch {
+                                    listState.animateScrollToItem(index)
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
+            TvChip(
+                text = if (editingFavorites) "Listo favoritos" else "Fijar favoritos",
+                selected = editingFavorites,
+                onClick = onToggleEditingFavorites,
+            )
+        }
+
+        if (editingFavorites) {
+            Text(
+                text = "Pulsa OK en un canal para marcarlo o quitarlo de favoritos. Pulsa Atrás al terminar.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.primary,
+                modifier = Modifier.padding(start = 8.dp, top = 8.dp),
+            )
         }
 
         if (channels.isEmpty()) {
@@ -372,6 +406,7 @@ private fun ChannelsTab(
             ) {
                 items(channels, key = { it.channel.id }) { row ->
                     val aggregatedHealth = SourceHealthLabel.aggregateChannelHealth(row.sources)
+                    val isFavorite = favoriteChannelIds.contains(row.channel.id)
                     val cardModifier = if (row.channel.id == targetChannelId) {
                         Modifier
                             .fillMaxWidth()
@@ -380,7 +415,15 @@ private fun ChannelsTab(
                         Modifier.fillMaxWidth()
                     }
                     TvCard(
-                        onClick = { onPlayChannel(row.channel) },
+                        onClick = {
+                            if (editingFavorites) {
+                                onToggleFavorite(row.channel.id)
+                            } else {
+                                onPlayChannel(row.channel)
+                            }
+                        },
+                        onLongClick = { onToggleFavorite(row.channel.id) },
+                        selected = isFavorite,
                         modifier = cardModifier,
                     ) {
                         Row(
@@ -410,18 +453,34 @@ private fun ChannelsTab(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    val quality = row.primary.quality
-                                    if (!quality.isNullOrBlank()) {
-                                        Text(
-                                            text = quality,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.primary,
-                                            modifier = Modifier
-                                                .padding(start = 10.dp)
-                                                .clip(TvShape)
-                                                .border(1.dp, palette.lineStrong, TvShape)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    ) {
+                                        if (isFavorite) {
+                                            Text(
+                                                text = "★",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.onPrimary,
+                                                modifier = Modifier
+                                                    .clip(TvShape)
+                                                    .background(palette.primary)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        val quality = row.primary.quality
+                                        if (!quality.isNullOrBlank()) {
+                                            Text(
+                                                text = quality,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.primary,
+                                                modifier = Modifier
+                                                    .clip(TvShape)
+                                                    .border(1.dp, palette.lineStrong, TvShape)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 val sourceCountLabel = if (row.sources.size == 1) {
@@ -430,13 +489,13 @@ private fun ChannelsTab(
                                     "${row.sources.size} fuentes"
                                 }
                                 val groupName = row.channel.group.trim()
-                                val metaLine = if (groupName.isNotEmpty()) {
-                                    "$groupName · $sourceCountLabel"
-                                } else {
-                                    sourceCountLabel
+                                val metaParts = buildList {
+                                    if (isFavorite) add("Favorito")
+                                    if (groupName.isNotEmpty()) add(groupName)
+                                    add(sourceCountLabel)
                                 }
                                 Text(
-                                    text = metaLine,
+                                    text = metaParts.joinToString(" · "),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.ink2,
                                     maxLines = 1,

@@ -8,10 +8,33 @@ import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
+  onToggleFavorite?(channelId: string): void;
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
   loadLogo?(url: string, signal?: AbortSignal): Promise<string | null>;
 };
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createStarSvg(filled: boolean): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute(
+    "d",
+    "M12 3.5l2.65 5.37 5.93.86-4.29 4.18 1.01 5.91L12 17.03l-5.3 2.79 1.01-5.91-4.29-4.18 5.93-.86L12 3.5z",
+  );
+  path.setAttribute("fill", filled ? "currentColor" : "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.8");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
 
 const SECTION_LABELS: Record<Section, string> = {
   sports: "Deportes",
@@ -106,6 +129,12 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   const focusedGroup = activeGroupEl instanceof HTMLButtonElement && dom.groups.contains(activeGroupEl)
     ? activeGroupEl.dataset.group ?? null
     : null;
+  const focusedFavChannelId = activeGroupEl instanceof HTMLButtonElement
+    && dom.channels.contains(activeGroupEl)
+    && activeGroupEl.classList.contains("channel-fav")
+    ? activeGroupEl.dataset.channelId ?? null
+    : null;
+
   dom.groups.replaceChildren();
   const all = chip("Todos", scopedChannels.length, state.group === "Todos");
   all.dataset.group = "Todos";
@@ -147,8 +176,10 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   }
 
   visible.forEach((item, index) => {
+    const isFavorite = state.favoriteChannelIds.has(item.channel.id);
     const row = document.createElement("li");
     row.className = item.channel.id === state.activeChannelId ? "channel is-on" : "channel";
+    if (isFavorite) row.classList.add("is-fav");
 
     const play = document.createElement("button");
     play.type = "button";
@@ -225,9 +256,30 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
       actions.onPlayChannel(item.channel.id, item.primary.id);
     });
 
-    row.append(play);
+    const favBtn = document.createElement("button");
+    favBtn.type = "button";
+    favBtn.className = isFavorite ? "channel-fav is-fav" : "channel-fav";
+    favBtn.dataset.channelId = item.channel.id;
+    favBtn.setAttribute("aria-pressed", isFavorite ? "true" : "false");
+    favBtn.setAttribute(
+      "aria-label",
+      isFavorite ? `Quitar ${item.channel.name} de favoritos` : `Añadir ${item.channel.name} a favoritos`,
+    );
+    favBtn.title = isFavorite ? "Quitar de favoritos" : "Añadir a favoritos";
+    favBtn.append(createStarSvg(isFavorite));
+    favBtn.addEventListener("click", () => {
+      actions.onToggleFavorite?.(item.channel.id);
+    });
+
+    row.append(play, favBtn);
     dom.channels.append(row);
   });
+
+  if (focusedFavChannelId) {
+    const match = Array.from(dom.channels.querySelectorAll<HTMLButtonElement>(".channel-fav"))
+      .find((btn) => btn.dataset.channelId === focusedFavChannelId);
+    match?.focus();
+  }
 
   renderManageChannels(state, actions);
 }

@@ -1339,7 +1339,8 @@ textarea {
 
 .channels li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1353,7 +1354,7 @@ textarea {
   width: 100%;
   min-height: 54px;
   text-align: left;
-  padding: 8px 10px;
+  padding: 8px 6px 8px 10px;
   transition: box-shadow 140ms ease, transform 140ms var(--ease-out);
 }
 
@@ -1361,9 +1362,37 @@ textarea {
   background: var(--surface-hover);
 }
 
+.channel-fav {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.channel-fav:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.channel-fav.is-fav,
+.channel-fav[aria-pressed="true"] {
+  color: var(--primary);
+}
+
 .channel.is-on .channel-play {
   background: var(--glass-bg);
   box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.channel.is-on .channel-fav {
+  background: var(--glass-bg);
 }
 
 .channel.is-on .channel-dial {

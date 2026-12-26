@@ -53,8 +53,10 @@ import {
   enterWithFailClosedRole,
 } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
+import { readFavoriteChannelIds, toggleFavoriteChannelId } from "./favorites.ts";
 
 const state = createAppState();
+state.favoriteChannelIds = readFavoriteChannelIds();
 
 const ui = {
   renderList() {
@@ -144,6 +146,10 @@ const listActions = {
     if (!channel || !source) return;
     scrollStageIntoViewIfNeeded();
     void playSource(state, ui, channel, source, { manual: false });
+  },
+  onToggleFavorite(channelId: string) {
+    state.favoriteChannelIds = toggleFavoriteChannelId(state.favoriteChannelIds, channelId);
+    ui.renderList();
   },
   onEditChannel(channelId: string) {
     channelEditor.open(channelId);

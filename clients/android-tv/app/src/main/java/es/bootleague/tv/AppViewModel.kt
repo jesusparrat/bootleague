@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.Channel
+import es.bootleague.tv.domain.ChannelOrdering
 import es.bootleague.tv.domain.EventMatching
 import es.bootleague.tv.domain.FailoverCoordinator
 import es.bootleague.tv.domain.ServiceDayGroup
@@ -19,6 +20,7 @@ import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
 import es.bootleague.tv.prefs.ConnectionPreferences
+import es.bootleague.tv.prefs.FavoriteChannelsPreferences
 import es.bootleague.tv.prefs.UiPreferences
 import es.bootleague.tv.ui.components.ChannelLogoCache
 import es.bootleague.tv.ui.theme.BootLeaguePalette
@@ -59,6 +61,8 @@ data class HomeUi(
     val selectedTab: HomeTab = HomeTab.Channels,
     val selectedGroup: String = "Todos",
     val showFinishedEvents: Boolean = false,
+    val favoriteChannelIds: Set<String> = emptySet(),
+    val editingFavorites: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -123,6 +127,7 @@ object HomeFocusResolver {
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = ConnectionPreferences(application)
     private val uiPrefs = UiPreferences(application)
+    private val favoritePrefs = FavoriteChannelsPreferences(application)
     private val sharedHttpClient: OkHttpClient = GatewayClient.defaultHttp(application.cacheDir)
 
     private val _palette = MutableStateFlow(uiPrefs.readPalette())
@@ -146,7 +151,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
     val connection: StateFlow<ConnectionUi> = _connection.asStateFlow()
 
-    private val _home = MutableStateFlow(HomeUi())
+    private val _home = MutableStateFlow(
+        HomeUi(favoriteChannelIds = favoritePrefs.readFavorites()),
+    )
     val home: StateFlow<HomeUi> = _home.asStateFlow()
 
     private val _playback = MutableStateFlow<ActivePlayback?>(null)
@@ -209,7 +216,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         ChannelLogoCache.clear()
         _playback.value = null
         _lastHomeFocusTarget.value = null
-        _home.value = HomeUi()
+        _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
         _playerRound = PlaybackRound()
         _connection.value = ConnectionUi(
             gatewayUrl = "",
@@ -453,7 +460,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectHomeTab(tab: HomeTab) {
-        _home.value = _home.value.copy(selectedTab = tab)
+        _home.value = _home.value.copy(
+            selectedTab = tab,
+            editingFavorites = if (tab == HomeTab.Channels) _home.value.editingFavorites else false,
+        )
     }
 
     fun selectGroup(group: String) {
@@ -462,6 +472,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShowFinishedEvents() {
         _home.value = _home.value.copy(showFinishedEvents = !_home.value.showFinishedEvents)
+    }
+
+    fun toggleFavoriteChannel(channelId: String) {
+        val updated = favoritePrefs.toggleFavorite(channelId)
+        _home.value = _home.value.copy(favoriteChannelIds = updated)
+    }
+
+    fun toggleEditingFavorites() {
+        _home.value = _home.value.copy(editingFavorites = !_home.value.editingFavorites)
+    }
+
+    fun setEditingFavorites(editing: Boolean) {
+        if (_home.value.editingFavorites != editing) {
+            _home.value = _home.value.copy(editingFavorites = editing)
+        }
+    }
+
+    @VisibleForTesting
+    internal fun setCatalogForTesting(catalog: Catalog) {
+        _home.value = _home.value.copy(catalog = catalog, events = catalog.events)
     }
 
     fun reloadHomeIfStale(minIntervalMs: Long = HOME_STALE_RELOAD_MS) {
@@ -500,6 +530,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         selectedTab = _home.value.selectedTab,
                         selectedGroup = validGroup,
                         showFinishedEvents = _home.value.showFinishedEvents,
+                        favoriteChannelIds = _home.value.favoriteChannelIds,
+                        editingFavorites = _home.value.editingFavorites,
                     )
                 },
                 onFailure = { error ->
@@ -549,13 +581,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun channelsForHome(): List<ChannelRow> {
         val catalog = _home.value.catalog ?: return emptyList()
         val group = _home.value.selectedGroup
-        val collator = spanishCollator()
-        return catalog.channels.mapNotNull { channel ->
+        val orderedChannels = ChannelOrdering.sortChannelsForDisplay(
+            catalog.channels,
+            _home.value.favoriteChannelIds,
+        )
+        return orderedChannels.mapNotNull { channel ->
             val sources = SourceOrdering.sourcesForChannel(catalog.sources, channel.id)
             val primary = sources.firstOrNull() ?: return@mapNotNull null
             if (group != "Todos" && channel.group.trim() != group) return@mapNotNull null
             ChannelRow(channel, primary, sources)
-        }.sortedWith { a, b -> collator.compare(a.channel.name, b.channel.name) }
+        }
     }
 
     fun groups(): List<String> {

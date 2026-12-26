@@ -192,3 +192,62 @@ function uniqueNormalized(values: readonly string[]): string[] {
   }
   return out;
 }
+
+const ES_NAME_COLLATOR = new Intl.Collator("es-ES", { sensitivity: "base" });
+
+export type DisplayChannel = Pick<Channel, "id" | "name" | "order">;
+
+function validChannelOrder(order: number | undefined): number | null {
+  return typeof order === "number" && Number.isFinite(order) ? order : null;
+}
+
+/**
+ * Comparador determinista de canales para visualización (paridad 1:1 con ChannelOrdering.kt):
+ * 1. Favoritos primero.
+ * 2. `order` explícito ascendente (si existe).
+ * 3. Posición original en el catálogo.
+ * 4. Desempate final por nombre con collator `es-ES`.
+ */
+export function compareChannelsForDisplay(
+  a: DisplayChannel,
+  b: DisplayChannel,
+  favorites: ReadonlySet<string>,
+  indexA?: number,
+  indexB?: number,
+): number {
+  const favA = favorites.has(a.id);
+  const favB = favorites.has(b.id);
+  if (favA !== favB) return favA ? -1 : 1;
+
+  const orderA = validChannelOrder(a.order);
+  const orderB = validChannelOrder(b.order);
+  if (orderA !== null && orderB !== null) {
+    if (orderA !== orderB) return orderA - orderB;
+  } else if (orderA !== null) {
+    return -1;
+  } else if (orderB !== null) {
+    return 1;
+  }
+
+  if (indexA !== undefined && indexB !== undefined && indexA !== indexB) {
+    return indexA - indexB;
+  }
+
+  return ES_NAME_COLLATOR.compare(a.name, b.name);
+}
+
+/**
+ * Ordena canales para mostrar en la lista respetando favoritos locales, `order` explícito,
+ * posición original en el catálogo y desempate final por nombre (`es-ES`).
+ * Ignora silenciosamente identificadores favoritos que ya no existen en el catálogo.
+ */
+export function sortChannelsForDisplay<T extends DisplayChannel>(
+  channels: readonly T[],
+  favoriteIds?: Iterable<string>,
+): T[] {
+  const favorites = favoriteIds ? new Set(favoriteIds) : new Set<string>();
+  return channels
+    .map((channel, index) => ({ channel, index }))
+    .sort((a, b) => compareChannelsForDisplay(a.channel, b.channel, favorites, a.index, b.index))
+    .map((entry) => entry.channel);
+}
