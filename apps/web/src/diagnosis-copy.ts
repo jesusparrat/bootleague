@@ -17,7 +17,7 @@ const ACTION_BY_CAUSE: Record<Incident["cause"], string> = {
   engine_error:
     "El motor no responde bien: reinicia el contenedor del motor o elige otra fuente.",
   gateway_session_or_auth:
-    "El gateway ha rechazado la sesión: revisa la clave en Ajustes, vuelve a entrar o espera si hay muchas reproducciones a la vez.",
+    "El servidor ha rechazado la sesión: revisa la clave en Ajustes, vuelve a entrar o espera si hay muchas reproducciones a la vez.",
   player_error:
     "El reproductor no ha podido seguir el directo: prueba otra fuente, recarga la página o cambia de red.",
   unknown:

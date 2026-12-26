@@ -8,7 +8,7 @@ export const dom = {
   engine: must<HTMLElement>("#engine"),
   pairOpen: must<HTMLButtonElement>("#pair-open"),
   signoutButton: must<HTMLButtonElement>("#signout"),
-  pairRedeemDetails: must<HTMLDetailsElement>("#pair-redeem-details"),
+  gateManualDetails: must<HTMLDetailsElement>("#gate-manual-details"),
   pairRedeemForm: must<HTMLFormElement>("#pair-redeem-form"),
   pairRedeemName: must<HTMLInputElement>("#pair-redeem-name"),
   pairRedeemError: must<HTMLElement>("#pair-redeem-error"),

@@ -80,7 +80,7 @@ export async function createPairingCode(token: string): Promise<PairingCode> {
     return { code: data.code, expiresAt: data.expiresAt };
   }
   throw new ApiError(
-    response.status === 404 ? "Este gateway todavía no admite códigos." : data.error ?? "No se ha podido crear el código.",
+    response.status === 404 ? "Este servidor todavía no admite códigos." : data.error ?? "No se ha podido crear el código.",
     response.status,
   );
 }
@@ -98,7 +98,7 @@ export async function redeemPairingCode(code: string, name?: string): Promise<st
       credentials: "same-origin",
     });
   } catch {
-    throw new ApiError("No se ha podido contactar con el gateway.", 0);
+    throw new ApiError("No se ha podido contactar con el servidor.", 0);
   }
   const text = await response.text();
   let data: { token?: string; error?: string } = {};
@@ -115,7 +115,7 @@ export function pairingErrorMessage(status: number, error?: string): string {
   if (status === 400 || error === "invalid_code") return "El código debe tener 6 dígitos.";
   if (status === 401 || error === "pairing_invalid_or_expired") return "El código no vale o ha caducado.";
   if (status === 429 || error === "too_many_attempts") return "Demasiados intentos. Espera un poco y prueba de nuevo.";
-  if (status === 404) return "Este gateway todavía no admite códigos.";
+  if (status === 404) return "Este servidor todavía no admite códigos.";
   return "No se ha podido canjear el código.";
 }
 
@@ -130,7 +130,7 @@ export function createApi(token: string) {
     try {
       data = text ? JSON.parse(text) as typeof data : {};
     } catch {
-      if (response.ok) throw new ApiError("Respuesta no válida del gateway.", response.status);
+      if (response.ok) throw new ApiError("Respuesta no válida del servidor.", response.status);
     }
     if (!response.ok) {
       throw new ApiError(

@@ -435,13 +435,22 @@ export function createPlayer(
       if (decision === "ok") return;
       if (decision === "reload" && current) {
         nativeWatchdog = afterNativeReload(nativeWatchdog, tickNow);
+        nativeReloadPending = true;
         nativeReloadUsed = true;
         const url = current.manifestUrl;
         video.pause();
         video.removeAttribute("src");
         video.load();
         video.src = url;
-        void video.play().catch(() => undefined);
+        void video.play().catch(() => {
+          if (mine === generation && current) {
+            emit({ phase: "ready", message: "Pulsa para reanudar." });
+          }
+        }).finally(() => {
+          if (mine === generation) {
+            nativeReloadPending = false;
+          }
+        });
         return;
       }
       recordNativeTimeout("stall");
@@ -474,6 +483,9 @@ export function createPlayer(
   const onPageHide = (event: PageTransitionEvent) => {
     if (event.persisted) return;
     const leaving = current;
+    generation += 1;
+    activeVideoGeneration = null;
+    hasPlayedCurrentGeneration = false;
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();
@@ -481,6 +493,14 @@ export function createPlayer(
     rebufferEpisode += 1;
     preheatAbort?.abort();
     preheatAbort = null;
+    nativeMode = false;
+    hls?.destroy();
+    hls = null;
+    current = null;
+    currentTitle = null;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
     if (!leaving) return;
     void fetch(`/v1/sessions/${leaving.sessionId}/viewers/${leaving.playbackId}`, {
       method: "DELETE",
@@ -563,7 +583,11 @@ export function createPlayer(
       video.removeAttribute("src");
       video.load();
       video.src = manifestUrl;
-      void video.play().catch(() => undefined).finally(() => {
+      void video.play().catch(() => {
+        if (mine === generation && current) {
+          emit({ phase: "ready", message: "Pulsa para reanudar." });
+        }
+      }).finally(() => {
         if (mine === generation) {
           nativeReloadPending = false;
         }
@@ -710,7 +734,7 @@ export function createPlayer(
       await releaseCurrent(true);
       if (mine !== generation) return;
       currentTitle = title;
-      emit({ phase: "connecting", message: "El motor está buscando pares.", telemetry: null });
+      emit({ phase: "connecting", message: "Conectando señal...", telemetry: null });
 
       let session;
       try {
@@ -749,7 +773,7 @@ export function createPlayer(
       }
       if (!session.manifestUrl.startsWith("/v1/hls/")) {
         await api.release(session.sessionId, session.playbackId).catch(() => undefined);
-        const message = "El gateway ha devuelto una ruta que no es suya.";
+        const message = "El servidor ha devuelto una ruta que no es suya.";
         if (callbacks.onFatal) {
           callbacks.onFatal({ message, telemetry: null, kind: "stream" });
           return;
@@ -1004,7 +1028,7 @@ function formatOpenErrorMessage(error: unknown, kind: PlayerFailureKind): string
       : "Demasiadas peticiones o límite de sesiones alcanzado. Espera un momento.";
   }
   if (kind === "network") {
-    return "Sin conexión con el gateway. Comprueba la red y vuelve a intentarlo.";
+    return "Sin conexión con el servidor. Comprueba la red y vuelve a intentarlo.";
   }
   return error instanceof Error && error.message ? error.message : "No se ha abierto el canal.";
 }

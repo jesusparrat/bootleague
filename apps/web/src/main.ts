@@ -115,11 +115,19 @@ const channelEditor = initChannelEditor(state, {
   },
 });
 
+function scrollStageIntoViewIfNeeded() {
+  const rect = dom.stageFrame.getBoundingClientRect();
+  if (rect.top < 0 || rect.bottom > window.innerHeight) {
+    dom.stageFrame.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
 const agenda = initAgenda(state, {
   onPlayChannel(channelId, sourceId) {
     const channel = state.catalog.channels.find((item) => item.id === channelId);
     const source = channelSources(state.catalog, channelId).find((item) => item.id === sourceId);
     if (!channel || !source) return;
+    scrollStageIntoViewIfNeeded();
     void playSource(state, ui, channel, source, { manual: false });
   },
   onCatalogUpdated() {
@@ -134,6 +142,7 @@ const listActions = {
     const channel = state.catalog.channels.find((item) => item.id === channelId);
     const source = channelSources(state.catalog, channelId).find((item) => item.id === sourceId);
     if (!channel || !source) return;
+    scrollStageIntoViewIfNeeded();
     void playSource(state, ui, channel, source, { manual: false });
   },
   onEditChannel(channelId: string) {
@@ -259,7 +268,10 @@ dom.settingsOpen.addEventListener("click", openSettings);
 dom.overlaySettings.addEventListener("click", openSettings);
 dom.settingsClose.addEventListener("click", closeSettings);
 
+let catalogLoadedOnce = false;
+
 function signOutWithMessage(message?: string) {
+  void fullscreen.exit();
   closeSettings();
   closePairDialog();
   channelEditor.close();
@@ -267,6 +279,7 @@ function signOutWithMessage(message?: string) {
   destroyDevicesPanel();
   clearToken();
   clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
+  catalogLoadedOnce = false;
   agendaForced = false;
   state.catalogOpError = "";
   const currentApi = state.api;
@@ -297,8 +310,6 @@ function signOutWithMessage(message?: string) {
       dom.pairRedeemForm.reset();
       prefillPairRedeemName();
       dom.pairRedeemError.textContent = "";
-      dom.pairLandingNotice.hidden = true;
-      dom.pairLandingNotice.replaceChildren();
       showGate();
       if (message) dom.gateError.textContent = message;
     });
@@ -324,13 +335,34 @@ function gateRemember(): boolean {
   return box instanceof HTMLInputElement ? box.checked : true;
 }
 
+const pairCodeField = dom.pairRedeemForm.elements.namedItem("code");
+if (pairCodeField instanceof HTMLInputElement) {
+  pairCodeField.addEventListener("input", () => {
+    const digits = pairCodeField.value.replace(/\D/g, "").slice(0, 6);
+    if (pairCodeField.value !== digits) {
+      pairCodeField.value = digits;
+    }
+  });
+}
+
+let redeemingPairCode = false;
+
 dom.pairRedeemForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (redeemingPairCode) return;
   const data = new FormData(dom.pairRedeemForm);
-  const code = String(data.get("code") ?? "").trim();
+  const code = String(data.get("code") ?? "").replace(/\D/g, "").slice(0, 6);
   const rawName = String(data.get("name") ?? "").trim();
   const deviceName = rawName || undefined;
   dom.pairRedeemError.textContent = "";
+  dom.gateError.textContent = "";
+  redeemingPairCode = true;
+  const submitBtn = dom.pairRedeemForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const originalLabel = submitBtn?.textContent ?? "Canjear código";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Canjeando...";
+  }
   void redeemPairAndEnter({
     code,
     redeem: (c) => redeemPairingCode(c, deviceName),
@@ -347,6 +379,12 @@ dom.pairRedeemForm.addEventListener("submit", (event) => {
       showPairNote(result.note);
     } else if (result.status === "network-error") {
       showCatalogRetryNotice(result.token, result.message);
+    }
+  }).finally(() => {
+    redeemingPairCode = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = originalLabel;
     }
   });
 });
@@ -462,11 +500,27 @@ function selectPairLink() {
   selection.addRange(range);
 }
 
+let enteringManualGate = false;
+
 dom.gate.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (enteringManualGate) return;
   const token = String(new FormData(dom.gate).get("token") ?? "");
   saveToken(token, gateRemember());
-  void enter(token);
+  enteringManualGate = true;
+  const submitBtn = dom.gate.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const originalLabel = submitBtn?.textContent ?? "Entrar";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Entrando...";
+  }
+  void enter(token).finally(() => {
+    enteringManualGate = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = originalLabel;
+    }
+  });
 });
 
 dom.search.addEventListener("input", () => {
@@ -752,7 +806,7 @@ function showCatalogRetryNotice(token: string, message: string) {
   });
   dom.pairLandingNotice.append(text, retryBtn);
   dom.boot.hidden = true;
-  dom.app.hidden = false;
+  dom.app.hidden = !catalogLoadedOnce;
   dom.settingsOpen.hidden = false;
   dom.signoutButton.hidden = false;
 }
@@ -783,7 +837,6 @@ function showMeRetryNotice(token: string) {
 function fillRedeemCode(code: string) {
   const field = dom.pairRedeemForm.elements.namedItem("code");
   if (field instanceof HTMLInputElement) field.value = code;
-  dom.pairRedeemDetails.open = true;
 }
 
 async function applyPendingPairCode(code: string | null) {
@@ -909,6 +962,7 @@ async function enter(token: string): Promise<EnterOutcome> {
     return "unauthorized";
   }
 
+  catalogLoadedOnce = true;
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
@@ -923,6 +977,10 @@ async function enter(token: string): Promise<EnterOutcome> {
 
 function showGate() {
   destroyDevicesPanel();
+  dom.pairLandingNotice.hidden = true;
+  dom.pairLandingNotice.classList.remove("is-dismissible");
+  dom.pairLandingNotice.replaceChildren();
+  dom.gateManualDetails.open = false;
   dom.boot.hidden = true;
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;

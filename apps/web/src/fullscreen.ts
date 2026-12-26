@@ -77,10 +77,17 @@ export type FullscreenActionResult =
   | { ok: true; mode: "container" | "video" | "none" }
   | { ok: false; message: string };
 
+export type FullscreenNavigatorLike = {
+  userAgent?: string;
+  platform?: string;
+  maxTouchPoints?: number;
+};
+
 export type FullscreenAdapterOptions = {
   container: FullscreenContainerLike;
   video: FullscreenVideoLike;
   doc?: FullscreenDocumentLike;
+  nav?: FullscreenNavigatorLike;
   onChange?: (active: boolean) => void;
   onResumeBlocked?: (message: string) => void;
 };
@@ -95,9 +102,17 @@ export type FullscreenAdapter = {
   destroy(): void;
 };
 
+function isIosFullscreenDevice(nav: FullscreenNavigatorLike): boolean {
+  const ua = nav.userAgent ?? "";
+  const platform = nav.platform ?? "";
+  const maxTouchPoints = nav.maxTouchPoints ?? 0;
+  return /iPhone|iPad|iPod/i.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1);
+}
+
 export function createFullscreenAdapter(opts: FullscreenAdapterOptions): FullscreenAdapter {
   const { container, video } = opts;
   const doc = opts.doc ?? (document as unknown as FullscreenDocumentLike);
+  const nav = opts.nav ?? (typeof navigator !== "undefined" ? navigator : {});
 
   let activeMode: "container" | "video" | null = null;
   let wasPlayingBeforeFullscreen = false;
@@ -175,11 +190,38 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     }
   }
 
+  function enterVideoFullscreen(): FullscreenActionResult {
+    try {
+      video.webkitEnterFullscreen!();
+      if (isVideoFullscreen()) {
+        notifyChange();
+      }
+      return { ok: true, mode: "video" };
+    } catch {
+      wasPlayingBeforeFullscreen = false;
+      const message = typeof video.readyState === "number" && video.readyState < 1
+        ? "El vídeo aún no está listo para pantalla completa. Espera a que cargue la señal."
+        : "No se ha podido abrir pantalla completa en este dispositivo.";
+      return { ok: false, message };
+    }
+  }
+
   async function enter(): Promise<FullscreenActionResult> {
     if (destroyed) return { ok: true, mode: "none" };
     const mine = ++operationId;
     wasPlayingBeforeFullscreen = !video.paused && !video.ended;
     manualPauseInFullscreen = false;
+
+    const canVideoFullscreen =
+      typeof video.webkitEnterFullscreen === "function" && video.webkitSupportsFullscreen !== false;
+    const preferDirectVideoFullscreen =
+      canVideoFullscreen
+      && (isIosFullscreenDevice(nav) || (doc.fullscreenEnabled === false && !doc.webkitFullscreenEnabled));
+
+    // En iOS llamamos directamente a webkitEnterFullscreen() dentro del gesto de usuario sin await previo.
+    if (preferDirectVideoFullscreen) {
+      return enterVideoFullscreen();
+    }
 
     const req = container.requestFullscreen ?? container.webkitRequestFullscreen;
     if (typeof req === "function") {
@@ -197,19 +239,8 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
 
     if (destroyed || mine !== operationId) return { ok: true, mode: activeMode ?? "none" };
 
-    if (typeof video.webkitEnterFullscreen === "function" && video.webkitSupportsFullscreen !== false) {
-      try {
-        video.webkitEnterFullscreen();
-        activeMode = "video";
-        notifyChange();
-        return { ok: true, mode: "video" };
-      } catch {
-        wasPlayingBeforeFullscreen = false;
-        const message = typeof video.readyState === "number" && video.readyState < 1
-          ? "El vídeo aún no está listo para pantalla completa. Espera a que cargue la señal."
-          : "No se ha podido abrir pantalla completa en este dispositivo.";
-        return { ok: false, message };
-      }
+    if (canVideoFullscreen) {
+      return enterVideoFullscreen();
     }
 
     wasPlayingBeforeFullscreen = false;

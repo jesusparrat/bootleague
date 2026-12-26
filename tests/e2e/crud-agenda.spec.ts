@@ -14,6 +14,8 @@ async function login(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
+  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await page.locator("#gate-manual-details summary").click();
   await page.locator("#gate input[name=token]").fill(TOKEN);
   await page.locator("#gate").getByRole("button", { name: "Entrar" }).click();
   await expect(page.locator("#app")).toBeVisible();

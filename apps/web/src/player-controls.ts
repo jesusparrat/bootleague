@@ -126,8 +126,14 @@ export function createPlayerControls(
   function applyVisibility(): void {
     const useNative = isNativeControlsActive();
     elements.video.controls = useNative;
-    const hideBar = useNative || lastSnapshot.phase === "idle" || lastSnapshot.phase === "error" || !visible;
-    elements.bar.hidden = useNative || lastSnapshot.phase === "idle";
+    const hideBar = useNative
+      || lastSnapshot.phase === "idle"
+      || lastSnapshot.phase === "connecting"
+      || lastSnapshot.phase === "error"
+      || !visible;
+    elements.bar.hidden = useNative
+      || lastSnapshot.phase === "idle"
+      || lastSnapshot.phase === "connecting";
     elements.bar.dataset.visible = hideBar ? "false" : "true";
     elements.frame.dataset.controlsVisible = hideBar ? "false" : "true";
   }
@@ -291,6 +297,9 @@ export function createPlayerControls(
       reveal();
       return;
     }
+    if (event.target === elements.video && lastSnapshot.phase === "playing" && visible) {
+      return;
+    }
     reveal();
   }
 
@@ -302,8 +311,14 @@ export function createPlayerControls(
       event.stopPropagation();
       return;
     }
-    if (!visible && lastSnapshot.phase === "playing") {
-      reveal();
+    if (lastSnapshot.phase === "playing") {
+      if (visible) {
+        clearHideTimer();
+        visible = false;
+        applyVisibility();
+      } else {
+        reveal();
+      }
       return;
     }
     reveal();
@@ -365,7 +380,7 @@ export function createPlayerControls(
     }
 
     if (event.key === "f" || event.key === "F") {
-      if (!isFullscreenSupported()) return;
+      if (lastSnapshot.phase === "idle" || !isFullscreenSupported()) return;
       event.preventDefault();
       reveal();
       actions.onToggleFullscreen();

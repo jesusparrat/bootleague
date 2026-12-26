@@ -13,10 +13,19 @@ async function openGate(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
+  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+}
+
+async function openManualGate(page: Page) {
+  const details = page.locator("#gate-manual-details");
+  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await details.locator("summary").click();
+  }
   await expect(page.locator("#gate")).toBeVisible();
 }
 
 async function enter(page: Page, remember = true) {
+  await openManualGate(page);
   await page.locator("#gate input[name=token]").fill(TOKEN);
   const box = page.locator('#gate input[name="remember"]');
   if ((await box.isChecked()) !== remember) await box.setChecked(remember);
@@ -69,6 +78,7 @@ async function sweepAxe(page: Page, canToggleTheme = true) {
 test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
   test("recordar en este dispositivo sobrevive a una recarga y Salir limpia todo", async ({ page }) => {
     await openGate(page);
+    await openManualGate(page);
     await expect(page.locator('#gate input[name="remember"]')).toBeChecked();
     await enter(page, true);
 
@@ -85,12 +95,12 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await page.locator("#settings-open").click();
     await page.getByRole("button", { name: "Salir" }).click();
     await clearAuth;
-    await expect(page.locator("#gate")).toBeVisible();
+    await expect(page.locator("#pair-redeem-form")).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
     expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
 
     await page.reload();
-    await expect(page.locator("#gate")).toBeVisible();
+    await expect(page.locator("#pair-redeem-form")).toBeVisible();
   });
 
   test("sin recordar usa sessionStorage y no deja nada en localStorage", async ({ page }) => {
@@ -181,7 +191,6 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     });
 
     await openGate(page);
-    await page.getByText("Tengo un código de 6 dígitos").click();
     const form = page.locator("#pair-redeem-form");
     const nameInput = form.locator('input[name="name"]');
     await expect(nameInput).toBeVisible();
@@ -260,7 +269,7 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await page.emulateMedia({ colorScheme: "light" });
     await openGate(page);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await page.getByText("Tengo un código de 6 dígitos").click();
+    await openManualGate(page);
     await sweepAxe(page, false);
 
     await enter(page);
