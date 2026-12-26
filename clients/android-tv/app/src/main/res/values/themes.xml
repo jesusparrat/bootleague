@@ -2,6 +2,8 @@
 <resources>
     <style name="Theme.BootLeagueTv" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/paper_dark</item>
-        <item name="android:colorPrimary">@color/flag</item>
+        <item name="android:colorBackground">@color/paper_dark</item>
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:colorAccent">@color/flag</item>
     </style>
 </resources>

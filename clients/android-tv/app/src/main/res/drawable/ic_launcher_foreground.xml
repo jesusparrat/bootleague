@@ -4,13 +4,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Logo de 5 barras de BootLeague (Noche Británica: barra 3 acentuada en #FFD60A) -->
+    <path
+        android:fillColor="@color/ink_light"
+        android:pathData="M24,52h8v24h-8z" />
+    <path
+        android:fillColor="@color/ink_light"
+        android:pathData="M37,52h8v24h-8z" />
     <path
         android:fillColor="@color/flag"
-        android:pathData="M34,52h12v28h-12z" />
+        android:pathData="M50,32h8v44h-8z" />
     <path
         android:fillColor="@color/ink_light"
-        android:pathData="M50,44h12v36h-12z" />
+        android:pathData="M63,52h8v24h-8z" />
     <path
         android:fillColor="@color/ink_light"
-        android:pathData="M66,56h12v24h-12z" />
+        android:pathData="M76,52h8v24h-8z" />
 </vector>
