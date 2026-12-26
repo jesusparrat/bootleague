@@ -9,6 +9,7 @@ export type ChannelListActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
+  loadLogo?(url: string, signal?: AbortSignal): Promise<string | null>;
 };
 
 const SECTION_LABELS: Record<Section, string> = {
@@ -63,7 +64,11 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
   }
 }
 
+let logoRenderAbort: AbortController | null = null;
+
 export function renderList(state: AppState, actions: ChannelListActions): void {
+  logoRenderAbort?.abort();
+  logoRenderAbort = new AbortController();
   const visible = visibleChannels(state);
   const scopedChannels = state.section === "all"
     ? state.catalog.channels
@@ -125,15 +130,20 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     nameRow.className = "channel-name-row";
 
     const safeLogo = safeLogoUrl(item.channel.logoUrl);
-    if (safeLogo) {
-      const logo = document.createElement("img");
-      logo.className = "channel-logo";
-      logo.src = safeLogo;
-      logo.alt = "";
-      logo.loading = "lazy";
-      logo.referrerPolicy = "no-referrer";
-      logo.addEventListener("error", () => logo.remove(), { once: true });
-      nameRow.append(logo);
+    if (safeLogo && actions.loadLogo) {
+      const placeholder = document.createElement("span");
+      placeholder.className = "channel-logo-fallback";
+      placeholder.setAttribute("aria-hidden", "true");
+      nameRow.append(placeholder);
+      void actions.loadLogo(safeLogo, logoRenderAbort?.signal).then((objectUrl) => {
+        if (!objectUrl || !placeholder.isConnected || logoRenderAbort?.signal.aborted) return;
+        const logo = document.createElement("img");
+        logo.className = "channel-logo";
+        logo.src = objectUrl;
+        logo.alt = "";
+        logo.addEventListener("error", () => logo.replaceWith(placeholder), { once: true });
+        placeholder.replaceWith(logo);
+      });
     }
 
     const name = document.createElement("span");

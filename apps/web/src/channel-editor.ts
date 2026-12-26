@@ -5,6 +5,8 @@ import { dom } from "./dom.ts";
 
 export type ChannelEditorCallbacks = {
   onCatalogUpdated(): void;
+  onBeforeOpen?(dialog: HTMLDialogElement): void;
+  onAfterOpen?(dialog: HTMLDialogElement): void;
 };
 
 export function initChannelEditor(state: AppState, callbacks: ChannelEditorCallbacks): {
@@ -12,9 +14,6 @@ export function initChannelEditor(state: AppState, callbacks: ChannelEditorCallb
   close(): void;
 } {
   dom.channelDialogClose.addEventListener("click", close);
-  dom.channelDialog.addEventListener("click", (event) => {
-    if (event.target === dom.channelDialog) close();
-  });
 
   dom.editChannelForm.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -248,7 +247,11 @@ export function initChannelEditor(state: AppState, callbacks: ChannelEditorCallb
     dom.addSourceStatus.textContent = "";
     dom.addSourceForm.reset();
     renderEditor(channelId);
-    if (!dom.channelDialog.open) dom.channelDialog.showModal();
+    if (!dom.channelDialog.open) {
+      callbacks.onBeforeOpen?.(dom.channelDialog);
+      dom.channelDialog.showModal();
+      callbacks.onAfterOpen?.(dom.channelDialog);
+    }
   }
 
   function close() {

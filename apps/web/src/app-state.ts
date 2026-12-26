@@ -36,6 +36,8 @@ export type AppState = {
   playbackAttemptId: number;
   /** Rol devuelto por GET /v1/me; null si aún no se conoce o la respuesta no es válida. */
   sessionRole: SessionRole | null;
+  /** Identificador del dispositivo actual devuelto por GET /v1/me (null para clave maestra o si no se conoce). */
+  currentDeviceId: string | null;
   /** Error de operación sobre el catálogo (p. ej. borrar canal) que sobrevive a renderList(). */
   catalogOpError: string;
 };
@@ -68,6 +70,7 @@ export function createAppState(): AppState {
     playbackRoundAt: 0,
     playbackAttemptId: 0,
     sessionRole: null,
+    currentDeviceId: null,
     catalogOpError: "",
   };
 }
