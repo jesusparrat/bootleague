@@ -157,7 +157,6 @@ applyStoredTheme();
 renderThemeSwatches();
 startClock();
 startEngineBadgeRefresh();
-syncFullscreenButton();
 
 dom.themeButton.addEventListener("click", toggleStoredTheme);
 
@@ -431,6 +430,7 @@ const fullscreen = createFullscreenAdapter({
     ui.renderStage();
   },
 });
+syncFullscreenButton();
 
 dom.fullscreenButton.addEventListener("click", () => {
   void toggleFullscreen();
@@ -745,7 +745,7 @@ async function toggleFullscreen() {
 }
 
 function syncFullscreenButton() {
-  const active = typeof fullscreen !== "undefined" ? fullscreen.isActive() : false;
+  const active = fullscreen.isActive();
   dom.fullscreenButton.textContent = active ? "Salir de pantalla completa" : "Pantalla completa";
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
