@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   createFullscreenAdapter,
+  detectFullscreenSupport,
   type FullscreenDocumentLike,
   type FullscreenVideoLike,
 } from "../src/fullscreen.ts";
@@ -254,5 +255,58 @@ describe("adaptador de fullscreen PC + iOS", () => {
     assert.equal(video.enterCalls, 0);
     assert.equal(changes.length, 0);
     assert.equal(adapter.isActive(), false);
+  });
+
+  it("detecta soporte real de fullscreen: con soporte, sin soporte y fallback iOS", () => {
+    // Desktop con soporte estándar
+    assert.equal(detectFullscreenSupport({
+      doc: { fullscreenEnabled: true },
+      container: { requestFullscreen: async () => undefined },
+      video: {},
+    }), true);
+
+    // Desktop con soporte prefijado webkit
+    assert.equal(detectFullscreenSupport({
+      doc: { webkitFullscreenEnabled: true },
+      container: { webkitRequestFullscreen: async () => undefined },
+      video: {},
+    }), true);
+
+    // Navegador sin soporte o bloqueado por política (aun si existe requestFullscreen)
+    assert.equal(detectFullscreenSupport({
+      doc: { fullscreenEnabled: false, webkitFullscreenEnabled: false },
+      container: { requestFullscreen: async () => undefined },
+      video: {},
+    }), false);
+
+    // Sin APIs en documento, contenedor ni vídeo
+    assert.equal(detectFullscreenSupport({
+      doc: { fullscreenEnabled: false },
+      container: {},
+      video: {},
+    }), false);
+
+    // Fallback Safari iOS con webkitEnterFullscreen y webkitSupportsFullscreen=true
+    assert.equal(detectFullscreenSupport({
+      doc: { fullscreenEnabled: false },
+      container: {},
+      video: { webkitEnterFullscreen: () => undefined, webkitSupportsFullscreen: true },
+    }), true);
+
+    // Safari iOS con webkitSupportsFullscreen=false explícito
+    assert.equal(detectFullscreenSupport({
+      doc: { fullscreenEnabled: false },
+      container: {},
+      video: { webkitEnterFullscreen: () => undefined, webkitSupportsFullscreen: false },
+    }), false);
+
+    // Adaptador expone isSupported() consistente
+    const unsupportedAdapter = createFullscreenAdapter({
+      container: {},
+      video: makeFakeVideo({ webkitEnterFullscreen: undefined, webkitSupportsFullscreen: false }),
+      doc: { ...makeFakeDoc(), fullscreenEnabled: false, webkitFullscreenEnabled: false },
+    });
+    assert.equal(unsupportedAdapter.isSupported(), false);
+    unsupportedAdapter.destroy();
   });
 });

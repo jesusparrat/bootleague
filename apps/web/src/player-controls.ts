@@ -22,6 +22,7 @@ export type PlayerControlsActions = {
 export type PlayerControlsOptions = {
   isBlocked?: () => boolean;
   isFullscreen?: () => boolean;
+  isFullscreenSupported?: () => boolean;
   autoHideMs?: number;
   customControlsSupported?: boolean;
 };
@@ -168,16 +169,27 @@ export function createPlayerControls(
     scheduleHide();
   }
 
+  function isFullscreenSupported(): boolean {
+    if (options.isFullscreenSupported) {
+      return options.isFullscreenSupported();
+    }
+    return lastSnapshot.capabilities.fullscreen;
+  }
+
   function syncFullscreenButton(): void {
-    elements.fullscreenButton.setAttribute("aria-pressed", fullscreenActive ? "true" : "false");
+    const supported = isFullscreenSupported();
+    const active = supported && fullscreenActive;
+    elements.fullscreenButton.hidden = !supported;
+    elements.fullscreenButton.disabled = !supported;
+    elements.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
     elements.fullscreenButton.setAttribute(
       "aria-label",
-      fullscreenActive ? "Salir de pantalla completa" : "Pantalla completa",
+      active ? "Salir de pantalla completa" : "Pantalla completa",
     );
-    elements.fullscreenButton.title = fullscreenActive ? "Salir de pantalla completa (f)" : "Pantalla completa (f)";
+    elements.fullscreenButton.title = active ? "Salir de pantalla completa (f)" : "Pantalla completa (f)";
     const label = elements.fullscreenButton.querySelector<HTMLElement>(".pc-btn-label");
     if (label) {
-      label.textContent = fullscreenActive ? "Salir" : "Pantalla completa";
+      label.textContent = active ? "Salir" : "Pantalla completa";
     }
   }
 
@@ -257,6 +269,7 @@ export function createPlayerControls(
   }
 
   function onFullscreenClick(): void {
+    if (!isFullscreenSupported()) return;
     reveal();
     actions.onToggleFullscreen();
   }
@@ -347,6 +360,7 @@ export function createPlayerControls(
     }
 
     if (event.key === "f" || event.key === "F") {
+      if (!isFullscreenSupported()) return;
       event.preventDefault();
       reveal();
       actions.onToggleFullscreen();

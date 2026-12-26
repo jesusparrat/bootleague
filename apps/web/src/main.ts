@@ -552,6 +552,7 @@ const playerControls = createPlayerControls(
   {
     isBlocked: anyDialogOpen,
     isFullscreen: () => fullscreen.isActive(),
+    isFullscreenSupported: () => fullscreen.isSupported(),
   },
 );
 
@@ -900,6 +901,7 @@ function closeSettings() {
 }
 
 async function toggleFullscreen() {
+  if (!fullscreen.isSupported()) return;
   const result = await fullscreen.toggle();
   if (!result.ok) {
     state.playerState = {
@@ -911,17 +913,19 @@ async function toggleFullscreen() {
 }
 
 function syncFullscreenButton() {
-  const active = fullscreen.isActive();
+  const supported = fullscreen.isSupported();
+  const active = supported && fullscreen.isActive();
   const label = active ? "Salir de pantalla completa" : "Pantalla completa";
   const labelEl = dom.fullscreenButton.querySelector<HTMLElement>(".pc-btn-label");
   if (labelEl) {
     labelEl.textContent = label;
-  } else {
-    dom.fullscreenButton.textContent = label;
   }
+  dom.fullscreenButton.hidden = !supported;
+  dom.fullscreenButton.disabled = !supported;
   dom.fullscreenButton.setAttribute("aria-label", label);
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
+  playerControls.syncFullscreen(active);
 }
 
 async function removeChannel(id: string) {

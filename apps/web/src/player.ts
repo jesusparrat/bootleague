@@ -19,6 +19,7 @@ import {
 import { waitForPlayableManifest } from "./manifest-wait.ts";
 import { statPollIntervalMs, readStatError } from "./stat-poll.ts";
 import { createPeersTracker, readUpstreamReason, recordIncident } from "./diagnostics.ts";
+import { detectFullscreenSupport, type FullscreenContainerLike, type FullscreenDocumentLike } from "./fullscreen.ts";
 import type HlsJs from "hls.js";
 
 export type PlayerPhase =
@@ -97,23 +98,26 @@ export type NavigatorLike = {
   maxTouchPoints?: number;
 };
 
+export type FullscreenCapableVideo = Partial<HTMLVideoElement> & {
+  webkitEnterFullscreen?: () => void;
+  webkitSupportsFullscreen?: boolean;
+  webkitRequestFullscreen?: () => Promise<void> | void;
+};
+
 export function detectPlayerCapabilities(
-  video: Partial<HTMLVideoElement> & { webkitEnterFullscreen?: () => void },
+  video: FullscreenCapableVideo,
   nav: NavigatorLike = typeof navigator !== "undefined" ? navigator : {},
+  doc?: Pick<FullscreenDocumentLike, "fullscreenEnabled" | "webkitFullscreenEnabled"> | null,
+  container?: FullscreenContainerLike | null,
 ): PlayerCapabilities {
   const ua = nav.userAgent ?? "";
   const platform = nav.platform ?? "";
   const maxTouchPoints = nav.maxTouchPoints ?? 0;
   const isIos = /iPhone|iPad|iPod/i.test(ua) || (platform === "MacIntel" && maxTouchPoints > 1);
-  const doc = typeof document !== "undefined" ? document as Document & { webkitFullscreenEnabled?: boolean } : null;
-  const docFullscreen = Boolean(
-    doc && (doc.fullscreenEnabled || doc.webkitFullscreenEnabled),
-  );
-  const videoFullscreen = typeof video.webkitEnterFullscreen === "function";
   return {
     volumeControl: !isIos,
     nativeControlsFallback: isIos,
-    fullscreen: docFullscreen || videoFullscreen || true,
+    fullscreen: detectFullscreenSupport({ video, doc, container }),
   };
 }
 
@@ -132,7 +136,12 @@ export function createPlayer(
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
   let currentTitle: string | null = null;
   const snapshotListeners = new Set<(snapshot: PlayerSnapshot) => void>();
-  const capabilities = detectPlayerCapabilities(video);
+  const capabilities = detectPlayerCapabilities(
+    video,
+    typeof navigator !== "undefined" ? navigator : {},
+    undefined,
+    video.parentElement,
+  );
   let generation = 0;
   let activeVideoGeneration: number | null = null;
   let hasPlayedCurrentGeneration = false;
