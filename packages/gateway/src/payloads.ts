@@ -108,7 +108,9 @@ export function parseDevicePatch(body: Record<string, unknown>): DevicePatch {
   const patch: DevicePatch = {};
   if ("name" in body && body.name !== undefined) {
     const name = normalizeDeviceName(body.name);
-    if (!name) throw new HttpError(400, "name tiene que ser texto de 1 a 80 caracteres.");
+    if (!name) {
+      throw new HttpError(400, "name tiene que ser texto de 1 a 80 caracteres sin controles.");
+    }
     patch.name = name;
   }
   if ("role" in body && body.role !== undefined) {
