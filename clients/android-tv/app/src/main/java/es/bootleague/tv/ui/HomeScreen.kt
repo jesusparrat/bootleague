@@ -26,9 +26,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import es.bootleague.tv.HomeFocusTarget
 import es.bootleague.tv.HomeTab
 import es.bootleague.tv.HomeUi
 import es.bootleague.tv.domain.AgendaEvent
+import es.bootleague.tv.domain.AgendaEventTemporalStatus
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.EventAgendaFormat
 import es.bootleague.tv.domain.MadridServiceDay
@@ -64,7 +68,11 @@ import es.bootleague.tv.ui.components.TvCard
 import es.bootleague.tv.ui.components.TvChip
 import es.bootleague.tv.ui.components.TvShape
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+
+private const val AGENDA_CLOCK_REFRESH_MS = 60_000L
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -77,6 +85,7 @@ fun HomeScreen(
     lastFocusTarget: HomeFocusTarget?,
     onTab: (HomeTab) -> Unit,
     onGroup: (String) -> Unit,
+    onToggleShowFinished: () -> Unit = {},
     onPlayChannel: (Channel) -> Unit,
     onPlayEventChannel: (AgendaEvent, Channel) -> Unit,
     onOpenSettings: () -> Unit,
@@ -239,6 +248,8 @@ fun HomeScreen(
             ui.selectedTab == HomeTab.Agenda -> {
                 AgendaTab(
                     events = ui.events,
+                    showFinished = ui.showFinishedEvents,
+                    onToggleShowFinished = onToggleShowFinished,
                     lastFocusTarget = lastFocusTarget,
                     matchedChannels = matchedChannels,
                     onPlayEventChannel = onPlayEventChannel,
@@ -486,11 +497,24 @@ private fun SignalBarIndicator(health: SourceHealth) {
 @Composable
 private fun AgendaTab(
     events: List<AgendaEvent>,
+    showFinished: Boolean,
+    onToggleShowFinished: () -> Unit,
     lastFocusTarget: HomeFocusTarget?,
     matchedChannels: (AgendaEvent) -> List<Channel>,
     onPlayEventChannel: (AgendaEvent, Channel) -> Unit,
 ) {
     val palette = BootLeagueThemeTokens.palette
+    var now by remember { mutableStateOf(Instant.now()) }
+
+    // Refresco local del reloj cada 60 s mientras la pestaña Agenda está visible,
+    // sin volver a pedir el catálogo ni los eventos al gateway.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(AGENDA_CLOCK_REFRESH_MS)
+            now = Instant.now()
+        }
+    }
+
     if (events.isEmpty()) {
         Column(
             modifier = Modifier
@@ -512,7 +536,16 @@ private fun AgendaTab(
         return
     }
 
-    val grouped = remember(events) { MadridServiceDay.groupEvents(events) }
+    val visibleEvents = remember(events, now, showFinished) {
+        MadridServiceDay.filterVisibleAgendaEvents(
+            events = events,
+            now = now,
+            showFinished = showFinished,
+        )
+    }
+    val grouped = remember(visibleEvents, now) {
+        MadridServiceDay.groupEvents(visibleEvents, now = now)
+    }
     val agendaListState = rememberLazyListState()
     val targetAgendaFocus = remember { FocusRequester() }
     val targetActionKey = remember(grouped, lastFocusTarget) {
@@ -542,119 +575,190 @@ private fun AgendaTab(
         }
     }
 
-    LazyColumn(
-        state = agendaListState,
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+            .padding(top = 16.dp),
     ) {
-        grouped.forEach { group ->
-            item(key = "header_${group.serviceDay}") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = group.label,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.ink,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(1.dp)
-                            .background(palette.line),
-                    )
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val countLabel = if (visibleEvents.size == 1) {
+                "1 evento visible"
+            } else {
+                "${visibleEvents.size} eventos visibles"
             }
+            Text(
+                text = countLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink2,
+            )
+            TvChip(
+                text = "Ver terminados",
+                selected = showFinished,
+                onClick = onToggleShowFinished,
+            )
+        }
 
-            items(group.items, key = { it.event.id }) { item ->
-                val event = item.event
-                val matches = matchedChannels(event)
-                val timeLabel = if (event.timeKnown) {
-                    EventAgendaFormat.formatWhenLabel(event)
-                } else {
-                    "Hora por confirmar"
-                }
+        if (visibleEvents.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "No hay eventos próximos ni en directo.",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.ink,
+                )
+                Text(
+                    text = "Activa «Ver terminados» para consultar los eventos anteriores.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink2,
+                )
+            }
+            return
+        }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(TvShape)
-                        .background(palette.surface)
-                        .border(1.dp, palette.lineStrong, TvShape)
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = timeLabel,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = palette.primary,
-                                )
-                                if (item.info.isMadrugada) {
-                                    Text(
-                                        text = "Madrugada",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.secondary,
-                                        modifier = Modifier
-                                            .clip(TvShape)
-                                            .border(1.dp, palette.secondary, TvShape)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            Text(
-                                text = event.competition,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.ink2,
-                            )
-                        }
-
+        LazyColumn(
+            state = agendaListState,
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            grouped.forEach { group ->
+                item(key = "header_${group.serviceDay}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Text(
-                            text = event.title,
-                            style = MaterialTheme.typography.titleMedium,
+                            text = group.label,
+                            style = MaterialTheme.typography.titleLarge,
                             color = palette.ink,
                         )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(1.dp)
+                                .background(palette.line),
+                        )
+                    }
+                }
 
-                        if (matches.isEmpty()) {
-                            Text(
-                                text = "Sin canal enlazado en tu catálogo.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.ink2,
-                            )
-                        } else {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                items(group.items, key = { it.event.id }) { item ->
+                    val event = item.event
+                    val matches = matchedChannels(event)
+                    val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
+                    val timeLabel = if (event.timeKnown) {
+                        EventAgendaFormat.formatWhenLabel(event)
+                    } else {
+                        "Hora por confirmar"
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(TvShape)
+                            .background(palette.surface)
+                            .border(1.dp, palette.lineStrong, TvShape)
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                itemsIndexed(matches.take(3), key = { _, ch -> ch.id }) { index, channel ->
-                                    val isTarget = targetActionKey?.first == event.id &&
-                                        targetActionKey.second == channel.id
-                                    TvButton(
-                                        text = if (index == 0) "Ver ahora · ${channel.name}" else channel.name,
-                                        variant = if (index == 0) TvButtonVariant.Primary else TvButtonVariant.Secondary,
-                                        onClick = { onPlayEventChannel(event, channel) },
-                                        modifier = if (isTarget) {
-                                            Modifier.focusRequester(targetAgendaFocus)
-                                        } else {
-                                            Modifier
-                                        },
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = timeLabel,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = palette.primary,
                                     )
+                                    if (temporalStatus == AgendaEventTemporalStatus.Live) {
+                                        Text(
+                                            text = "En directo",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.onPrimary,
+                                            modifier = Modifier
+                                                .clip(TvShape)
+                                                .background(palette.primary)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
+                                        Text(
+                                            text = "Terminado",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.ink2,
+                                            modifier = Modifier
+                                                .clip(TvShape)
+                                                .border(1.dp, palette.lineStrong, TvShape)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                    if (item.info.isMadrugada) {
+                                        Text(
+                                            text = "Madrugada",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.secondary,
+                                            modifier = Modifier
+                                                .clip(TvShape)
+                                                .border(1.dp, palette.secondary, TvShape)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = event.competition,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.ink2,
+                                )
+                            }
+
+                            Text(
+                                text = event.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.ink,
+                            )
+
+                            if (matches.isEmpty()) {
+                                Text(
+                                    text = "Sin canal enlazado en tu catálogo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.ink2,
+                                )
+                            } else {
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    itemsIndexed(matches.take(3), key = { _, ch -> ch.id }) { index, channel ->
+                                        val isTarget = targetActionKey?.first == event.id &&
+                                            targetActionKey.second == channel.id
+                                        TvButton(
+                                            text = if (index == 0) "Ver ahora · ${channel.name}" else channel.name,
+                                            variant = if (index == 0) TvButtonVariant.Primary else TvButtonVariant.Secondary,
+                                            onClick = { onPlayEventChannel(event, channel) },
+                                            modifier = if (isTarget) {
+                                                Modifier.focusRequester(targetAgendaFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }

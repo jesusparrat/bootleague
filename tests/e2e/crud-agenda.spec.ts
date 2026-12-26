@@ -143,7 +143,8 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await createForm.locator('select[name="sport"]').selectOption("f1");
     await createForm.locator('input[name="competition"]').fill("Fórmula 1");
     await createForm.locator('input[name="title"]').fill("Gran Premio de prueba");
-    await createForm.locator('input[name="date"]').fill("2026-12-22");
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await createForm.locator('input[name="date"]').fill(tomorrow);
     await createForm.locator('input[name="time"]').fill("20:00");
     await createForm.locator('input[name="broadcasters"]').fill("DAZN");
     await createForm.getByRole("button", { name: "Guardar evento" }).click();
@@ -167,22 +168,40 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.locator("#stop").click();
     await expect(page.locator("#stop")).toBeDisabled();
 
-    // Importar JSON en Agenda y comprobar filtrado.
+    // Importar JSON en Agenda (sin hora + evento ya terminado) y comprobar filtrado y toggle Ver terminados.
     await page.locator("#agenda-import-details summary").click();
     const importForm = page.locator("#agenda-import-form");
     await importForm.locator('input[name="source"]').fill("feed-e2e");
+    const pastIso = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
     await importForm.locator('textarea[name="eventsJson"]').fill(JSON.stringify([
       {
         sport: "nfl",
         competition: "NFL",
         title: "Partido importado",
-        startsAt: "2026-12-23",
+        startsAt: tomorrow,
         timeKnown: false,
+        broadcasters: ["DAZN"],
+      },
+      {
+        sport: "nfl",
+        competition: "NFL",
+        title: "Partido terminado",
+        startsAt: pastIso,
+        timeKnown: true,
         broadcasters: ["DAZN"],
       },
     ]));
     await importForm.getByRole("button", { name: "Importar eventos" }).click();
-    await expect(page.locator("#agenda-import-status")).toContainText("1 eventos importados");
+    await expect(page.locator("#agenda-import-status")).toContainText("2 eventos importados");
+    // El evento terminado queda oculto por defecto.
+    await expect(page.locator(".agenda-item")).toHaveCount(2);
+    await expect(page.locator(".agenda-item", { hasText: "Partido terminado" })).toHaveCount(0);
+
+    // Activar «Ver terminados» muestra también el partido ya finalizado.
+    await page.locator("#agenda-show-finished").check();
+    await expect(page.locator(".agenda-item")).toHaveCount(3);
+    await expect(page.locator(".agenda-item", { hasText: "Partido terminado" })).toBeVisible();
+    await page.locator("#agenda-show-finished").uncheck();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
 
     await page.locator("#agenda-filter-sport").selectOption("nfl");

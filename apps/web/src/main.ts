@@ -187,8 +187,10 @@ function setDeskTab(tab: DeskTab) {
   dom.panelChannels.hidden = !isChannels;
   dom.panelAgenda.hidden = isChannels;
   if (isChannels) {
+    agenda.setVisible(false);
     ui.renderList();
   } else {
+    agenda.setVisible(true);
     agenda.render();
     void agenda.refresh();
   }
@@ -275,6 +277,7 @@ function signOutWithMessage(message?: string) {
   closeSettings();
   closePairDialog();
   channelEditor.close();
+  agenda.setVisible(false);
   disposeLogoLoader();
   destroyDevicesPanel();
   clearToken();
@@ -282,6 +285,7 @@ function signOutWithMessage(message?: string) {
   catalogLoadedOnce = false;
   agendaForced = false;
   state.catalogOpError = "";
+  state.agendaShowFinished = false;
   const currentApi = state.api;
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;

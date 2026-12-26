@@ -58,6 +58,7 @@ data class HomeUi(
     val events: List<AgendaEvent> = emptyList(),
     val selectedTab: HomeTab = HomeTab.Channels,
     val selectedGroup: String = "Todos",
+    val showFinishedEvents: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -459,6 +460,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _home.value = _home.value.copy(selectedGroup = group)
     }
 
+    fun toggleShowFinishedEvents() {
+        _home.value = _home.value.copy(showFinishedEvents = !_home.value.showFinishedEvents)
+    }
+
     fun reloadHomeIfStale(minIntervalMs: Long = HOME_STALE_RELOAD_MS) {
         if (_home.value.loading) return
         val now = SystemClock.elapsedRealtime()
@@ -494,6 +499,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         events = events,
                         selectedTab = _home.value.selectedTab,
                         selectedGroup = validGroup,
+                        showFinishedEvents = _home.value.showFinishedEvents,
                     )
                 },
                 onFailure = { error ->

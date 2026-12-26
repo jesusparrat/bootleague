@@ -204,17 +204,23 @@
                   <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
                 </div>
               </div>
-              <details class="agenda-filter-more">
-                <summary>Fechas</summary>
-                <div class="agenda-dates">
-                  <label>Desde
-                    <input id="agenda-filter-from" name="from" type="date" />
-                  </label>
-                  <label>Hasta
-                    <input id="agenda-filter-to" name="to" type="date" />
-                  </label>
-                </div>
-              </details>
+              <div class="agenda-filter-footer">
+                <label class="check agenda-show-finished">
+                  <input id="agenda-show-finished" type="checkbox" />
+                  <span>Ver terminados</span>
+                </label>
+                <details class="agenda-filter-more">
+                  <summary>Fechas</summary>
+                  <div class="agenda-dates">
+                    <label>Desde
+                      <input id="agenda-filter-from" name="from" type="date" />
+                    </label>
+                    <label>Hasta
+                      <input id="agenda-filter-to" name="to" type="date" />
+                    </label>
+                  </div>
+                </details>
+              </div>
             </form>
 
             <p id="agenda-error" class="form-note" role="alert" hidden></p>

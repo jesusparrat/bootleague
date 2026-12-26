@@ -82,6 +82,7 @@ export const dom = {
   agendaFilterFrom: must<HTMLInputElement>("#agenda-filter-from"),
   agendaFilterTo: must<HTMLInputElement>("#agenda-filter-to"),
   agendaFilterClear: must<HTMLButtonElement>("#agenda-filter-clear"),
+  agendaShowFinished: must<HTMLInputElement>("#agenda-show-finished"),
   agendaError: must<HTMLElement>("#agenda-error"),
   agendaEmpty: must<HTMLElement>("#agenda-empty"),
   agendaList: must<HTMLElement>("#agenda-list"),

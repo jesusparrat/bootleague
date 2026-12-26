@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
                             lastFocusTarget = lastHomeFocusTarget,
                             onTab = viewModel::selectHomeTab,
                             onGroup = viewModel::selectGroup,
+                            onToggleShowFinished = viewModel::toggleShowFinishedEvents,
                             onPlayChannel = { viewModel.playChannel(it) },
                             onPlayEventChannel = viewModel::playEventChannel,
                             onOpenSettings = viewModel::openSettings,

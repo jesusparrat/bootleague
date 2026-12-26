@@ -85,13 +85,18 @@ function restoreDom() {
   happyWindow = undefined;
 }
 
+const FUTURE_STARTS_AT = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
 const SAMPLE_EVENT: AgendaEvent = {
   id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
   sport: "football",
   competition: "Liga",
   title: "Partido de prueba",
-  startsAt: "2026-06-01T18:00:00.000Z",
+  home: null,
+  away: null,
+  startsAt: FUTURE_STARTS_AT,
   timeKnown: true,
+  durationEstMin: null,
   broadcasters: ["Movistar"],
   source: "manual",
   confidence: "confirmed",
@@ -105,7 +110,7 @@ let agendaDeskTabVisible: typeof import("../src/session-role.ts").agendaDeskTabV
 let dom: typeof import("../src/dom.ts").dom;
 
 let state: AppState;
-let agenda: { refresh(): Promise<void>; render(): void };
+let agenda: { refresh(): Promise<void>; render(): void; setVisible(visible: boolean): void; dispose(): void };
 let writes: string[];
 
 function stubApi(): Api {

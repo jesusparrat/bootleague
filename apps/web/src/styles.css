@@ -1846,6 +1846,21 @@ label.check {
   flex: 1 1 150px;
 }
 
+.agenda-filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.agenda-show-finished {
+  margin: 0;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
 .agenda-filter-more summary,
 .agenda-more-sources summary {
   display: inline-flex;
@@ -1920,6 +1935,30 @@ label.check {
   gap: 6px;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.agenda-item.is-finished .agenda-title {
+  color: var(--ink-2);
+}
+
+.agenda-status-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.agenda-status-badge.is-live {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.agenda-status-badge.is-finished {
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
 }
 
 .agenda-meta,

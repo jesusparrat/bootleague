@@ -17,6 +17,7 @@ export type AppState = {
   agendaSport: Sport | "";
   agendaFrom: string;
   agendaTo: string;
+  agendaShowFinished: boolean;
   agendaLoading: boolean;
   agendaError: string;
   activeChannelId: string | null;
@@ -54,6 +55,7 @@ export function createAppState(): AppState {
     agendaSport: "",
     agendaFrom: "",
     agendaTo: "",
+    agendaShowFinished: false,
     agendaLoading: false,
     agendaError: "",
     activeChannelId: null,

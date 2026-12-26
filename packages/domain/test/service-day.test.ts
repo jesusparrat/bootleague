@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  agendaEventTemporalStatus,
+  EVENT_RETENTION_AFTER_START_MS,
+  filterVisibleAgendaEvents,
   formatMadrid,
   groupEventsByMadridServiceDay,
   madridServiceDayInfo,
@@ -76,5 +79,64 @@ describe("día de servicio Europe/Madrid (08:00-07:59)", () => {
     assert.deepEqual(groups[0]?.untimed.map((e) => e.id), ["untimed"]);
     assert.deepEqual(groups[0]?.daytime.map((e) => e.id), ["timed"]);
     assert.match(formatMadrid(events[0]!), /hora por confirmar/);
+  });
+});
+
+describe("caducidad temporal de Agenda (150 min)", () => {
+  it("define EVENT_RETENTION_AFTER_START_MS en 150 minutos exactos", () => {
+    assert.equal(EVENT_RETENTION_AFTER_START_MS, 150 * 60 * 1000);
+  });
+
+  it("evalúa 13:00 Madrid frente a 12:59, 13:00, 13:30, 15:29, 15:30 y 23:00 y respeta el toggle", () => {
+    // 2026-11-10 en invierno (CET = UTC+1): 13:00 Madrid = 12:00Z
+    const match1300 = { id: "m-1300", startsAt: "2026-11-10T12:00:00.000Z", timeKnown: true };
+    const untimed = { id: "sin-hora", startsAt: "2026-11-01", timeKnown: false };
+    const list = [match1300, untimed];
+
+    const at1259 = new Date("2026-11-10T11:59:00.000Z");
+    const at1300 = new Date("2026-11-10T12:00:00.000Z");
+    const at1330 = new Date("2026-11-10T12:30:00.000Z");
+    const at1529 = new Date("2026-11-10T14:29:00.000Z");
+    const at1530 = new Date("2026-11-10T14:30:00.000Z");
+    const at2300 = new Date("2026-11-10T22:00:00.000Z");
+
+    assert.equal(agendaEventTemporalStatus(match1300, at1259), "upcoming");
+    assert.equal(agendaEventTemporalStatus(match1300, at1300), "live");
+    assert.equal(agendaEventTemporalStatus(match1300, at1330), "live");
+    assert.equal(agendaEventTemporalStatus(match1300, at1529), "live");
+    assert.equal(agendaEventTemporalStatus(match1300, at1530), "finished");
+    assert.equal(agendaEventTemporalStatus(match1300, at2300), "finished");
+    assert.equal(agendaEventTemporalStatus(untimed, at2300), "unknown");
+
+    assert.deepEqual(filterVisibleAgendaEvents(list, at1259, false).map((e) => e.id), ["m-1300", "sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at1330, false).map((e) => e.id), ["m-1300", "sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at1529, false).map((e) => e.id), ["m-1300", "sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at1530, false).map((e) => e.id), ["sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at2300, false).map((e) => e.id), ["sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at1530, true).map((e) => e.id), ["m-1300", "sin-hora"]);
+    assert.deepEqual(filterVisibleAgendaEvents(list, at2300, true).map((e) => e.id), ["m-1300", "sin-hora"]);
+  });
+
+  it("gestiona eventos de madrugada y cambios de hora DST verano e invierno en tiempo real transcurrido", () => {
+    // Madrugada CET: 01:00 Madrid del 11 nov = 2026-11-11T00:00:00Z -> termina a las 03:30 Madrid (02:30Z)
+    const madrugada = { id: "mad", startsAt: "2026-11-11T00:00:00.000Z", timeKnown: true };
+    assert.equal(agendaEventTemporalStatus(madrugada, new Date("2026-11-11T02:29:00.000Z")), "live");
+    assert.equal(agendaEventTemporalStatus(madrugada, new Date("2026-11-11T02:30:00.000Z")), "finished");
+    assert.deepEqual(filterVisibleAgendaEvents([madrugada], new Date("2026-11-11T02:29:00.000Z"), false).map((e) => e.id), ["mad"]);
+    assert.deepEqual(filterVisibleAgendaEvents([madrugada], new Date("2026-11-11T02:30:00.000Z"), false), []);
+
+    // DST verano (2026-03-29, salto 02:00 -> 03:00): inicio 01:00 CET (00:00Z), 150 min reales = 02:30Z (04:30 CEST)
+    const springDst = { id: "dst-verano", startsAt: "2026-03-29T00:00:00.000Z", timeKnown: true };
+    assert.equal(agendaEventTemporalStatus(springDst, new Date("2026-03-29T02:29:00.000Z")), "live");
+    assert.equal(agendaEventTemporalStatus(springDst, new Date("2026-03-29T02:30:00.000Z")), "finished");
+    assert.deepEqual(filterVisibleAgendaEvents([springDst], new Date("2026-03-29T02:29:00.000Z"), false).map((e) => e.id), ["dst-verano"]);
+    assert.deepEqual(filterVisibleAgendaEvents([springDst], new Date("2026-03-29T02:30:00.000Z"), false), []);
+
+    // DST invierno (2026-10-25, atraso 03:00 -> 02:00): inicio 02:00 CEST (00:00Z), 150 min reales = 02:30Z (03:30 CET)
+    const autumnDst = { id: "dst-invierno", startsAt: "2026-10-25T00:00:00.000Z", timeKnown: true };
+    assert.equal(agendaEventTemporalStatus(autumnDst, new Date("2026-10-25T02:29:00.000Z")), "live");
+    assert.equal(agendaEventTemporalStatus(autumnDst, new Date("2026-10-25T02:30:00.000Z")), "finished");
+    assert.deepEqual(filterVisibleAgendaEvents([autumnDst], new Date("2026-10-25T02:29:00.000Z"), false).map((e) => e.id), ["dst-invierno"]);
+    assert.deepEqual(filterVisibleAgendaEvents([autumnDst], new Date("2026-10-25T02:30:00.000Z"), false), []);
   });
 });

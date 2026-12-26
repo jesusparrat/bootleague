@@ -1,4 +1,13 @@
-import { formatMadrid, groupEventsByMadridServiceDay, matchChannelsForEvent, SPORTS, type AgendaEvent, type Sport } from "@bootleague/domain";
+import {
+  agendaEventTemporalStatus,
+  filterVisibleAgendaEvents,
+  formatMadrid,
+  groupEventsByMadridServiceDay,
+  matchChannelsForEvent,
+  SPORTS,
+  type AgendaEvent,
+  type Sport,
+} from "@bootleague/domain";
 import {
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,
@@ -10,15 +19,56 @@ import { agendaPlaySource, channelSources } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 import { canManageCatalog } from "./session-role.ts";
 
+export const AGENDA_CLOCK_REFRESH_MS = 60_000;
+
 export type AgendaActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
   onCatalogUpdated(): void;
 };
 
-export function initAgenda(state: AppState, actions: AgendaActions): {
+export type AgendaOptions = {
+  now?: () => number;
+  tickIntervalMs?: number;
+};
+
+export function initAgenda(
+  state: AppState,
+  actions: AgendaActions,
+  options: AgendaOptions = {},
+): {
   refresh(): Promise<void>;
   render(): void;
+  setVisible(visible: boolean): void;
+  dispose(): void;
 } {
+  const getNow = options.now ?? (() => Date.now());
+  const tickIntervalMs = options.tickIntervalMs ?? AGENDA_CLOCK_REFRESH_MS;
+  let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+  function stopClockTicker(): void {
+    if (clockTimer !== null) {
+      clearInterval(clockTimer);
+      clockTimer = null;
+    }
+  }
+
+  function setVisible(visible: boolean): void {
+    if (!visible) {
+      stopClockTicker();
+      return;
+    }
+    if (clockTimer !== null) return;
+    // Refresco local del reloj cada 60 s mientras la pestaña Agenda está visible,
+    // sin volver a pedir el catálogo ni los eventos al gateway.
+    clockTimer = setInterval(() => {
+      if (state.activeDeskTab !== "agenda") {
+        stopClockTicker();
+        return;
+      }
+      render();
+    }, tickIntervalMs);
+  }
+
   async function refresh(): Promise<void> {
     if (!state.api) return;
     state.agendaLoading = true;
@@ -39,9 +89,11 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     }
   }
 
-  function renderEventRow(event: AgendaEvent, manage: boolean): HTMLLIElement {
+  function renderEventRow(event: AgendaEvent, manage: boolean, nowMs: number): HTMLLIElement {
+    const status = agendaEventTemporalStatus(event, nowMs);
     const row = document.createElement("li");
-    row.className = "agenda-item";
+    row.className = status === "finished" ? "agenda-item is-finished" : "agenda-item";
+    row.dataset.status = status;
 
     const meta = document.createElement("p");
     meta.className = "agenda-meta";
@@ -52,6 +104,13 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
       formatMadrid(event),
       confidenceTag,
     ].filter(Boolean).join(" · ");
+
+    if (status === "live" || status === "finished") {
+      const badge = document.createElement("span");
+      badge.className = status === "live" ? "agenda-status-badge is-live" : "agenda-status-badge is-finished";
+      badge.textContent = status === "live" ? "En directo" : "Terminado";
+      meta.append(" ", badge);
+    }
 
     const title = document.createElement("p");
     title.className = "agenda-title";
@@ -152,25 +211,34 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
   }
 
   function render(): void {
+    const nowMs = getNow();
+    const visibleEvents = filterVisibleAgendaEvents(state.agendaEvents, nowMs, state.agendaShowFinished);
+
     dom.agendaFilterSport.value = state.agendaSport;
     dom.agendaFilterFrom.value = state.agendaFrom;
     dom.agendaFilterTo.value = state.agendaTo;
+    dom.agendaShowFinished.checked = state.agendaShowFinished;
 
     if (state.activeDeskTab === "agenda") {
       dom.deskTitle.textContent = "Agenda";
       dom.channelCount.textContent = state.agendaLoading
         ? "Cargando"
-        : `${state.agendaEvents.length} ${state.agendaEvents.length === 1 ? "evento" : "eventos"}`;
+        : `${visibleEvents.length} ${visibleEvents.length === 1 ? "evento" : "eventos"}`;
     }
 
     dom.agendaError.hidden = !state.agendaError;
     dom.agendaError.textContent = state.agendaError;
 
     dom.agendaList.replaceChildren();
-    dom.agendaEmpty.hidden = state.agendaLoading || state.agendaEvents.length > 0;
+    dom.agendaEmpty.hidden = state.agendaLoading || visibleEvents.length > 0;
+    if (!state.agendaLoading && visibleEvents.length === 0) {
+      dom.agendaEmpty.textContent = state.agendaEvents.length > 0 && !state.agendaShowFinished
+        ? "No hay eventos próximos ni en directo. Activa «Ver terminados» para ver los anteriores."
+        : "No hay eventos en la agenda para este filtro.";
+    }
     const manage = canManageCatalog(state.sessionRole);
 
-    const groups = groupEventsByMadridServiceDay(state.agendaEvents);
+    const groups = groupEventsByMadridServiceDay(visibleEvents);
     for (const group of groups) {
       const dayHeading = document.createElement("li");
       dayHeading.className = "agenda-day-heading";
@@ -179,7 +247,7 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
       dom.agendaList.append(dayHeading);
 
       for (const event of group.daytime) {
-        dom.agendaList.append(renderEventRow(event, manage));
+        dom.agendaList.append(renderEventRow(event, manage, nowMs));
       }
 
       if (group.madrugada.length > 0) {
@@ -189,12 +257,12 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
         dom.agendaList.append(madrugadaHeading);
 
         for (const event of group.madrugada) {
-          dom.agendaList.append(renderEventRow(event, manage));
+          dom.agendaList.append(renderEventRow(event, manage, nowMs));
         }
       }
 
       for (const event of group.untimed) {
-        dom.agendaList.append(renderEventRow(event, manage));
+        dom.agendaList.append(renderEventRow(event, manage, nowMs));
       }
     }
   }
@@ -214,10 +282,16 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     void refresh();
   });
 
+  dom.agendaShowFinished.addEventListener("change", () => {
+    state.agendaShowFinished = dom.agendaShowFinished.checked;
+    render();
+  });
+
   dom.agendaFilterClear.addEventListener("click", () => {
     state.agendaSport = "";
     state.agendaFrom = "";
     state.agendaTo = "";
+    state.agendaShowFinished = false;
     void refresh();
   });
 
@@ -292,5 +366,5 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     });
   });
 
-  return { refresh, render };
+  return { refresh, render, setVisible, dispose: stopClockTicker };
 }

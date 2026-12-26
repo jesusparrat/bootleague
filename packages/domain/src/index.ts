@@ -68,12 +68,16 @@ export {
 export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
 export {
+  agendaEventTemporalStatus,
+  EVENT_RETENTION_AFTER_START_MS,
+  filterVisibleAgendaEvents,
   formatMadrid,
   formatMadridClock,
   formatMadridServiceDay,
   groupEventsByMadridServiceDay,
   madridParts,
   madridServiceDayInfo,
+  type AgendaEventTemporalStatus,
   type MadridParts,
   type MadridServiceDayInfo,
   type ServiceDayGroup,
