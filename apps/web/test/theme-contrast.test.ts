@@ -14,6 +14,7 @@ const PALETTES = [
 ] as const;
 
 type Rgb = [number, number, number];
+type Rgba = [number, number, number, number];
 
 function parseHex(value: string): Rgb {
   const clean = value.trim().replace(/^#/, "");
@@ -31,6 +32,33 @@ function parseHex(value: string): Rgb {
   ];
 }
 
+function parseColor(value: string): Rgba {
+  const trimmed = value.trim();
+  const rgbaMatch = trimmed.match(
+    /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i,
+  );
+  if (rgbaMatch) {
+    return [
+      Number.parseFloat(rgbaMatch[1]!),
+      Number.parseFloat(rgbaMatch[2]!),
+      Number.parseFloat(rgbaMatch[3]!),
+      rgbaMatch[4] !== undefined ? Number.parseFloat(rgbaMatch[4]) : 1,
+    ];
+  }
+  const [r, g, b] = parseHex(trimmed);
+  return [r, g, b, 1];
+}
+
+function compositeOver(fgValue: string, bgValue: string): Rgb {
+  const [fr, fg, fb, fa] = parseColor(fgValue);
+  const [br, bg, bb] = parseColor(bgValue);
+  return [
+    fr * fa + br * (1 - fa),
+    fg * fa + bg * (1 - fa),
+    fb * fa + bb * (1 - fa),
+  ];
+}
+
 function relativeLuminance([r, g, b]: Rgb): number {
   const toLinear = (channel: number) => {
     const s = channel / 255;
@@ -39,9 +67,12 @@ function relativeLuminance([r, g, b]: Rgb): number {
   return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
 }
 
-function contrastRatio(hexA: string, hexB: string): number {
-  const lumA = relativeLuminance(parseHex(hexA));
-  const lumB = relativeLuminance(parseHex(hexB));
+function contrastRatio(fgValue: string, bgValue: string): number {
+  const bg = parseColor(bgValue);
+  const bgRgb: Rgb = [bg[0], bg[1], bg[2]];
+  const fgRgb = compositeOver(fgValue, bgValue);
+  const lumA = relativeLuminance(fgRgb);
+  const lumB = relativeLuminance(bgRgb);
   const light = Math.max(lumA, lumB);
   const dark = Math.min(lumA, lumB);
   return (light + 0.05) / (dark + 0.05);
@@ -76,13 +107,14 @@ function token(map: Map<string, string>, key: string): string {
 
 describe("contraste WCAG AA en los 6 temas", () => {
   for (const paletteId of PALETTES) {
-    it(`${paletteId} cumple contraste AA en texto, botones, foco y acentos`, () => {
+    it(`${paletteId} cumple contraste AA en texto, botones, bordes funcionales, foco y acentos`, () => {
       const tokens = extractPaletteTokens(paletteId);
       const bg = token(tokens, "--bg");
       const glassBase = token(tokens, "--glass-base");
       const ink = token(tokens, "--ink");
       const ink2 = token(tokens, "--ink-2");
       const ink3 = token(tokens, "--ink-3");
+      const lineStrong = token(tokens, "--line-strong");
       const primary = token(tokens, "--primary");
       const secondary = token(tokens, "--secondary");
       const logoAccent = token(tokens, "--logo-accent");
@@ -107,13 +139,17 @@ describe("contraste WCAG AA en los 6 temas", () => {
         );
       }
 
-      // Acentos semánticos, logo y foco sobre fondo y superficie (>= 3:1)
+      // Acentos semánticos, logo, bordes funcionales (--line-strong) y foco (--primary) (>= 3:1)
       for (const [name, fg, surface] of [
         ["primary/bg", primary, bg],
         ["primary/glass", primary, glassBase],
         ["secondary/bg", secondary, bg],
         ["secondary/glass", secondary, glassBase],
         ["logo-accent/glass", logoAccent, glassBase],
+        ["line-strong/bg", lineStrong, bg],
+        ["line-strong/glass", lineStrong, glassBase],
+        ["focus(primary)/bg", primary, bg],
+        ["focus(primary)/glass", primary, glassBase],
         ["tier-ok/bg", token(tokens, "--tier-ok"), bg],
         ["tier-warn/bg", token(tokens, "--tier-warn"), bg],
         ["tier-idle/bg", token(tokens, "--tier-idle"), bg],
