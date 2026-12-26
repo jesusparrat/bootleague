@@ -1752,6 +1752,27 @@ label.check {
   border-top: 1px solid var(--line);
 }
 
+.agenda-day-heading {
+  padding: 12px 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.agenda-madrugada-heading {
+  padding: 10px 0 4px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  border-bottom: 1px dashed var(--line);
+}
+
 .agenda-item {
   display: grid;
   gap: 6px;

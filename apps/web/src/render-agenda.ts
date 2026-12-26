@@ -1,4 +1,4 @@
-import { formatMadrid, matchChannelsForEvent, SPORTS, type Sport } from "@bootleague/domain";
+import { formatMadrid, groupEventsByMadridServiceDay, matchChannelsForEvent, SPORTS, type AgendaEvent, type Sport } from "@bootleague/domain";
 import {
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,
@@ -39,6 +39,118 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     }
   }
 
+  function renderEventRow(event: AgendaEvent, manage: boolean): HTMLLIElement {
+    const row = document.createElement("li");
+    row.className = "agenda-item";
+
+    const meta = document.createElement("p");
+    meta.className = "agenda-meta";
+    const confidenceTag = event.confidence === "tentative" ? "provisional" : null;
+    meta.textContent = [
+      sportLabel(event.sport),
+      event.competition,
+      formatMadrid(event),
+      confidenceTag,
+    ].filter(Boolean).join(" · ");
+
+    const title = document.createElement("p");
+    title.className = "agenda-title";
+    title.textContent = event.title;
+
+    row.append(meta, title);
+
+    if (event.broadcasters.length > 0) {
+      const broadcasters = document.createElement("p");
+      broadcasters.className = "agenda-broadcasters";
+      broadcasters.textContent = `Emisoras: ${event.broadcasters.join(", ")}`;
+      row.append(broadcasters);
+    }
+
+    const footer = document.createElement("div");
+    footer.className = "agenda-actions";
+
+    const matched = matchChannelsForEvent(event, state.catalog.channels)
+      .map((channel) => {
+        const sources = channelSources(state.catalog, channel.id);
+        const primary = agendaPlaySource(sources);
+        return primary ? { channel, primary } : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    if (matched.length > 0) {
+      const [primaryMatch, altMatch, ...restMatches] = matched;
+      if (primaryMatch) {
+        const playBtn = document.createElement("button");
+        playBtn.type = "button";
+        playBtn.className = "btn-solid agenda-play";
+        playBtn.textContent = `Ver en ${primaryMatch.channel.name}`;
+        playBtn.addEventListener("click", () => {
+          actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
+        });
+        footer.append(playBtn);
+      }
+      if (altMatch) {
+        const altBtn = document.createElement("button");
+        altBtn.type = "button";
+        altBtn.className = "btn-outline agenda-play-alt";
+        altBtn.textContent = altMatch.channel.name;
+        altBtn.setAttribute("aria-label", `Alternativa: ver en ${altMatch.channel.name}`);
+        altBtn.addEventListener("click", () => {
+          actions.onPlayChannel(altMatch.channel.id, altMatch.primary.id);
+        });
+        footer.append(altBtn);
+      }
+      if (restMatches.length > 0) {
+        const more = document.createElement("details");
+        more.className = "agenda-more-sources";
+        const summary = document.createElement("summary");
+        summary.textContent = `Más canales (${restMatches.length})`;
+        more.append(summary);
+        const moreList = document.createElement("div");
+        moreList.className = "agenda-more-list";
+        for (const item of restMatches) {
+          const extraBtn = document.createElement("button");
+          extraBtn.type = "button";
+          extraBtn.className = "btn-outline agenda-play-alt";
+          extraBtn.textContent = item.channel.name;
+          extraBtn.addEventListener("click", () => {
+            actions.onPlayChannel(item.channel.id, item.primary.id);
+          });
+          moreList.append(extraBtn);
+        }
+        more.append(moreList);
+        footer.append(more);
+      }
+    } else {
+      const noMatch = document.createElement("span");
+      noMatch.className = "agenda-no-match";
+      noMatch.textContent = "Sin canal coincidente en tu lista.";
+      footer.append(noMatch);
+    }
+
+    if (manage) {
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "btn-outline agenda-delete";
+      deleteBtn.textContent = "Borrar";
+      deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
+      deleteBtn.addEventListener("click", () => {
+        if (!state.api) return;
+        void state.api.removeEvent(event.id).then((result) => {
+          state.catalog = result.catalog;
+          actions.onCatalogUpdated();
+          void refresh();
+        }).catch((error: unknown) => {
+          state.agendaError = error instanceof Error ? error.message : "No se ha podido borrar el evento.";
+          render();
+        });
+      });
+      footer.append(deleteBtn);
+    }
+    row.append(footer);
+    return row;
+  }
+
   function render(): void {
     dom.agendaFilterSport.value = state.agendaSport;
     dom.agendaFilterFrom.value = state.agendaFrom;
@@ -58,116 +170,32 @@ export function initAgenda(state: AppState, actions: AgendaActions): {
     dom.agendaEmpty.hidden = state.agendaLoading || state.agendaEvents.length > 0;
     const manage = canManageCatalog(state.sessionRole);
 
-    for (const event of state.agendaEvents) {
-      const row = document.createElement("li");
-      row.className = "agenda-item";
+    const groups = groupEventsByMadridServiceDay(state.agendaEvents);
+    for (const group of groups) {
+      const dayHeading = document.createElement("li");
+      dayHeading.className = "agenda-day-heading";
+      dayHeading.dataset.serviceDay = group.serviceDay;
+      dayHeading.textContent = group.label;
+      dom.agendaList.append(dayHeading);
 
-      const meta = document.createElement("p");
-      meta.className = "agenda-meta";
-      const confidenceTag = event.confidence === "tentative" ? "provisional" : null;
-      meta.textContent = [
-        sportLabel(event.sport),
-        event.competition,
-        formatMadrid(event),
-        confidenceTag,
-      ].filter(Boolean).join(" · ");
-
-      const title = document.createElement("p");
-      title.className = "agenda-title";
-      title.textContent = event.title;
-
-      row.append(meta, title);
-
-      if (event.broadcasters.length > 0) {
-        const broadcasters = document.createElement("p");
-        broadcasters.className = "agenda-broadcasters";
-        broadcasters.textContent = `Emisoras: ${event.broadcasters.join(", ")}`;
-        row.append(broadcasters);
+      for (const event of group.daytime) {
+        dom.agendaList.append(renderEventRow(event, manage));
       }
 
-      const footer = document.createElement("div");
-      footer.className = "agenda-actions";
+      if (group.madrugada.length > 0) {
+        const madrugadaHeading = document.createElement("li");
+        madrugadaHeading.className = "agenda-madrugada-heading";
+        madrugadaHeading.textContent = "Madrugada";
+        dom.agendaList.append(madrugadaHeading);
 
-      const matched = matchChannelsForEvent(event, state.catalog.channels)
-        .map((channel) => {
-          const sources = channelSources(state.catalog, channel.id);
-          const primary = agendaPlaySource(sources);
-          return primary ? { channel, primary } : null;
-        })
-        .filter((item): item is NonNullable<typeof item> => item !== null);
-
-      if (matched.length > 0) {
-        const [primaryMatch, altMatch, ...restMatches] = matched;
-        if (primaryMatch) {
-          const playBtn = document.createElement("button");
-          playBtn.type = "button";
-          playBtn.className = "btn-solid agenda-play";
-          playBtn.textContent = `Ver en ${primaryMatch.channel.name}`;
-          playBtn.addEventListener("click", () => {
-            actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
-          });
-          footer.append(playBtn);
+        for (const event of group.madrugada) {
+          dom.agendaList.append(renderEventRow(event, manage));
         }
-        if (altMatch) {
-          const altBtn = document.createElement("button");
-          altBtn.type = "button";
-          altBtn.className = "btn-outline agenda-play-alt";
-          altBtn.textContent = altMatch.channel.name;
-          altBtn.setAttribute("aria-label", `Alternativa: ver en ${altMatch.channel.name}`);
-          altBtn.addEventListener("click", () => {
-            actions.onPlayChannel(altMatch.channel.id, altMatch.primary.id);
-          });
-          footer.append(altBtn);
-        }
-        if (restMatches.length > 0) {
-          const more = document.createElement("details");
-          more.className = "agenda-more-sources";
-          const summary = document.createElement("summary");
-          summary.textContent = `Más canales (${restMatches.length})`;
-          more.append(summary);
-          const moreList = document.createElement("div");
-          moreList.className = "agenda-more-list";
-          for (const item of restMatches) {
-            const extraBtn = document.createElement("button");
-            extraBtn.type = "button";
-            extraBtn.className = "btn-outline agenda-play-alt";
-            extraBtn.textContent = item.channel.name;
-            extraBtn.addEventListener("click", () => {
-              actions.onPlayChannel(item.channel.id, item.primary.id);
-            });
-            moreList.append(extraBtn);
-          }
-          more.append(moreList);
-          footer.append(more);
-        }
-      } else {
-        const noMatch = document.createElement("span");
-        noMatch.className = "agenda-no-match";
-        noMatch.textContent = "Sin canal coincidente en tu lista.";
-        footer.append(noMatch);
       }
 
-      if (manage) {
-        const deleteBtn = document.createElement("button");
-        deleteBtn.type = "button";
-        deleteBtn.className = "btn-outline agenda-delete";
-        deleteBtn.textContent = "Borrar";
-        deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
-        deleteBtn.addEventListener("click", () => {
-          if (!state.api) return;
-          void state.api.removeEvent(event.id).then((result) => {
-            state.catalog = result.catalog;
-            actions.onCatalogUpdated();
-            void refresh();
-          }).catch((error: unknown) => {
-            state.agendaError = error instanceof Error ? error.message : "No se ha podido borrar el evento.";
-            render();
-          });
-        });
-        footer.append(deleteBtn);
+      for (const event of group.untimed) {
+        dom.agendaList.append(renderEventRow(event, manage));
       }
-      row.append(footer);
-      dom.agendaList.append(row);
     }
   }
 
