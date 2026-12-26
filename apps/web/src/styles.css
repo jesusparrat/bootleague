@@ -1088,6 +1088,10 @@ textarea {
   flex-shrink: 0;
 }
 
+.channel-logo-fallback {
+  display: none;
+}
+
 .channel-name {
   font-size: 15px;
   font-weight: 650;

@@ -49,6 +49,9 @@
             <label>Código
               <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required />
             </label>
+            <label>Nombre de este dispositivo (opcional)
+              <input id="pair-redeem-name" name="name" type="text" maxlength="80" autocomplete="off" />
+            </label>
             <button type="submit" class="btn-outline">Canjear código</button>
             <p id="pair-redeem-error" class="form-note" role="alert"></p>
           </form>
@@ -310,7 +313,7 @@
           </div>
         </section>
 
-        <section id="devices-panel-slot" class="devices-panel-slot" aria-label="Dispositivos vinculados" hidden></section>
+        <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
       </div>
     </dialog>
 

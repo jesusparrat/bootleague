@@ -3,13 +3,16 @@ import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
+import "./devices-panel.css";
 import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
 import { initChannelEditor } from "./channel-editor.ts";
 import { startClock } from "./clock.ts";
+import { createDevicesPanel, type DevicesPanel } from "./devices-panel.ts";
 import { dom } from "./dom.ts";
 import { startEngineBadgeRefresh } from "./engine-badge.ts";
 import { bindFocusNavigation } from "./focus-nav.ts";
+import { createLogoLoader, type LogoLoader } from "./logo-loader.ts";
 import {
   handlePlaybackFailure,
   handlePlayerState,
@@ -21,7 +24,7 @@ import { ApiError, createApi, redeemPairingCode } from "./api.ts";
 import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { createFullscreenAdapter } from "./fullscreen.ts";
-import { applyPairingCodeToDialog } from "./pairing-dialog-flow.ts";
+import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
 import {
   decidePairLanding,
   PAIRING_CODE_RE,
@@ -61,12 +64,50 @@ const ui = {
   },
 };
 
+let logoLoader: LogoLoader | null = null;
+let devicesPanel: DevicesPanel | null = null;
+
+function disposeLogoLoader() {
+  logoLoader?.dispose();
+  logoLoader = null;
+}
+
+function destroyDevicesPanel() {
+  devicesPanel?.destroy();
+  devicesPanel = null;
+  dom.devicesPanelSlot.hidden = true;
+  dom.devicesPanelSlot.replaceChildren();
+}
+
+function syncDevicesPanel() {
+  if (state.sessionRole !== "admin" || !state.api) {
+    destroyDevicesPanel();
+    return;
+  }
+  destroyDevicesPanel();
+  dom.devicesPanelSlot.hidden = false;
+  devicesPanel = createDevicesPanel({
+    container: dom.devicesPanelSlot,
+    api: state.api,
+    currentDeviceId: state.currentDeviceId,
+    onUnauthorized: () => {
+      signOutWithMessage("Tu sesión ha caducado o ha sido revocada.");
+    },
+  });
+}
+
 const channelEditor = initChannelEditor(state, {
   onCatalogUpdated() {
     ui.renderList();
     ui.renderStage();
     agenda.render();
     syncAgendaTab();
+  },
+  onBeforeOpen(dialog) {
+    captureDialogReturnFocus(dialog);
+  },
+  onAfterOpen() {
+    syncModalScrollLock();
   },
 });
 
@@ -96,6 +137,9 @@ const listActions = {
   },
   onRemoveChannel(id: string) {
     void removeChannel(id);
+  },
+  loadLogo(url: string, signal?: AbortSignal) {
+    return logoLoader ? logoLoader.load(url, signal) : Promise.resolve(null);
   },
 };
 
@@ -214,6 +258,8 @@ function signOutWithMessage(message?: string) {
   closeSettings();
   closePairDialog();
   channelEditor.close();
+  disposeLogoLoader();
+  destroyDevicesPanel();
   clearToken();
   clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
   agendaForced = false;
@@ -227,6 +273,7 @@ function signOutWithMessage(message?: string) {
       state.player = null;
       state.api = null;
       state.sessionRole = null;
+      state.currentDeviceId = null;
       resetPlaybackRound(state, false);
       state.activeChannelId = null;
       state.activeSourceId = null;
@@ -236,6 +283,7 @@ function signOutWithMessage(message?: string) {
       state.playerState = { phase: "idle", message: "", telemetry: null };
       dom.gate.reset();
       dom.pairRedeemForm.reset();
+      prefillPairRedeemName();
       dom.pairRedeemError.textContent = "";
       dom.pairLandingNotice.hidden = true;
       dom.pairLandingNotice.replaceChildren();
@@ -243,6 +291,14 @@ function signOutWithMessage(message?: string) {
       if (message) dom.gateError.textContent = message;
     });
 }
+
+function prefillPairRedeemName() {
+  if (!dom.pairRedeemName.value.trim()) {
+    dom.pairRedeemName.value = suggestDeviceName(navigator.userAgent);
+  }
+}
+
+prefillPairRedeemName();
 
 function signOut() {
   signOutWithMessage();
@@ -258,11 +314,14 @@ function gateRemember(): boolean {
 
 dom.pairRedeemForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  const code = String(new FormData(dom.pairRedeemForm).get("code") ?? "").trim();
+  const data = new FormData(dom.pairRedeemForm);
+  const code = String(data.get("code") ?? "").trim();
+  const rawName = String(data.get("name") ?? "").trim();
+  const deviceName = rawName || undefined;
   dom.pairRedeemError.textContent = "";
   void redeemPairAndEnter({
     code,
-    redeem: redeemPairingCode,
+    redeem: (c) => redeemPairingCode(c, deviceName),
     saveToken: (token) => saveToken(token, gateRemember()),
     enter: (token) => enter(token),
     userAgent: navigator.userAgent,
@@ -732,8 +791,12 @@ async function enter(token: string): Promise<EnterOutcome> {
 
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;
+  disposeLogoLoader();
+  destroyDevicesPanel();
+  state.currentDeviceId = null;
   await state.player?.destroy();
   state.api = createApi(token);
+  logoLoader = createLogoLoader({ fetchLogo: state.api.fetchLogo });
   state.player = createPlayer(dom.video, state.api, token, onPlayerState, {
     onFatal: (failure) => void handlePlaybackFailure(state, ui, failure),
     onManualPause: () => fullscreen.markManualPause(),
@@ -757,18 +820,26 @@ async function enter(token: string): Promise<EnterOutcome> {
     },
     applyChrome: (role) => {
       applyAdminChrome(role, chromeTargets);
+      syncDevicesPanel();
       syncAgendaTab();
     },
     loadCatalog: async () => {
       state.catalog = await state.api!.catalog();
       state.agendaEvents = state.catalog.events;
     },
-    loadMe: () => state.api!.me(),
+    loadMe: async () => {
+      const me = await state.api!.me();
+      state.currentDeviceId = typeof me.deviceId === "string" && me.deviceId ? me.deviceId : null;
+      return me;
+    },
   });
 
   if (flow.status === "catalog-error") {
     const error = flow.error;
     if (shouldClearTokenOnCatalogError(error)) {
+      disposeLogoLoader();
+      destroyDevicesPanel();
+      state.currentDeviceId = null;
       clearToken();
       showGate();
       dom.gateError.textContent = catalogEnterErrorMessage(error);
@@ -780,6 +851,9 @@ async function enter(token: string): Promise<EnterOutcome> {
       showCatalogRetryNotice(token, message);
       return "network-error";
     }
+    disposeLogoLoader();
+    destroyDevicesPanel();
+    state.currentDeviceId = null;
     showGate();
     dom.gateError.textContent = message;
     return "unauthorized";
@@ -798,6 +872,7 @@ async function enter(token: string): Promise<EnterOutcome> {
 }
 
 function showGate() {
+  destroyDevicesPanel();
   dom.boot.hidden = true;
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;
@@ -809,7 +884,15 @@ function showGate() {
 function openSettings() {
   dom.addError.textContent = "";
   dom.importResult.textContent = "";
-  if (!dom.settingsDialog.open) dom.settingsDialog.showModal();
+  if (!dom.settingsDialog.open) {
+    captureDialogReturnFocus(dom.settingsDialog);
+    dom.settingsDialog.showModal();
+    syncModalScrollLock();
+    dom.settingsClose.focus();
+  }
+  if (devicesPanel) {
+    void devicesPanel.refresh();
+  }
 }
 
 function closeSettings() {
@@ -829,7 +912,14 @@ async function toggleFullscreen() {
 
 function syncFullscreenButton() {
   const active = fullscreen.isActive();
-  dom.fullscreenButton.textContent = active ? "Salir de pantalla completa" : "Pantalla completa";
+  const label = active ? "Salir de pantalla completa" : "Pantalla completa";
+  const labelEl = dom.fullscreenButton.querySelector<HTMLElement>(".pc-btn-label");
+  if (labelEl) {
+    labelEl.textContent = label;
+  } else {
+    dom.fullscreenButton.textContent = label;
+  }
+  dom.fullscreenButton.setAttribute("aria-label", label);
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
 }

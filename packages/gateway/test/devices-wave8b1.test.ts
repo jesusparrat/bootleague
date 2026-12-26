@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { Worker } from "node:worker_threads";
 import { createAuthStore, normalizeDeviceName } from "../src/authStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
@@ -207,28 +208,88 @@ describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
     assert.deepEqual(statuses, [200, 409]);
   });
 
-  it("protege atómicamente el último admin entre dos conexiones SQLite distintas", () => {
+  it("protege atómicamente el último admin entre dos conexiones SQLite distintas", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "bootleague-auth-atomic-"));
     const dbPath = path.join(dir, "auth.db");
     const clock = manualClock(Date.parse("2026-12-26T10:00:00.000Z"));
-    const store1 = createAuthStore({ dbPath, clock });
-    const store2 = createAuthStore({ dbPath, clock });
+    const setup = createAuthStore({ dbPath, clock });
+    const nowIso = new Date(clock.now()).toISOString();
+    const authStoreUrl = new URL("../src/authStore.ts", import.meta.url).href;
+    const clockUrl = new URL("../src/clock.ts", import.meta.url).href;
+
+    const runWorker = (
+      sab: SharedArrayBuffer,
+      op: "demote" | "revoke",
+      deviceId: string,
+    ): Promise<{ ok: boolean; status: number }> =>
+      new Promise((resolve, reject) => {
+        const script = `
+          import { parentPort, workerData } from "node:worker_threads";
+          import { createAuthStore } from ${JSON.stringify(authStoreUrl)};
+          import { manualClock } from ${JSON.stringify(clockUrl)};
+
+          const { sab, dbPath, op, deviceId, nowIso, nowMs } = workerData;
+          const gate = new Int32Array(sab);
+          const store = createAuthStore({ dbPath, clock: manualClock(nowMs) });
+          try {
+            const arrived = Atomics.add(gate, 0, 1) + 1;
+            if (arrived === 2) {
+              Atomics.store(gate, 1, 1);
+              Atomics.notify(gate, 1);
+            } else {
+              while (Atomics.load(gate, 1) === 0) {
+                Atomics.wait(gate, 1, 0, 5000);
+              }
+            }
+            const res = op === "demote"
+              ? store.updateDevice(deviceId, { role: "lector" })
+              : store.revokeDevice(deviceId, nowIso);
+            parentPort.postMessage({ ok: res.ok, status: res.status });
+          } finally {
+            store.close();
+          }
+        `;
+        const worker = new Worker(script, {
+          eval: true,
+          execArgv: ["--import", "tsx"],
+          workerData: { sab, dbPath, op, deviceId, nowIso, nowMs: clock.now() },
+        });
+        let result: { ok: boolean; status: number } | undefined;
+        worker.once("message", (msg: { ok: boolean; status: number }) => {
+          result = msg;
+        });
+        worker.once("error", reject);
+        worker.once("exit", (code) => {
+          if (code !== 0) reject(new Error(`Worker salió con código ${code}`));
+          else if (!result) reject(new Error("Worker terminó sin respuesta"));
+          else resolve(result);
+        });
+      });
+
     try {
-      const d1 = store1.createLectorDevice("Admin 1", new Date(clock.now()).toISOString());
-      const d2 = store1.createLectorDevice("Admin 2", new Date(clock.now()).toISOString());
-      assert.equal(store1.updateDevice(d1.deviceId, { role: "admin" }).ok, true);
-      assert.equal(store1.updateDevice(d2.deviceId, { role: "admin" }).ok, true);
+      const d1 = setup.createLectorDevice("Admin 1", nowIso);
+      const d2 = setup.createLectorDevice("Admin 2", nowIso);
+      assert.equal(setup.updateDevice(d1.deviceId, { role: "admin" }).ok, true);
+      assert.equal(setup.updateDevice(d2.deviceId, { role: "admin" }).ok, true);
+      setup.close();
 
-      const r1 = store1.updateDevice(d1.deviceId, { role: "lector" });
-      const r2 = store2.revokeDevice(d2.deviceId, new Date(clock.now()).toISOString());
-      assert.equal(r1.status, 200);
-      assert.equal(r2.status, 409);
+      const sab = new SharedArrayBuffer(8);
+      const [r1, r2] = await Promise.all([
+        runWorker(sab, "demote", d1.deviceId),
+        runWorker(sab, "revoke", d2.deviceId),
+      ]);
 
-      const admins = store1.listDevices().filter((d) => d.role === "admin" && !d.revokedAt);
-      assert.equal(admins.length, 1);
+      const statuses = [r1.status, r2.status].sort((x, y) => x - y);
+      assert.deepEqual(statuses, [200, 409]);
+
+      const verify = createAuthStore({ dbPath, clock });
+      try {
+        const admins = verify.listDevices().filter((d) => d.role === "admin" && !d.revokedAt);
+        assert.equal(admins.length, 1);
+      } finally {
+        verify.close();
+      }
     } finally {
-      store1.close();
-      store2.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

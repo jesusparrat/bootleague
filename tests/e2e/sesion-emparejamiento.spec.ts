@@ -169,7 +169,13 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       { status: 429, body: { error: "too_many_attempts" } },
       { status: 200, body: { token: TOKEN } },
     ];
+    const redeemedPayloads: unknown[] = [];
     await page.route("**/v1/pairing/redeem", async (route) => {
+      try {
+        redeemedPayloads.push(route.request().postDataJSON());
+      } catch {
+        redeemedPayloads.push(null);
+      }
       const next = answers.shift() ?? { status: 401, body: { error: "pairing_invalid_or_expired" } };
       await route.fulfill({ status: next.status, contentType: "application/json", body: JSON.stringify(next.body) });
     });
@@ -177,6 +183,11 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await openGate(page);
     await page.getByText("Tengo un código de 6 dígitos").click();
     const form = page.locator("#pair-redeem-form");
+    const nameInput = form.locator('input[name="name"]');
+    await expect(nameInput).toBeVisible();
+    expect((await nameInput.inputValue()).length).toBeGreaterThan(0);
+    await nameInput.fill("Mi portátil E2E");
+
     const submit = async (code: string) => {
       await form.locator('input[name="code"]').fill(code);
       await form.getByRole("button", { name: "Canjear código" }).click();
@@ -192,6 +203,57 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await submit("333333");
     await expect(page.locator("#app")).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
+    expect(redeemedPayloads.at(-1)).toEqual({ code: "333333", name: "Mi portátil E2E" });
+  });
+
+  test("panel de dispositivos solo visible para admin y Ajustes gestiona scroll lock y foco", async ({ page }) => {
+    await page.route("**/v1/devices", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          devices: [
+            {
+              id: "dev-admin-1",
+              name: "Salón Admin",
+              role: "admin",
+              createdAt: "2026-12-26T10:00:00.000Z",
+              lastSeenAt: "2026-12-26T10:05:00.000Z",
+              revokedAt: null,
+            },
+          ],
+        }),
+      });
+    });
+
+    await openGate(page);
+    await enter(page);
+
+    const settingsOpen = page.locator("#settings-open");
+    await settingsOpen.click();
+    await expect(page.locator("html")).toHaveClass(/modal-open/);
+    await expect(page.locator("#devices-panel-slot")).toBeVisible();
+    await expect(page.locator("#devices-panel-slot .devices-panel")).toBeVisible();
+    await expect(page.locator("#devices-panel-slot")).toContainText("Salón Admin");
+
+    await page.locator("#settings-close").click();
+    await expect(page.locator("html")).not.toHaveClass(/modal-open/);
+    await expect(settingsOpen).toBeFocused();
+
+    // Para lector el slot debe permanecer oculto y vacío.
+    await page.route("**/v1/me", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ role: "lector", deviceId: "dev-lector-1" }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator("#app")).toBeVisible();
+    await page.locator("#settings-open").click();
+    await expect(page.locator("#devices-panel-slot")).toBeHidden();
+    expect(await page.locator("#devices-panel-slot").innerHTML()).toBe("");
+    await page.locator("#settings-close").click();
   });
 
   test("arranca en oscuro por defecto, cabecera en 1 fila y axe limpio", async ({ page }) => {
