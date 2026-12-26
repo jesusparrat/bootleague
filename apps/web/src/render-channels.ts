@@ -68,7 +68,8 @@ let logoRenderAbort: AbortController | null = null;
 
 export function renderList(state: AppState, actions: ChannelListActions): void {
   logoRenderAbort?.abort();
-  logoRenderAbort = new AbortController();
+  const renderAbort = new AbortController();
+  logoRenderAbort = renderAbort;
   const visible = visibleChannels(state);
   const scopedChannels = state.section === "all"
     ? state.catalog.channels
@@ -131,12 +132,13 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
     const safeLogo = safeLogoUrl(item.channel.logoUrl);
     if (safeLogo && actions.loadLogo) {
+      const renderSignal = renderAbort.signal;
       const placeholder = document.createElement("span");
       placeholder.className = "channel-logo-fallback";
       placeholder.setAttribute("aria-hidden", "true");
       nameRow.append(placeholder);
-      void actions.loadLogo(safeLogo, logoRenderAbort?.signal).then((objectUrl) => {
-        if (!objectUrl || !placeholder.isConnected || logoRenderAbort?.signal.aborted) return;
+      void actions.loadLogo(safeLogo, renderSignal).then((objectUrl) => {
+        if (!objectUrl || !placeholder.isConnected || renderSignal.aborted) return;
         const logo = document.createElement("img");
         logo.className = "channel-logo";
         logo.src = objectUrl;

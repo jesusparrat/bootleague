@@ -78,4 +78,124 @@ describe("createLogoLoader", () => {
     assert.equal(await loader.load("https://user:pass@cdn.example.com/a.png"), null);
     assert.equal(fetchCalls, 0);
   });
+
+  it("el abort de un consumidor no cancela la petición para otro consumidor activo de la misma URL", async () => {
+    let fetchCalls = 0;
+    let sharedSignalAborted = false;
+    let resolveBlob!: (b: Blob) => void;
+    const loader = createLogoLoader({
+      fetchLogo: (_url, signal) => {
+        fetchCalls += 1;
+        signal?.addEventListener("abort", () => {
+          sharedSignalAborted = true;
+        });
+        return new Promise<Blob>((resolve) => {
+          resolveBlob = resolve;
+        });
+      },
+      createObjectURL: () => "blob:shared-ok",
+      revokeObjectURL: () => {},
+    });
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = loader.load("https://cdn.example.com/shared.png", ac1.signal);
+    const p2 = loader.load("https://cdn.example.com/shared.png", ac2.signal);
+
+    // Aborta el primer consumidor mientras sigue activo el segundo.
+    ac1.abort();
+    assert.equal(await p1, null);
+    assert.equal(sharedSignalAborted, false);
+
+    // La petición compartida completa y entrega el logo al segundo consumidor.
+    resolveBlob(new Blob(["ok"], { type: "image/png" }));
+    assert.equal(await p2, "blob:shared-ok");
+    assert.equal(fetchCalls, 1);
+    assert.equal(loader.size(), 1);
+  });
+
+  it("cancela la petición subyacente cuando todos los suscriptores abortan y permite un reintento limpio", async () => {
+    const signals: AbortSignal[] = [];
+    let attempt = 0;
+    let resolveSecond!: (b: Blob) => void;
+    const loader = createLogoLoader({
+      fetchLogo: (_url, signal) => {
+        attempt += 1;
+        if (signal) signals.push(signal);
+        if (attempt === 1) {
+          return new Promise<Blob>(() => {
+            // Queda pendiente hasta que se aborte.
+          });
+        }
+        return new Promise<Blob>((resolve) => {
+          resolveSecond = resolve;
+        });
+      },
+      createObjectURL: () => "blob:retry-ok",
+      revokeObjectURL: () => {},
+    });
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const p1 = loader.load("https://cdn.example.com/cancel-all.png", ac1.signal);
+    const p2 = loader.load("https://cdn.example.com/cancel-all.png", ac2.signal);
+
+    ac1.abort();
+    assert.equal(signals[0]?.aborted, false);
+    ac2.abort();
+    assert.equal(signals[0]?.aborted, true);
+    assert.deepEqual(await Promise.all([p1, p2]), [null, null]);
+
+    // Una nueva petición sobre la misma URL no debe ser interferida por el finally antiguo.
+    const p3 = loader.load("https://cdn.example.com/cancel-all.png");
+    resolveSecond(new Blob(["ok"], { type: "image/png" }));
+    assert.equal(await p3, "blob:retry-ok");
+    assert.equal(attempt, 2);
+  });
+
+  it("dispose() aborta peticiones en vuelo y revoca cada object URL una sola vez sin fugas", async () => {
+    let counter = 0;
+    const created: string[] = [];
+    const revoked: string[] = [];
+    let resolvePending!: (b: Blob) => void;
+    let pendingSignal: AbortSignal | undefined;
+
+    const loader = createLogoLoader({
+      fetchLogo: (url, signal) => {
+        if (url.endsWith("pending.png")) {
+          pendingSignal = signal;
+          return new Promise<Blob>((resolve) => {
+            resolvePending = resolve;
+          });
+        }
+        return Promise.resolve(new Blob(["ok"], { type: "image/png" }));
+      },
+      createObjectURL: () => {
+        const id = `blob:dispose-${++counter}`;
+        created.push(id);
+        return id;
+      },
+      revokeObjectURL: (url) => {
+        revoked.push(url);
+      },
+    });
+
+    const cached = await loader.load("https://cdn.example.com/cached.png");
+    assert.equal(cached, "blob:dispose-1");
+
+    const pendingPromise = loader.load("https://cdn.example.com/pending.png");
+    loader.dispose();
+
+    assert.equal(pendingSignal?.aborted, true);
+    resolvePending(new Blob(["late"], { type: "image/png" }));
+    assert.equal(await pendingPromise, null);
+    assert.equal(loader.size(), 0);
+    assert.deepEqual(created, ["blob:dispose-1"]);
+    assert.deepEqual(revoked, ["blob:dispose-1"]);
+
+    // Llamadas posteriores a dispose() no crean ni revocan nada.
+    assert.equal(await loader.load("https://cdn.example.com/after.png"), null);
+    assert.deepEqual(created, ["blob:dispose-1"]);
+    assert.deepEqual(revoked, ["blob:dispose-1"]);
+  });
 });

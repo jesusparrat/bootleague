@@ -38,8 +38,14 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
   const createUrl = opts.createObjectURL ?? ((blob: Blob) => URL.createObjectURL(blob));
   const revokeUrl = opts.revokeObjectURL ?? ((url: string) => URL.revokeObjectURL(url));
 
+  type InFlightEntry = {
+    controller: AbortController;
+    subscribers: number;
+    promise: Promise<string | null>;
+  };
+
   const cache = new Map<string, string>();
-  const inFlight = new Map<string, Promise<string | null>>();
+  const inFlight = new Map<string, InFlightEntry>();
   let disposed = false;
 
   function touch(key: string, objectUrl: string): void {
@@ -64,44 +70,91 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     cache.clear();
   }
 
+  function startInFlight(key: string): InFlightEntry {
+    const controller = new AbortController();
+    const entry: InFlightEntry = {
+      controller,
+      subscribers: 0,
+      promise: Promise.resolve(null),
+    };
+
+    entry.promise = (async (): Promise<string | null> => {
+      try {
+        const blob = await opts.fetchLogo(key, controller.signal);
+        if (disposed || controller.signal.aborted || blob.size === 0) return null;
+        const objectUrl = createUrl(blob);
+        if (disposed || controller.signal.aborted) {
+          revokeUrl(objectUrl);
+          return null;
+        }
+        const existing = cache.get(key);
+        if (existing && existing !== objectUrl) revokeUrl(existing);
+        touch(key, objectUrl);
+        evictIfNeeded();
+        return objectUrl;
+      } catch {
+        return null;
+      } finally {
+        if (inFlight.get(key) === entry) {
+          inFlight.delete(key);
+        }
+      }
+    })();
+
+    inFlight.set(key, entry);
+    return entry;
+  }
+
   return {
-    async load(rawUrl, signal) {
-      if (disposed || signal?.aborted) return null;
+    load(rawUrl, signal) {
+      if (disposed || signal?.aborted) return Promise.resolve(null);
       const key = normalizeLogoUrl(rawUrl);
-      if (!key) return null;
+      if (!key) return Promise.resolve(null);
 
       const cached = cache.get(key);
       if (cached) {
         touch(key, cached);
-        return cached;
+        return Promise.resolve(cached);
       }
 
-      const pending = inFlight.get(key);
-      if (pending) return pending;
+      const entry = inFlight.get(key) ?? startInFlight(key);
+      entry.subscribers += 1;
 
-      const promise = (async (): Promise<string | null> => {
-        try {
-          const blob = await opts.fetchLogo(key, signal);
-          if (disposed || signal?.aborted || blob.size === 0) return null;
-          const objectUrl = createUrl(blob);
-          if (disposed) {
-            revokeUrl(objectUrl);
-            return null;
+      if (!signal) {
+        return entry.promise.then((result) => {
+          entry.subscribers = Math.max(0, entry.subscribers - 1);
+          return disposed ? null : result;
+        });
+      }
+
+      return new Promise<string | null>((resolve) => {
+        let settled = false;
+
+        const finish = (value: string | null) => {
+          if (settled) return;
+          settled = true;
+          signal.removeEventListener("abort", onAbort);
+          entry.subscribers = Math.max(0, entry.subscribers - 1);
+          resolve(value);
+        };
+
+        const onAbort = () => {
+          if (settled) return;
+          finish(null);
+          if (entry.subscribers === 0) {
+            entry.controller.abort();
+            if (inFlight.get(key) === entry) {
+              inFlight.delete(key);
+            }
           }
-          const existing = cache.get(key);
-          if (existing) revokeUrl(existing);
-          touch(key, objectUrl);
-          evictIfNeeded();
-          return objectUrl;
-        } catch {
-          return null;
-        } finally {
-          inFlight.delete(key);
-        }
-      })();
+        };
 
-      inFlight.set(key, promise);
-      return promise;
+        signal.addEventListener("abort", onAbort, { once: true });
+
+        void entry.promise.then((result) => {
+          finish(disposed || signal.aborted ? null : result);
+        });
+      });
     },
 
     revoke(rawUrl) {
@@ -117,6 +170,9 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
 
     dispose() {
       disposed = true;
+      for (const entry of inFlight.values()) {
+        entry.controller.abort();
+      }
       inFlight.clear();
       clear();
     },
