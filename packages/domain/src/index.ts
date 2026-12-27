@@ -15,8 +15,13 @@ export type {
   ImportM3uResponse,
   ListEventsQuery,
   ListEventsResponse,
+  ListM3uSourcesResponse,
+  M3uSourceRecord,
+  M3uSourceRefreshStatus,
+  M3uSourceResponse,
   OkResponse,
   OpenSessionRequest,
+  RefreshM3uSourceResponse,
   ReorderSourcesRequest,
   ReorderSourcesResponse,
   ReportSourceHealthRequest,
@@ -30,6 +35,7 @@ export type {
   UpdateChannelResponse,
   UpdateSourceRequest,
   UpdateSourceResponse,
+  UpsertM3uSourceRequest,
 } from "./api.ts";
 export { parseCatalog, CatalogError, type CatalogErrorCode } from "./catalog.ts";
 export { moveFocus, type FocusCounts, type Slot } from "./focus.ts";
@@ -49,6 +55,7 @@ export {
   updateChannel,
   updateSource,
   type ChannelInput,
+  type ImportM3uOptions,
 } from "./mutate.ts";
 export {
   parseM3u,

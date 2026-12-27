@@ -121,9 +121,51 @@ export type ReportSourceHealthResponse = {
 
 export type ImportM3uRequest = {
   text: string;
+  groups?: string[];
 };
 
 export type ImportM3uResponse = {
+  catalog: Catalog;
+  addedChannels: number;
+  addedSources: number;
+  skipped: number;
+};
+
+export type M3uSourceRefreshStatus = "never" | "ok" | "error";
+
+export type M3uSourceRecord = {
+  id: string;
+  name: string;
+  url: string;
+  groups: string[];
+  refreshIntervalMinutes: number | null;
+  lastRefreshedAt: string | null;
+  lastStatus: M3uSourceRefreshStatus;
+  lastError: string | null;
+  lastAddedChannels: number;
+  lastAddedSources: number;
+  lastSkipped: number;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ListM3uSourcesResponse = {
+  sources: M3uSourceRecord[];
+};
+
+export type UpsertM3uSourceRequest = {
+  name: string;
+  url: string;
+  groups?: string[];
+  refreshIntervalMinutes?: number | null;
+};
+
+export type M3uSourceResponse = {
+  source: M3uSourceRecord;
+};
+
+export type RefreshM3uSourceResponse = {
+  source: M3uSourceRecord;
   catalog: Catalog;
   addedChannels: number;
   addedSources: number;
