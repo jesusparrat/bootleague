@@ -194,4 +194,93 @@ class Wave9UiBehaviorTest {
             ),
         )
     }
+
+    @Test
+    fun agendaListModelBuildsSlotSubheadersAndCountsAllHeadersInFlatIndex() {
+        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val c2 = Channel(id = "ch2", name = "M+ Liga", group = "Deportes")
+        // 2026-12-26 en Europe/Madrid (UTC+1):
+        // 16:00Z = 17:00 CET -> Tarde
+        // 20:00Z = 21:00 CET -> Noche
+        // 01:00Z (27 dic) = 02:00 CET -> Madrugada (mismo día de servicio 2026-12-26)
+        val eTarde = AgendaEvent(
+            id = "ev_tarde",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido Tarde",
+            startsAt = "2026-12-26T16:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val eNoche = AgendaEvent(
+            id = "ev_noche",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido Noche",
+            startsAt = "2026-12-26T20:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val eMadrugada = AgendaEvent(
+            id = "ev_madrugada",
+            sport = "nba",
+            competition = "NBA",
+            title = "Partido Madrugada",
+            startsAt = "2026-12-27T01:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val groups = MadridServiceDay.groupEvents(
+            listOf(eTarde, eNoche, eMadrugada),
+            now = Instant.parse("2026-12-26T12:00:00Z"),
+        )
+        val matcher: (AgendaEvent) -> List<Channel> = { ev ->
+            if (ev.id == "ev_noche") listOf(c1, c2) else listOf(c1)
+        }
+        val rows = AgendaListModel.buildRows(groups, matcher)
+
+        // Orden esperado:
+        // 0: DayHeader(Hoy)
+        // 1: SlotHeader(Tarde)
+        // 2: EventRow(ev_tarde)
+        // 3: SlotHeader(Noche)
+        // 4: EventRow(ev_noche)
+        // 5: SlotHeader(Madrugada)
+        // 6: EventRow(ev_madrugada)
+        assertEquals(7, rows.size)
+        assertTrue(rows[0] is AgendaListRow.DayHeader)
+        assertEquals("Hoy", (rows[0] as AgendaListRow.DayHeader).label)
+        assertEquals(AgendaTimeSlot.Tarde, (rows[1] as AgendaListRow.SlotHeader).slot)
+        assertEquals("ev_tarde", (rows[2] as AgendaListRow.EventRow).item.event.id)
+        assertEquals(AgendaTimeSlot.Noche, (rows[3] as AgendaListRow.SlotHeader).slot)
+        assertEquals("ev_noche", (rows[4] as AgendaListRow.EventRow).item.event.id)
+        assertEquals(AgendaTimeSlot.Madrugada, (rows[5] as AgendaListRow.SlotHeader).slot)
+        assertEquals("ev_madrugada", (rows[6] as AgendaListRow.EventRow).item.event.id)
+
+        // Primer evento: rowIndex == 2, pero scrollIndex == 0 para mantener "Hoy" visible
+        val firstPlan = AgendaListModel.planFocusScroll(rows, null)
+        assertEquals(AgendaFocusPlan(eventId = "ev_tarde", rowIndex = 2, scrollIndex = 0), firstPlan)
+
+        // Restaurar AgendaEventChannel(ev_noche, ch2) -> fila de ev_noche en índice real 4
+        val nightPlan = AgendaListModel.planFocusScroll(
+            rows,
+            HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+        )
+        assertEquals(AgendaFocusPlan(eventId = "ev_noche", rowIndex = 4, scrollIndex = 4), nightPlan)
+
+        // Restauración solo una vez: un tick de reloj posterior no vuelve a robar el foco
+        assertTrue(
+            AgendaListModel.shouldRestoreFocus(
+                HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+                alreadyRestored = false,
+            ),
+        )
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+                alreadyRestored = true,
+            ),
+        )
+        assertFalse(AgendaListModel.shouldRestoreFocus(null, alreadyRestored = false))
+    }
 }

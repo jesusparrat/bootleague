@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -19,11 +20,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import okio.BufferedSource
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -44,6 +49,138 @@ class OtaUpdateRepositoryTest {
         notes = "",
         minSdk = 26,
     )
+
+    @Test
+    fun fetchRemoteLatest_descargaDirectaDesdeLatestJsonSinApiGithub() = runBlocking {
+        val server = MockWebServer()
+        val sha = "a1b2c3d4e5f60718".repeat(4)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionCode": 5,
+                      "versionName": "0.3.0",
+                      "apkUrl": "https://github.com/jesusparrat/bootleague/releases/download/android-tv-v0.3.0/bootleague-tv-0.3.0.apk",
+                      "sha256": "$sha",
+                      "notes": "Mejoras TV",
+                      "minSdk": 26,
+                      "extraField": "ignored"
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.start()
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val url = server.url("/releases/latest/download/latest.json").toString()
+            val repo = OtaUpdateRepository(
+                context = app,
+                http = OkHttpClient(),
+                latestJsonUrl = url,
+                requireHttpsManifest = false,
+            )
+            val latest = repo.fetchRemoteLatest()
+            assertEquals(5, latest.versionCode)
+            assertEquals("0.3.0", latest.versionName)
+            assertEquals(sha, latest.sha256)
+            assertEquals(26, latest.minSdk)
+            assertEquals(1, server.requestCount)
+            val req = server.takeRequest()
+            assertEquals("/releases/latest/download/latest.json", req.path)
+            assertFalse(OtaUpdateRepository.LATEST_JSON_URL.contains("api.github.com"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun fetchRemoteLatest_rechazaJsonRelajadoYCamposInvalidos() = runBlocking {
+        val validSha = "0123456789abcdef".repeat(4)
+        val validApkUrl = "https://example.test/bootleague.apk"
+        val invalidBodies = listOf(
+            "lenient json" to """{versionCode: 5, versionName: "0.3.0", apkUrl: "$validApkUrl", sha256: "$validSha", minSdk: 26}""",
+            "versionCode zero" to """{"versionCode": 0, "versionName": "0.3.0", "apkUrl": "$validApkUrl", "sha256": "$validSha", "minSdk": 26}""",
+            "versionCode negative" to """{"versionCode": -1, "versionName": "0.3.0", "apkUrl": "$validApkUrl", "sha256": "$validSha", "minSdk": 26}""",
+            "blank versionName" to """{"versionCode": 5, "versionName": "   ", "apkUrl": "$validApkUrl", "sha256": "$validSha", "minSdk": 26}""",
+            "minSdk below 21" to """{"versionCode": 5, "versionName": "0.3.0", "apkUrl": "$validApkUrl", "sha256": "$validSha", "minSdk": 20}""",
+            "short sha256" to """{"versionCode": 5, "versionName": "0.3.0", "apkUrl": "$validApkUrl", "sha256": "abc123", "minSdk": 26}""",
+            "non-hex sha256" to """{"versionCode": 5, "versionName": "0.3.0", "apkUrl": "$validApkUrl", "sha256": "${"z".repeat(64)}", "minSdk": 26}""",
+            "http apkUrl" to """{"versionCode": 5, "versionName": "0.3.0", "apkUrl": "http://example.test/bootleague.apk", "sha256": "$validSha", "minSdk": 26}""",
+        )
+
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        for ((label, body) in invalidBodies) {
+            val repo = OtaUpdateRepository(
+                context = app,
+                http = client(staticJsonInterceptor(body)),
+                latestJsonUrl = "https://example.test/latest.json",
+            )
+            try {
+                repo.fetchRemoteLatest()
+                fail("Se esperaba UpdateException para: $label")
+            } catch (_: UpdateException) {
+                // Esperado
+            }
+        }
+    }
+
+    @Test
+    fun fetchRemoteLatest_noSigueRedirectHttpsAHttp() = runBlocking {
+        // Verifica la configuración real del cliente por defecto de producción.
+        val defaultClient = OtaUpdateRepository.defaultClient()
+        assertTrue(defaultClient.followRedirects)
+        assertFalse(defaultClient.followSslRedirects)
+        assertTrue(defaultClient.interceptors.any { it is HttpsRedirectGuard })
+
+        // Con followSslRedirects(false), OkHttp no sigue un 302 de https:// a http://;
+        // devuelve el 302 y httpGetBody lo rechaza por !response.isSuccessful.
+        val httpRequests = AtomicInteger(0)
+        val httpsRequests = AtomicInteger(0)
+        val redirectStub = Interceptor { chain ->
+            val req = chain.request()
+            if (req.url.scheme == "http") {
+                httpRequests.incrementAndGet()
+                return@Interceptor Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody(null))
+                    .build()
+            }
+            httpsRequests.incrementAndGet()
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(302)
+                .message("Found")
+                .header("Location", "http://insecure.example.test/latest.json")
+                .body("".toResponseBody(null))
+                .build()
+        }
+        val okHttp = OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .addInterceptor(HttpsRedirectGuard())
+            .addInterceptor(redirectStub)
+            .build()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val repo = OtaUpdateRepository(
+            context = app,
+            http = okHttp,
+            latestJsonUrl = "https://secure.example.test/releases/latest/download/latest.json",
+        )
+        try {
+            repo.fetchRemoteLatest()
+            fail("Se esperaba UpdateException al recibir 302 https->http")
+        } catch (e: UpdateException) {
+            assertEquals(OtaUpdateRepository.mapHttpError(302, isDownload = false), e.message)
+        }
+        assertEquals(1, httpsRequests.get())
+        assertEquals("Nunca debe enviarse una petición a http://", 0, httpRequests.get())
+    }
 
     @Test
     fun fetchRemoteLatest_cancelacionCancelaCall() = runBlocking {
@@ -243,6 +380,16 @@ class OtaUpdateRepositoryTest {
     private fun client(interceptor: Interceptor): OkHttpClient {
         return OkHttpClient.Builder()
             .addInterceptor(interceptor)
+            .build()
+    }
+
+    private fun staticJsonInterceptor(body: String): Interceptor = Interceptor { chain ->
+        Response.Builder()
+            .request(chain.request())
+            .protocol(Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(body.toResponseBody(null))
             .build()
     }
 

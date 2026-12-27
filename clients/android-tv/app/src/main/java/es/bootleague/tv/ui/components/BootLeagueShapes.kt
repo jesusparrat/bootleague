@@ -13,6 +13,7 @@ val TvShape = RoundedCornerShape(TvRadius)
 val TvFocusBorderWidth = 3.dp
 val TvFocusOffset = 4.dp
 const val TvFocusScale = 1.04f
+const val TvFullWidthFocusScale = 1.015f
 
 fun isReducedMotionEnabled(context: Context): Boolean {
     return runCatching {

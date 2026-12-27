@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,6 +67,7 @@ import es.bootleague.tv.ui.components.TvButton
 import es.bootleague.tv.ui.components.TvButtonVariant
 import es.bootleague.tv.ui.components.TvCard
 import es.bootleague.tv.ui.components.TvChip
+import es.bootleague.tv.ui.components.TvFullWidthFocusScale
 import es.bootleague.tv.ui.components.TvShape
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 import kotlinx.coroutines.delay
@@ -453,34 +455,17 @@ private fun ChannelsTab(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(start = 8.dp),
-                                    ) {
-                                        if (isFavorite) {
-                                            Text(
-                                                text = "★",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = palette.onPrimary,
-                                                modifier = Modifier
-                                                    .clip(TvShape)
-                                                    .background(palette.primary)
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                                            )
-                                        }
-                                        val quality = row.primary.quality
-                                        if (!quality.isNullOrBlank()) {
-                                            Text(
-                                                text = quality,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = palette.primary,
-                                                modifier = Modifier
-                                                    .clip(TvShape)
-                                                    .border(1.dp, palette.lineStrong, TvShape)
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                            )
-                                        }
+                                    if (isFavorite) {
+                                        Text(
+                                            text = "★",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.onPrimary,
+                                            modifier = Modifier
+                                                .padding(start = 8.dp)
+                                                .clip(TvShape)
+                                                .background(palette.primary)
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
                                     }
                                 }
                                 val sourceCountLabel = if (row.sources.size == 1) {
@@ -494,13 +479,33 @@ private fun ChannelsTab(
                                     if (groupName.isNotEmpty()) add(groupName)
                                     add(sourceCountLabel)
                                 }
-                                Text(
-                                    text = metaParts.joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                val quality = row.primary.quality
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = metaParts.joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.ink2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!quality.isNullOrBlank()) {
+                                        Text(
+                                            text = quality,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.primary,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .clip(TvShape)
+                                                .border(1.dp, palette.lineStrong, TvShape)
+                                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -605,33 +610,35 @@ private fun AgendaTab(
     val grouped = remember(visibleEvents, now) {
         MadridServiceDay.groupEvents(visibleEvents, now = now)
     }
+    val agendaRows = remember(grouped, matchedChannels) {
+        AgendaListModel.buildRows(grouped, matchedChannels)
+    }
+    val currentAgendaRows by rememberUpdatedState(agendaRows)
     val agendaListState = rememberLazyListState()
     val targetAgendaFocus = remember { FocusRequester() }
-    val targetActionKey = remember(grouped, lastFocusTarget) {
-        HomeFocusResolver.resolveAgendaActionKey(grouped, matchedChannels, lastFocusTarget)
+    val targetEventId = remember(agendaRows, lastFocusTarget) {
+        AgendaListModel.resolveTargetEventId(agendaRows, lastFocusTarget)
     }
+    var restoredTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
+    var didInitialFocus by remember { mutableStateOf(false) }
 
-    LaunchedEffect(targetActionKey, grouped.size) {
-        if (targetActionKey != null) {
-            var flatIndex = 0
-            var foundIndex = -1
-            for (group in grouped) {
-                flatIndex += 1 // header
-                for (item in group.items) {
-                    if (item.event.id == targetActionKey.first) {
-                        foundIndex = flatIndex
-                        break
-                    }
-                    flatIndex += 1
-                }
-                if (foundIndex >= 0) break
-            }
-            if (foundIndex >= 0) {
-                agendaListState.scrollToItem(foundIndex)
-                withFrameNanos { }
-                runCatching { targetAgendaFocus.requestFocus() }
-            }
+    // Restauración de foco solo al volver del reproductor (o entrada inicial).
+    // No depende de `now`, `visibleEvents` ni `grouped.size`, por lo que el refresco
+    // local de 60 s nunca roba el foco del mando.
+    LaunchedEffect(lastFocusTarget) {
+        val shouldRestoreFromPlayer = lastFocusTarget is HomeFocusTarget.AgendaEventChannel &&
+            restoredTarget != lastFocusTarget
+        val shouldRunInitial = lastFocusTarget == null && !didInitialFocus
+        if (!shouldRestoreFromPlayer && !shouldRunInitial) return@LaunchedEffect
+
+        val plan = AgendaListModel.planFocusScroll(currentAgendaRows, lastFocusTarget) ?: return@LaunchedEffect
+        agendaListState.scrollToItem(plan.scrollIndex)
+        withFrameNanos { }
+        runCatching { targetAgendaFocus.requestFocus() }
+        if (shouldRestoreFromPlayer) {
+            restoredTarget = lastFocusTarget
         }
+        didInitialFocus = true
     }
 
     Column(
@@ -687,139 +694,138 @@ private fun AgendaTab(
         LazyColumn(
             state = agendaListState,
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
         ) {
-            grouped.forEach { group ->
-                item(key = "header_${group.serviceDay}") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = group.label,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = palette.ink,
-                        )
-                        Box(
+            items(agendaRows, key = { it.key }) { row ->
+                when (row) {
+                    is AgendaListRow.DayHeader -> {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(1.dp)
-                                .background(palette.line),
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = row.label,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = palette.ink,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(palette.line),
+                            )
+                        }
+                    }
+
+                    is AgendaListRow.SlotHeader -> {
+                        Text(
+                            text = row.slot.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.ink3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
                         )
                     }
-                }
 
-                items(group.items, key = { it.event.id }) { item ->
-                    val event = item.event
-                    val matches = matchedChannels(event)
-                    val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
-                    val timeLabel = if (event.timeKnown) {
-                        EventAgendaFormat.formatWhenLabel(event)
-                    } else {
-                        "Hora por confirmar"
-                    }
+                    is AgendaListRow.EventRow -> {
+                        val event = row.item.event
+                        val matches = row.matches
+                        val primaryChannel = row.primaryChannel
+                        val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
+                        val timeLabel = if (event.timeKnown) {
+                            EventAgendaFormat.formatWhenLabel(event)
+                        } else {
+                            "Hora por confirmar"
+                        }
+                        val channelsSummary = if (matches.isEmpty()) {
+                            "Sin canal enlazado en tu catálogo."
+                        } else {
+                            matches.joinToString(" · ") { it.name }
+                        }
+                        val rowModifier = if (event.id == targetEventId) {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 68.dp)
+                                .focusRequester(targetAgendaFocus)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 68.dp)
+                        }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(TvShape)
-                            .background(palette.surface)
-                            .border(1.dp, palette.lineStrong, TvShape)
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvCard(
+                            onClick = {
+                                if (primaryChannel != null) {
+                                    onPlayEventChannel(event, primaryChannel)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            focusScale = TvFullWidthFocusScale,
+                            modifier = rowModifier,
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
+                                Text(
+                                    text = timeLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.primary,
+                                    maxLines = 1,
+                                )
+                                if (temporalStatus == AgendaEventTemporalStatus.Live) {
                                     Text(
-                                        text = timeLabel,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = palette.primary,
+                                        text = "En directo",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.onPrimary,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(TvShape)
+                                            .background(palette.primary)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
-                                    if (temporalStatus == AgendaEventTemporalStatus.Live) {
-                                        Text(
-                                            text = "En directo",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.onPrimary,
-                                            modifier = Modifier
-                                                .clip(TvShape)
-                                                .background(palette.primary)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
-                                        Text(
-                                            text = "Terminado",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.ink2,
-                                            modifier = Modifier
-                                                .clip(TvShape)
-                                                .border(1.dp, palette.lineStrong, TvShape)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    }
-                                    if (item.info.isMadrugada) {
-                                        Text(
-                                            text = "Madrugada",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = palette.secondary,
-                                            modifier = Modifier
-                                                .clip(TvShape)
-                                                .border(1.dp, palette.secondary, TvShape)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
-                                    }
+                                } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
+                                    Text(
+                                        text = "Terminado",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.ink2,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(TvShape)
+                                            .border(1.dp, palette.lineStrong, TvShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
                                 }
+                                Text(
+                                    text = event.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
                                 Text(
                                     text = event.competition,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = event.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = palette.ink,
+                                text = channelsSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (primaryChannel != null) palette.ink2 else palette.ink3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-
-                            if (matches.isEmpty()) {
-                                Text(
-                                    text = "Sin canal enlazado en tu catálogo.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.ink2,
-                                )
-                            } else {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    itemsIndexed(matches.take(3), key = { _, ch -> ch.id }) { index, channel ->
-                                        val isTarget = targetActionKey?.first == event.id &&
-                                            targetActionKey.second == channel.id
-                                        TvButton(
-                                            text = if (index == 0) "Ver ahora · ${channel.name}" else channel.name,
-                                            variant = if (index == 0) TvButtonVariant.Primary else TvButtonVariant.Secondary,
-                                            onClick = { onPlayEventChannel(event, channel) },
-                                            modifier = if (isTarget) {
-                                                Modifier.focusRequester(targetAgendaFocus)
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
