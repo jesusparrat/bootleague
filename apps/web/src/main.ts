@@ -267,9 +267,10 @@ dom.agendaAddFirst.addEventListener("click", () => {
 
 const dialogReturnFocus = new WeakMap<HTMLDialogElement, HTMLElement>();
 
-function syncModalScrollLock() {
+function syncModalScrollLock(): boolean {
   const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.channelDialog.open;
   document.documentElement.classList.toggle("modal-open", anyOpen);
+  return anyOpen;
 }
 
 function captureDialogReturnFocus(dialog: HTMLDialogElement) {
@@ -286,10 +287,17 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
     }
   });
   dialog.addEventListener("close", () => {
-    syncModalScrollLock();
+    const anyOpen = syncModalScrollLock();
     const prev = dialogReturnFocus.get(dialog);
     dialogReturnFocus.delete(dialog);
-    if (prev && prev.isConnected) {
+    if (anyOpen || !prev || !prev.isConnected) return;
+    const active = document.activeElement;
+    const shouldRestore =
+      !active
+      || active === document.body
+      || active === document.documentElement
+      || dialog.contains(active);
+    if (shouldRestore) {
       prev.focus();
     }
   });
