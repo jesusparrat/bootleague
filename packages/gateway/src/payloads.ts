@@ -3,6 +3,7 @@ import {
   SPORTS,
   type AddChannelSourceRequest,
   type AgendaEvent,
+  type CatalogCheckRequest,
   type EventInput,
   type ImportEventsRequest,
   type ImportM3uOptions,
@@ -216,6 +217,26 @@ export function parseUpsertM3uSource(body: Record<string, unknown>): UpsertM3uSo
 export function parseOptionalGroups(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return undefined;
   return requireStringArray(value, "groups");
+}
+
+export function parseCatalogCheckRequest(body: Record<string, unknown>): CatalogCheckRequest {
+  if (!("channelIds" in body) || body.channelIds === undefined) {
+    return {};
+  }
+  const items = requireStringArray(body.channelIds, "channelIds");
+  const seen = new Set<string>();
+  const channelIds: string[] = [];
+  for (const item of items) {
+    const trimmed = item.trim();
+    if (!trimmed) {
+      throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      channelIds.push(trimmed);
+    }
+  }
+  return { channelIds };
 }
 
 export function parseImportEvents(body: Record<string, unknown>): ImportEventsRequest {
