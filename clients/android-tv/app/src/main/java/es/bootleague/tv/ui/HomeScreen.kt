@@ -620,13 +620,17 @@ private fun AgendaTab(
     val targetEventId = remember(agendaRows, lastFocusTarget) {
         AgendaListModel.resolveTargetEventId(agendaRows, lastFocusTarget)
     }
+    val hasActionableFocusTarget = remember(agendaRows, lastFocusTarget) {
+        AgendaListModel.planFocusScroll(agendaRows, lastFocusTarget) != null
+    }
     var restoredTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
     var didInitialFocus by remember { mutableStateOf(false) }
 
     // Restauración de foco al volver del reproductor o al entrar en Agenda desde otro tab.
-    // No depende de `now`, `visibleEvents` ni `grouped.size`, por lo que el refresco
-    // local de 60 s nunca roba el foco del mando.
-    LaunchedEffect(lastFocusTarget) {
+    // Reacciona si cambia `lastFocusTarget` o si la disponibilidad de un objetivo accionable
+    // pasa de false a true, pero no depende de `now`, `visibleEvents` ni `grouped.size`, y
+    // `shouldRestoreFocus` impide robar el foco una vez completado el foco inicial.
+    LaunchedEffect(lastFocusTarget, hasActionableFocusTarget) {
         if (!AgendaListModel.shouldRestoreFocus(lastFocusTarget, restoredTarget, didInitialFocus)) {
             return@LaunchedEffect
         }

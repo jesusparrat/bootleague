@@ -414,12 +414,87 @@ class Wave9UiBehaviorTest {
             source.contains("AgendaListModel.shouldRestoreFocus(lastFocusTarget, restoredTarget, didInitialFocus)"),
         )
         assertTrue(
-            "LaunchedEffect de foco en AgendaTab debe depender solo de lastFocusTarget",
-            source.contains("LaunchedEffect(lastFocusTarget)"),
+            "LaunchedEffect de foco en AgendaTab debe depender de lastFocusTarget y hasActionableFocusTarget",
+            source.contains("LaunchedEffect(lastFocusTarget, hasActionableFocusTarget)"),
+        )
+        assertTrue(
+            "AgendaTab debe calcular hasActionableFocusTarget con AgendaListModel.planFocusScroll",
+            source.contains("val hasActionableFocusTarget = remember(agendaRows, lastFocusTarget)"),
         )
         assertTrue(
             "Las filas sin canal deben mostrar 'Sin canal asignado'",
             source.contains("\"Sin canal asignado\""),
+        )
+    }
+
+    @Test
+    fun agendaTabRetriesInitialFocusWhenActionableRowArrivesLaterWithoutStealingOnClockTick() {
+        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val eSinCanal = AgendaEvent(
+            id = "ev_sin_canal",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido sin canal",
+            startsAt = "2026-12-26T16:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val eConCanal = AgendaEvent(
+            id = "ev_con_canal",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido con canal",
+            startsAt = "2026-12-26T20:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val origin = HomeFocusTarget.ChannelCard("ch1")
+        val t0 = Instant.parse("2026-12-26T12:00:00Z")
+        var didInitialFocus = false
+        val restoredTarget: HomeFocusTarget? = null
+
+        // 1. Al entrar en Agenda desde ChannelCard no hay filas accionables todavía.
+        val rowsInitial = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal), now = t0),
+        ) { emptyList() }
+        val initialPlan = AgendaListModel.planFocusScroll(rowsInitial, origin)
+        assertNull(initialPlan)
+        val hasActionableInitial = initialPlan != null
+        assertFalse(hasActionableInitial)
+        // Como el plan es null, didInitialFocus permanece en false.
+        assertFalse(didInitialFocus)
+
+        // 2. Más tarde aparece una fila accionable con el mismo lastFocusTarget.
+        val rowsWithChannel = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal, eConCanal), now = t0),
+        ) { ev -> if (ev.id == "ev_con_canal") listOf(c1) else emptyList() }
+        val latePlan = AgendaListModel.planFocusScroll(rowsWithChannel, origin)
+        val hasActionableLate = latePlan != null
+        assertTrue(hasActionableLate)
+        assertTrue(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = origin,
+                restoredTarget = restoredTarget,
+                didInitialFocus = didInitialFocus,
+            ),
+        )
+        assertEquals("ev_con_canal", latePlan?.eventId)
+
+        // Se ejecuta el foco inicial una vez obtenido un plan válido.
+        didInitialFocus = true
+
+        // 3. Un tick de reloj posterior (60 s) no vuelve a restaurar ni robar el foco.
+        val tPlus60s = t0.plusSeconds(60)
+        val rowsT60 = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal, eConCanal), now = tPlus60s),
+        ) { ev -> if (ev.id == "ev_con_canal") listOf(c1) else emptyList() }
+        assertTrue(AgendaListModel.planFocusScroll(rowsT60, origin) != null)
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = origin,
+                restoredTarget = restoredTarget,
+                didInitialFocus = didInitialFocus,
+            ),
         )
     }
 }
