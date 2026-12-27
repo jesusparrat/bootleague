@@ -2244,6 +2244,13 @@ label.check {
   flex-wrap: wrap;
 }
 
+.pair-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .pair-notice-close {
   min-height: 44px;
   padding: 0 12px;
