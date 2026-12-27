@@ -38,6 +38,7 @@ fun TvCard(
     enabled: Boolean = true,
     selected: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+    focusScale: Float = TvFocusScale,
     onLongClick: (() -> Unit)? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -47,7 +48,7 @@ fun TvCard(
     var focused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) TvFocusScale else 1f,
+        targetValue = if (focused && enabled) focusScale else 1f,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 120),
         label = "tv_card_scale",
     )

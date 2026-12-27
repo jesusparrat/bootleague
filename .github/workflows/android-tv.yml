@@ -234,6 +234,7 @@ jobs:
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
+          make_latest: true
           files: |
             clients/android-tv/${{ steps.publish_meta.outputs.apk_name }}
             clients/android-tv/latest.json

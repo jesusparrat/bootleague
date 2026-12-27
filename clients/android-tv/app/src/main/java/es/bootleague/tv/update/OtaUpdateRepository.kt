@@ -28,10 +28,22 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
-class OtaUpdateRepository(
+class OtaUpdateRepository internal constructor(
     private val context: Context,
     private val http: OkHttpClient = defaultClient(),
+    private val latestJsonUrl: String = LATEST_JSON_URL,
+    private val requireHttpsManifest: Boolean = true,
 ) {
+    constructor(
+        context: Context,
+        http: OkHttpClient = defaultClient(),
+        latestJsonUrl: String = LATEST_JSON_URL,
+    ) : this(
+        context = context,
+        http = http,
+        latestJsonUrl = latestJsonUrl,
+        requireHttpsManifest = true,
+    )
     private val updateDir: File
         get() = File(context.cacheDir, "updates").also { it.mkdirs() }
 
@@ -48,25 +60,24 @@ class OtaUpdateRepository(
     fun installedVersionName(): String = BuildConfig.VERSION_NAME
 
     suspend fun fetchRemoteLatest(): OtaLatest = withContext(Dispatchers.IO) {
-        val apiUrl = HttpsUrls.requireHttps(RELEASES_API, "La dirección de actualizaciones")
-        val releasesBody = httpGetBody(apiUrl, isDownload = false)
-        val releases = try {
-            UpdateJson.parseReleases(releasesBody)
-        } catch (_: SerializationException) {
-            throw UpdateException("No se pudo leer la lista de actualizaciones. Prueba más tarde.")
+        val manifestUrl = if (requireHttpsManifest) {
+            HttpsUrls.requireHttps(latestJsonUrl, "La dirección de actualizaciones")
+        } else {
+            latestJsonUrl.trim()
         }
-        val release = ReleaseSelection.pickNewestAndroidTvRelease(releases)
-            ?: throw UpdateException("No hay ninguna actualización publicada todavía.")
-        val jsonUrl = ReleaseSelection.findLatestJsonUrl(release)
-            ?: throw UpdateException("La actualización publicada está incompleta. Prueba más tarde.")
-        val safeJsonUrl = HttpsUrls.requireHttps(jsonUrl, "La dirección de actualizaciones")
-        val latestBody = httpGetBody(safeJsonUrl, isDownload = false)
+        val latestBody = httpGetBody(manifestUrl, isDownload = false)
         val latest = try {
             UpdateJson.parseLatest(latestBody)
         } catch (_: SerializationException) {
             throw UpdateException("Los datos de la actualización no son válidos. Prueba más tarde.")
+        } catch (_: IllegalArgumentException) {
+            throw UpdateException("Los datos de la actualización no son válidos. Prueba más tarde.")
         }
-        HttpsUrls.requireHttps(latest.apkUrl, "La dirección de descarga")
+        try {
+            UpdateJson.validateLatest(latest)
+        } catch (_: IllegalArgumentException) {
+            throw UpdateException("Los datos de la actualización no son válidos. Prueba más tarde.")
+        }
         latest
     }
 
@@ -84,7 +95,7 @@ class OtaUpdateRepository(
     ): File = withContext(Dispatchers.IO) {
         val apkUrl = HttpsUrls.requireHttps(remote.apkUrl, "La dirección de descarga")
         val expectedSha = remote.sha256.trim().lowercase()
-        if (expectedSha.length != 64 || !expectedSha.all { it in '0'..'9' || it in 'a'..'f' }) {
+        if (!UpdateJson.isValidSha256(expectedSha)) {
             throw UpdateException("La información de seguridad de la actualización no es válida.")
         }
         cleanupStaleDownloads()
@@ -342,8 +353,8 @@ class OtaUpdateRepository(
         }
 
     companion object {
-        const val RELEASES_API =
-            "https://api.github.com/repos/jesusparrat/bootleague/releases?per_page=100"
+        const val LATEST_JSON_URL =
+            "https://github.com/jesusparrat/bootleague/releases/latest/download/latest.json"
         const val MAX_APK_BYTES: Long = 100L * 1024 * 1024
 
         @Suppress("DEPRECATION")

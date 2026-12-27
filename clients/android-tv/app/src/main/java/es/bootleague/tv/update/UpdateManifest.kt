@@ -32,11 +32,23 @@ data class GitHubRelease(
 object UpdateJson {
     val parser = Json {
         ignoreUnknownKeys = true
-        isLenient = true
     }
 
     fun parseLatest(body: String): OtaLatest = parser.decodeFromString<OtaLatest>(body)
 
     fun parseReleases(body: String): List<GitHubRelease> =
         parser.decodeFromString<List<GitHubRelease>>(body)
+
+    fun isValidSha256(value: String): Boolean {
+        val normalized = value.trim().lowercase()
+        return normalized.length == 64 && normalized.all { it in '0'..'9' || it in 'a'..'f' }
+    }
+
+    fun validateLatest(latest: OtaLatest) {
+        require(latest.versionCode > 0) { "versionCode must be > 0" }
+        require(latest.versionName.isNotBlank()) { "versionName must not be blank" }
+        require(latest.minSdk >= 21) { "minSdk must be >= 21" }
+        require(isValidSha256(latest.sha256)) { "sha256 must be 64 hex chars" }
+        HttpsUrls.requireHttps(latest.apkUrl, "La dirección de descarga")
+    }
 }
