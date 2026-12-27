@@ -70,7 +70,65 @@ export function createM3uSourcesManager(options: M3uSourcesManagerOptions): M3uS
   const fetchText = options.fetchText ?? safeFetchText;
   const timers = new Map<string, { cancel(): void }>();
   const inFlight = new Map<string, Promise<RefreshM3uSourceResponse>>();
+  const activeAborts = new Map<string, AbortController>();
+  const generations = new Map<string, number>();
+  const sourceQueues = new Map<string, Promise<void>>();
   let disposed = false;
+
+  class StaleRefreshError extends Error {
+    readonly status: number;
+    readonly code: string;
+
+    constructor(status: number, message: string, code: string) {
+      super(message);
+      this.name = "StaleRefreshError";
+      this.status = status;
+      this.code = code;
+    }
+  }
+
+  function getGeneration(id: string): number {
+    return generations.get(id) ?? 0;
+  }
+
+  function bumpGeneration(id: string): number {
+    const next = getGeneration(id) + 1;
+    generations.set(id, next);
+    return next;
+  }
+
+  function abortFetch(id: string): void {
+    const controller = activeAborts.get(id);
+    if (!controller) return;
+    controller.abort();
+  }
+
+  function buildFetchOptions(controller: AbortController): SafeFetchOptions {
+    const base = options.fetchOptions;
+    if (!base?.signal) {
+      return { ...base, signal: controller.signal };
+    }
+    return { ...base, signal: AbortSignal.any([base.signal, controller.signal]) };
+  }
+
+  async function runSourceExclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const prev = sourceQueues.get(id) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => gate);
+    sourceQueues.set(id, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (sourceQueues.get(id) === tail) {
+        sourceQueues.delete(id);
+      }
+    }
+  }
 
   function cancelTimer(id: string): void {
     const existing = timers.get(id);
@@ -87,6 +145,9 @@ export function createM3uSourcesManager(options: M3uSourcesManagerOptions): M3uS
       timers.delete(source.id);
       if (disposed) return;
       return refreshInternal(source.id, true).catch((error: unknown) => {
+        if (error instanceof HttpError && (error.code === "source_stale" || error.code === "source_not_found")) {
+          return;
+        }
         log("warn", "fallo en actualización programada de fuente m3u", {
           id: source.id,
           message: sanitizeErrorMessage(error),
@@ -101,64 +162,105 @@ export function createM3uSourcesManager(options: M3uSourcesManagerOptions): M3uS
     if (running) return running;
 
     const promise = (async (): Promise<RefreshM3uSourceResponse> => {
-      const all = await store.read();
-      const target = all.find((item) => item.id === id);
-      if (!target) throw new HttpError(404, "No existe esa fuente M3U.");
+      const { target, expectedGeneration } = await runSourceExclusive(id, async () => {
+        const all = await store.read();
+        const found = all.find((item) => item.id === id);
+        if (!found) throw new HttpError(404, "No existe esa fuente M3U.", "source_not_found");
+        return { target: found, expectedGeneration: getGeneration(id) };
+      });
 
       const nowIso = new Date(clock.now()).toISOString();
+      const controller = new AbortController();
+      activeAborts.set(id, controller);
       try {
-        const fetched = await fetchText(target.url, options.fetchOptions);
-        validateM3uImport(fetched.body, { groups: target.groups });
-        const imported = await mutateCatalog((current) => {
-          const result = importM3u(current, fetched.body, { groups: target.groups });
-          return { catalog: result.catalog, value: result };
-        });
-
-        const updatedSource = await store.change((sources) => {
-          const existing = sources.find((item) => item.id === id);
-          if (!existing) throw new HttpError(404, "No existe esa fuente M3U.");
-          const updated: M3uSourceRecord = {
-            ...existing,
-            lastRefreshedAt: nowIso,
-            lastStatus: "ok",
-            lastError: null,
-            lastAddedChannels: imported.addedChannels,
-            lastAddedSources: imported.addedSources,
-            lastSkipped: imported.skipped,
-            updatedAt: nowIso,
-          };
-          return {
-            sources: sources.map((item) => (item.id === id ? updated : item)),
-            value: updated,
-          };
-        });
-
-        if (!disposed) scheduleSource(updatedSource);
-        return {
-          source: updatedSource,
-          catalog: imported.catalog,
-          addedChannels: imported.addedChannels,
-          addedSources: imported.addedSources,
-          skipped: imported.skipped,
-        };
-      } catch (error) {
-        const message = sanitizeErrorMessage(error);
-        let updatedSource: M3uSourceRecord | null = null;
+        let fetched: SafeFetchResult;
         try {
-          updatedSource = await store.change((sources) => {
+          fetched = await fetchText(target.url, buildFetchOptions(controller));
+        } finally {
+          if (activeAborts.get(id) === controller) {
+            activeAborts.delete(id);
+          }
+        }
+
+        const published = await runSourceExclusive(id, async () => {
+          if (getGeneration(id) !== expectedGeneration) {
+            const current = await store.read();
+            if (!current.some((item) => item.id === id)) {
+              throw new StaleRefreshError(404, "No existe esa fuente M3U.", "source_not_found");
+            }
+            throw new StaleRefreshError(
+              409,
+              "La fuente M3U se ha modificado mientras se actualizaba.",
+              "source_stale",
+            );
+          }
+
+          const currentSources = await store.read();
+          if (!currentSources.some((item) => item.id === id)) {
+            throw new StaleRefreshError(404, "No existe esa fuente M3U.", "source_not_found");
+          }
+
+          validateM3uImport(fetched.body, { groups: target.groups });
+          const imported = await mutateCatalog((current) => {
+            const result = importM3u(current, fetched.body, { groups: target.groups });
+            return { catalog: result.catalog, value: result };
+          });
+
+          const updatedSource = await store.change((sources) => {
             const existing = sources.find((item) => item.id === id);
-            if (!existing) return { sources, value: null };
+            if (!existing) throw new StaleRefreshError(404, "No existe esa fuente M3U.", "source_not_found");
             const updated: M3uSourceRecord = {
               ...existing,
               lastRefreshedAt: nowIso,
-              lastStatus: "error",
-              lastError: message,
+              lastStatus: "ok",
+              lastError: null,
+              lastAddedChannels: imported.addedChannels,
+              lastAddedSources: imported.addedSources,
+              lastSkipped: imported.skipped,
               updatedAt: nowIso,
             };
             return {
               sources: sources.map((item) => (item.id === id ? updated : item)),
               value: updated,
             };
+          });
+
+          if (!disposed) scheduleSource(updatedSource);
+          return {
+            source: updatedSource,
+            catalog: imported.catalog,
+            addedChannels: imported.addedChannels,
+            addedSources: imported.addedSources,
+            skipped: imported.skipped,
+          };
+        });
+
+        return published;
+      } catch (error) {
+        if (error instanceof StaleRefreshError) {
+          throw new HttpError(error.status, error.message, error.code);
+        }
+
+        const message = sanitizeErrorMessage(error);
+        let updatedSource: M3uSourceRecord | null = null;
+        try {
+          updatedSource = await runSourceExclusive(id, async () => {
+            if (getGeneration(id) !== expectedGeneration) return null;
+            return store.change((sources) => {
+              const existing = sources.find((item) => item.id === id);
+              if (!existing) return { sources, value: null };
+              const updated: M3uSourceRecord = {
+                ...existing,
+                lastRefreshedAt: nowIso,
+                lastStatus: "error",
+                lastError: message,
+                updatedAt: nowIso,
+              };
+              return {
+                sources: sources.map((item) => (item.id === id ? updated : item)),
+                value: updated,
+              };
+            });
           });
         } catch {
           // Si falla la persistencia del error, no enmascaramos el error original.
@@ -227,36 +329,44 @@ export function createM3uSourcesManager(options: M3uSourcesManagerOptions): M3uS
     async update(id, input) {
       const clean = validateSourceInput(input);
       const nowIso = new Date(clock.now()).toISOString();
-      const record = await store.change((sources) => {
-        const existing = sources.find((item) => item.id === id);
-        if (!existing) throw new HttpError(404, "No existe esa fuente M3U.");
-        const updated: M3uSourceRecord = {
-          ...existing,
-          name: clean.name,
-          url: clean.url,
-          groups: clean.groups,
-          refreshIntervalMinutes: clean.refreshIntervalMinutes,
-          updatedAt: nowIso,
-        };
-        return {
-          sources: sources.map((item) => (item.id === id ? updated : item)),
-          value: updated,
-        };
+      return runSourceExclusive(id, async () => {
+        const record = await store.change((sources) => {
+          const existing = sources.find((item) => item.id === id);
+          if (!existing) throw new HttpError(404, "No existe esa fuente M3U.");
+          bumpGeneration(id);
+          const updated: M3uSourceRecord = {
+            ...existing,
+            name: clean.name,
+            url: clean.url,
+            groups: clean.groups,
+            refreshIntervalMinutes: clean.refreshIntervalMinutes,
+            updatedAt: nowIso,
+          };
+          return {
+            sources: sources.map((item) => (item.id === id ? updated : item)),
+            value: updated,
+          };
+        });
+        abortFetch(id);
+        scheduleSource(record);
+        return record;
       });
-      scheduleSource(record);
-      return record;
     },
 
     async remove(id) {
-      cancelTimer(id);
-      await store.change((sources) => {
-        if (!sources.some((item) => item.id === id)) {
-          throw new HttpError(404, "No existe esa fuente M3U.");
-        }
-        return {
-          sources: sources.filter((item) => item.id !== id),
-          value: undefined,
-        };
+      await runSourceExclusive(id, async () => {
+        await store.change((sources) => {
+          if (!sources.some((item) => item.id === id)) {
+            throw new HttpError(404, "No existe esa fuente M3U.");
+          }
+          bumpGeneration(id);
+          return {
+            sources: sources.filter((item) => item.id !== id),
+            value: undefined,
+          };
+        });
+        cancelTimer(id);
+        abortFetch(id);
       });
     },
 
@@ -270,6 +380,9 @@ export function createM3uSourcesManager(options: M3uSourcesManagerOptions): M3uS
         timer.cancel();
       }
       timers.clear();
+      for (const controller of activeAborts.values()) {
+        controller.abort();
+      }
       await Promise.allSettled([...inFlight.values()]);
     },
   };

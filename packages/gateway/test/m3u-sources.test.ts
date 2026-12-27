@@ -3,20 +3,51 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { describe, it } from "node:test";
-import type {
-  ListM3uSourcesResponse,
-  M3uSourceResponse,
-  RefreshM3uSourceResponse,
+import {
+  emptyCatalog,
+  type Catalog,
+  type ListM3uSourcesResponse,
+  type M3uSourceResponse,
+  type RefreshM3uSourceResponse,
 } from "@bootleague/domain";
 import { startMock } from "../../mock-engine/src/server.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
-import type { M3uSourceFetcher } from "../src/m3uSourcesManager.ts";
+import { HttpError } from "../src/errors.ts";
+import { createM3uSourcesManager, type M3uSourceFetcher } from "../src/m3uSourcesManager.ts";
 import { createM3uSourcesStore } from "../src/m3uSourcesStore.ts";
-import { SafeFetchError } from "../src/safeFetch.ts";
+import { SafeFetchError, type SafeFetchTransport } from "../src/safeFetch.ts";
 import { createApp } from "../src/server.ts";
 import { ace, headers, TOKEN } from "./stack.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeSerializedCatalog() {
+  let catalog: Catalog = emptyCatalog();
+  let queue: Promise<void> = Promise.resolve();
+  return {
+    get: () => catalog,
+    mutate<T>(fn: (current: Catalog) => { catalog: Catalog; value: T }): Promise<T> {
+      const next = queue.then(() => {
+        const res = fn(catalog);
+        catalog = res.catalog;
+        return res.value;
+      });
+      queue = next.then(() => undefined, () => undefined);
+      return next;
+    },
+  };
+}
 
 async function startCustomStack(fetcher: M3uSourceFetcher) {
   const clock = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
@@ -293,6 +324,330 @@ describe("endpoints /v1/m3u-sources", () => {
       assert.equal(imp.skipped, 1);
     } finally {
       await stack.close();
+    }
+  });
+});
+
+describe("m3uSourcesManager concurrencia, recuperación y SSRF", () => {
+  it("descarta la descarga obsoleta si se actualiza la fuente mientras el fetch está en vuelo", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-m3u-race-upd-"));
+    try {
+      const store = createM3uSourcesStore(path.join(dir, "m3u-sources.json"));
+      const clock = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
+      const cat = makeSerializedCatalog();
+      const firstFetch = deferred<{
+        url: string;
+        status: number;
+        headers: Record<string, string>;
+        body: string;
+        bytes: number;
+      }>();
+
+      const manager = createM3uSourcesManager({
+        store,
+        clock,
+        mutateCatalog: cat.mutate,
+        fetchText: async () => firstFetch.promise,
+      });
+
+      const created = await manager.create({
+        name: "Lista Vieja",
+        url: "https://lists.example.test/old.m3u",
+        groups: ["Deportes"],
+        refreshIntervalMinutes: null,
+      });
+
+      const refreshPromise = manager.refresh(created.id);
+      // Actualizamos URL y grupos mientras la descarga sigue pendiente
+      const updated = await manager.update(created.id, {
+        name: "Lista Nueva",
+        url: "https://lists.example.test/new.m3u",
+        groups: ["Cine"],
+        refreshIntervalMinutes: 60,
+      });
+
+      const staleBody = [
+        "#EXTM3U",
+        '#EXTINF:-1 group-title="Deportes",Canal Viejo',
+        `acestream://${ace("1")}`,
+      ].join("\n");
+      firstFetch.resolve({
+        url: "https://lists.example.test/old.m3u",
+        status: 200,
+        headers: {},
+        body: staleBody,
+        bytes: Buffer.byteLength(staleBody),
+      });
+
+      await assert.rejects(
+        () => refreshPromise,
+        (error: unknown) => error instanceof HttpError && error.status === 409 && error.code === "source_stale",
+      );
+
+      // No se ha importado contenido obsoleto ni se han pisado los metadatos nuevos
+      assert.equal(cat.get().channels.length, 0);
+      const list = await manager.list();
+      assert.equal(list.length, 1);
+      assert.equal(list[0]?.name, updated.name);
+      assert.equal(list[0]?.url, "https://lists.example.test/new.m3u");
+      assert.deepEqual(list[0]?.groups, ["Cine"]);
+      assert.equal(list[0]?.refreshIntervalMinutes, 60);
+      assert.equal(list[0]?.lastStatus, "never");
+      assert.equal(list[0]?.lastError, null);
+      await manager.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("descarta la descarga obsoleta si se borra la fuente mientras el fetch está en vuelo", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-m3u-race-del-"));
+    try {
+      const store = createM3uSourcesStore(path.join(dir, "m3u-sources.json"));
+      const clock = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
+      const cat = makeSerializedCatalog();
+      const pendingFetch = deferred<{
+        url: string;
+        status: number;
+        headers: Record<string, string>;
+        body: string;
+        bytes: number;
+      }>();
+
+      const manager = createM3uSourcesManager({
+        store,
+        clock,
+        mutateCatalog: cat.mutate,
+        fetchText: async () => pendingFetch.promise,
+      });
+
+      const created = await manager.create({
+        name: "Lista Temporal",
+        url: "https://lists.example.test/temp.m3u",
+        groups: [],
+        refreshIntervalMinutes: null,
+      });
+
+      const refreshPromise = manager.refresh(created.id);
+      await manager.remove(created.id);
+
+      const staleBody = [
+        "#EXTM3U",
+        '#EXTINF:-1 group-title="Deportes",Canal Borrado',
+        `acestream://${ace("2")}`,
+      ].join("\n");
+      pendingFetch.resolve({
+        url: "https://lists.example.test/temp.m3u",
+        status: 200,
+        headers: {},
+        body: staleBody,
+        bytes: Buffer.byteLength(staleBody),
+      });
+
+      await assert.rejects(
+        () => refreshPromise,
+        (error: unknown) => error instanceof HttpError && error.status === 404,
+      );
+
+      assert.equal(cat.get().channels.length, 0);
+      assert.equal((await manager.list()).length, 0);
+      await manager.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("publica sin pérdidas dos refrescos simultáneos de fuentes distintas", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-m3u-concurrent-"));
+    try {
+      const store = createM3uSourcesStore(path.join(dir, "m3u-sources.json"));
+      const clock = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
+      const cat = makeSerializedCatalog();
+      const fetchA = deferred<string>();
+      const fetchB = deferred<string>();
+
+      const manager = createM3uSourcesManager({
+        store,
+        clock,
+        mutateCatalog: cat.mutate,
+        fetchText: async (url) => {
+          const body = url.endsWith("/a.m3u") ? await fetchA.promise : await fetchB.promise;
+          return { url, status: 200, headers: {}, body, bytes: Buffer.byteLength(body) };
+        },
+      });
+
+      const srcA = await manager.create({
+        name: "Fuente A",
+        url: "https://lists.example.test/a.m3u",
+        groups: [],
+        refreshIntervalMinutes: null,
+      });
+      const srcB = await manager.create({
+        name: "Fuente B",
+        url: "https://lists.example.test/b.m3u",
+        groups: [],
+        refreshIntervalMinutes: null,
+      });
+
+      const pA = manager.refresh(srcA.id);
+      const pB = manager.refresh(srcB.id);
+
+      fetchB.resolve([
+        "#EXTM3U",
+        '#EXTINF:-1 group-title="Cine",Canal B',
+        `acestream://${ace("b")}`,
+      ].join("\n"));
+      fetchA.resolve([
+        "#EXTM3U",
+        '#EXTINF:-1 group-title="Deportes",Canal A',
+        `acestream://${ace("a")}`,
+      ].join("\n"));
+
+      const [resA, resB] = await Promise.all([pA, pB]);
+      assert.equal(resA.addedChannels, 1);
+      assert.equal(resB.addedChannels, 1);
+      const names = cat.get().channels.map((ch) => ch.name).sort();
+      assert.deepEqual(names, ["Canal A", "Canal B"]);
+
+      const stored = await manager.list();
+      assert.equal(stored.every((s) => s.lastStatus === "ok"), true);
+      await manager.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("recarga y reprograma al arrancar las fuentes guardadas con refreshIntervalMinutes", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-m3u-restart-"));
+    const filePath = path.join(dir, "m3u-sources.json");
+    try {
+      const store1 = createM3uSourcesStore(filePath);
+      const clock1 = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
+      const cat1 = makeSerializedCatalog();
+      const manager1 = createM3uSourcesManager({
+        store: store1,
+        clock: clock1,
+        mutateCatalog: cat1.mutate,
+        fetchText: async () => {
+          throw new Error("no debería llamarse en la primera instancia");
+        },
+      });
+      await manager1.create({
+        name: "Fuente Persistente",
+        url: "https://lists.example.test/persist.m3u",
+        groups: [],
+        refreshIntervalMinutes: 30,
+      });
+      await manager1.dispose();
+
+      // Reinicio: nueva instancia con el mismo archivo de almacén
+      let fetchCalls = 0;
+      const store2 = createM3uSourcesStore(filePath);
+      const clock2 = manualClock(Date.UTC(2026, 11, 27, 12, 5, 0));
+      const cat2 = makeSerializedCatalog();
+      const body = [
+        "#EXTM3U",
+        '#EXTINF:-1 group-title="Deportes",Canal Reinicio',
+        `acestream://${ace("9")}`,
+      ].join("\n");
+      const manager2 = createM3uSourcesManager({
+        store: store2,
+        clock: clock2,
+        mutateCatalog: cat2.mutate,
+        fetchText: async (url) => {
+          fetchCalls += 1;
+          return { url, status: 200, headers: {}, body, bytes: Buffer.byteLength(body) };
+        },
+      });
+      await manager2.start();
+      await clock2.advance(30 * 60_000);
+      assert.equal(fetchCalls, 1);
+      assert.equal(cat2.get().channels.length, 1);
+      assert.equal(cat2.get().channels[0]?.name, "Canal Reinicio");
+      await manager2.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("usa safeFetchText por defecto y bloquea redirecciones a IP privada y DNS mixto", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-m3u-ssrf-"));
+    try {
+      const store = createM3uSourcesStore(path.join(dir, "m3u-sources.json"));
+      const clock = manualClock(Date.UTC(2026, 11, 27, 12, 0, 0));
+      const cat = makeSerializedCatalog();
+      const seenHosts: string[] = [];
+
+      const transport: SafeFetchTransport = async (req) => {
+        seenHosts.push(req.url.hostname);
+        if (req.url.hostname === "redirect.example.test") {
+          return {
+            status: 302,
+            headers: { location: "https://internal.example.test/secret.m3u" },
+            body: Readable.from([]),
+          };
+        }
+        return {
+          status: 200,
+          headers: {},
+          body: Readable.from([Buffer.from("#EXTM3U\n", "utf8")]),
+        };
+      };
+
+      const manager = createM3uSourcesManager({
+        store,
+        clock,
+        mutateCatalog: cat.mutate,
+        // fetchText omitido a propósito para ejercitar el safeFetchText real
+        fetchOptions: {
+          resolver: async (hostname) => {
+            if (hostname === "redirect.example.test") {
+              return [{ address: "93.184.216.34", family: 4 }];
+            }
+            if (hostname === "internal.example.test") {
+              return [{ address: "127.0.0.1", family: 4 }];
+            }
+            if (hostname === "mixed.example.test") {
+              return [
+                { address: "93.184.216.34", family: 4 },
+                { address: "10.0.0.5", family: 4 },
+              ];
+            }
+            throw new Error(`host inesperado: ${hostname}`);
+          },
+          transport,
+        },
+      });
+
+      const redirSource = await manager.create({
+        name: "Redirección Privada",
+        url: "https://redirect.example.test/list.m3u",
+        groups: [],
+        refreshIntervalMinutes: null,
+      });
+      await assert.rejects(
+        () => manager.refresh(redirSource.id),
+        (error: unknown) => error instanceof HttpError && error.status === 502 && error.code === "ip_blocked",
+      );
+      assert.deepEqual(seenHosts, ["redirect.example.test"]);
+
+      const mixedSource = await manager.create({
+        name: "DNS Mixto",
+        url: "https://mixed.example.test/list.m3u",
+        groups: [],
+        refreshIntervalMinutes: null,
+      });
+      await assert.rejects(
+        () => manager.refresh(mixedSource.id),
+        (error: unknown) => error instanceof HttpError && error.status === 502 && error.code === "ip_blocked",
+      );
+
+      assert.equal(cat.get().channels.length, 0);
+      const list = await manager.list();
+      assert.equal(list.every((s) => s.lastStatus === "error"), true);
+      await manager.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

@@ -49,12 +49,23 @@ function describeStatus(source: M3uSourceRecord): string {
 export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPanel {
   let sources: M3uSourceRecord[] = [];
   let busyId: string | null = null;
+  let creating = false;
+  let listSeq = 0;
+
+  const submitBtn = opts.form.querySelector<HTMLButtonElement | HTMLInputElement>(
+    'button[type="submit"], input[type="submit"]',
+  );
+
+  function syncCreateButton(): void {
+    if (submitBtn) submitBtn.disabled = creating;
+  }
 
   function setStatus(message: string): void {
     opts.statusEl.textContent = message;
   }
 
   function render(): void {
+    syncCreateButton();
     opts.listEl.replaceChildren();
     opts.emptyEl.hidden = sources.length > 0;
     for (const source of sources) {
@@ -121,11 +132,14 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
   async function refresh(): Promise<void> {
     const api = opts.getApi();
     if (!api) return;
+    const seq = ++listSeq;
     try {
       const result = await api.listM3uSources();
+      if (seq !== listSeq) return;
       sources = result.sources;
       render();
     } catch (error) {
+      if (seq !== listSeq) return;
       if (error instanceof ApiError && error.status === 403) {
         sources = [];
         render();
@@ -143,6 +157,7 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
     render();
     try {
       const result = await api.refreshM3uSource(id);
+      listSeq += 1;
       sources = sources.map((item) => (item.id === id ? result.source : item));
       opts.onCatalogUpdated(result.catalog);
       setStatus(
@@ -165,6 +180,7 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
     render();
     try {
       await api.removeM3uSource(id);
+      listSeq += 1;
       sources = sources.filter((item) => item.id !== id);
       setStatus("Fuente eliminada.");
     } catch (error) {
@@ -178,7 +194,7 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
   opts.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const api = opts.getApi();
-    if (!api) return;
+    if (!api || creating) return;
     const data = new FormData(opts.form);
     const name = String(data.get("name") ?? "").trim();
     const url = String(data.get("url") ?? "").trim();
@@ -186,6 +202,8 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
     const rawInterval = String(data.get("refreshIntervalMinutes") ?? "").trim();
     const refreshIntervalMinutes = rawInterval ? Number(rawInterval) : null;
 
+    creating = true;
+    syncCreateButton();
     setStatus("");
     void api.createM3uSource({
       name,
@@ -193,12 +211,16 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
       groups,
       refreshIntervalMinutes,
     }).then((result) => {
+      listSeq += 1;
       sources = [...sources, result.source];
       opts.form.reset();
       setStatus("Fuente guardada.");
       render();
     }).catch((error: unknown) => {
       setStatus(error instanceof Error ? error.message : "No se ha podido guardar la fuente.");
+    }).finally(() => {
+      creating = false;
+      syncCreateButton();
     });
   });
 
@@ -207,8 +229,10 @@ export function initM3uSourcesPanel(opts: M3uSourcesPanelOptions): M3uSourcesPan
   return {
     refresh,
     clear() {
+      listSeq += 1;
       sources = [];
       busyId = null;
+      creating = false;
       setStatus("");
       opts.form.reset();
       render();
