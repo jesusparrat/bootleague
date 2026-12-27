@@ -1,21 +1,58 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ApiError } from "../src/api.ts";
-import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "../src/catalog-enter.ts";
+import {
+  catalogEnterErrorMessage,
+  isRecoverableCatalogError,
+  shouldClearTokenOnCatalogError,
+} from "../src/catalog-enter.ts";
 
 describe("enter() ante fallo de catálogo", () => {
   it("borra token solo con 401 o 403", () => {
     assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 401)), true);
     assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 403)), true);
     assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 500)), false);
-    assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 0)), false);
+    assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 0, "network")), false);
+    assert.equal(shouldClearTokenOnCatalogError(new ApiError("x", 200, "invalid_json")), false);
     assert.equal(shouldClearTokenOnCatalogError(new TypeError("fetch failed")), false);
   });
 
-  it("mensaje distinto para clave inválida y para fallo temporal", () => {
+  it("considera recuperables los fallos de red, timeout, 5xx y respuesta no JSON", () => {
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 0, "network")), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 0, "timeout")), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 502)), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 200, "invalid_json")), true);
+    assert.equal(isRecoverableCatalogError(new TypeError("Load failed")), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 401)), false);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 400)), false);
+  });
+
+  it("diferencia clave inválida, timeout, fallo de red, respuesta inesperada y 5xx", () => {
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 401)), "La clave no vale.");
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 403)), "La clave no vale.");
-    assert.equal(catalogEnterErrorMessage(new ApiError("x", 502)), "No se ha podido abrir el catálogo.");
-    assert.equal(catalogEnterErrorMessage(new Error("timeout")), "No se ha podido abrir el catálogo.");
+    assert.match(
+      catalogEnterErrorMessage(new ApiError("x", 0, "timeout")),
+      /tarda demasiado.*Tailscale/i,
+    );
+    assert.match(
+      catalogEnterErrorMessage(new ApiError("x", 0, "network")),
+      /Tailscale.*Retransmisión privada/i,
+    );
+    assert.match(
+      catalogEnterErrorMessage(new TypeError("Load failed")),
+      /Tailscale.*Retransmisión privada/i,
+    );
+    assert.match(
+      catalogEnterErrorMessage(new ApiError("x", 200, "invalid_json")),
+      /recargar sin caché/i,
+    );
+    assert.equal(
+      catalogEnterErrorMessage(new ApiError("x", 502)),
+      "El servidor no ha podido entregar el catálogo (HTTP 502). Reintenta en unos segundos.",
+    );
+    assert.equal(
+      catalogEnterErrorMessage(new Error("raro")),
+      "No se ha podido abrir el catálogo.",
+    );
   });
 });

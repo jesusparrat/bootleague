@@ -23,8 +23,13 @@ import {
   resetPlaybackRound,
   stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
-import { ApiError, createApi, redeemPairingCode } from "./api.ts";
-import { catalogEnterErrorMessage, shouldClearTokenOnCatalogError } from "./catalog-enter.ts";
+import { createApi, redeemPairingCode } from "./api.ts";
+import {
+  catalogEnterErrorMessage,
+  isRecoverableCatalogError,
+  shouldClearTokenOnCatalogError,
+} from "./catalog-enter.ts";
+import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { createFullscreenAdapter } from "./fullscreen.ts";
 import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
@@ -59,6 +64,7 @@ import { readFavoriteChannelIds, toggleFavoriteChannelId } from "./favorites.ts"
 
 const state = createAppState();
 state.favoriteChannelIds = readFavoriteChannelIds();
+let cancelCatalogAutoRetry: (() => void) | null = null;
 
 const ui = {
   renderList() {
@@ -822,27 +828,70 @@ function showPairKeepOrReplaceChoice(message: string, code: string) {
   }
 }
 
+function stopCatalogAutoRetry() {
+  cancelCatalogAutoRetry?.();
+  cancelCatalogAutoRetry = null;
+}
+
 function showCatalogRetryNotice(token: string, message: string) {
+  stopCatalogAutoRetry();
   dom.pairLandingNotice.hidden = false;
+  dom.pairLandingNotice.classList.add("is-dismissible");
   dom.pairLandingNotice.replaceChildren();
   const text = document.createElement("span");
-  text.textContent = `${message} `;
+  text.textContent = message;
+
+  const actions = document.createElement("span");
+  actions.className = "pair-notice-actions";
+
+  let retrying = false;
   const retryBtn = document.createElement("button");
   retryBtn.type = "button";
   retryBtn.className = "btn-quiet";
   retryBtn.textContent = "Reintentar";
-  retryBtn.addEventListener("click", () => {
+
+  const runRetry = () => {
+    if (retrying) return;
+    retrying = true;
     retryBtn.disabled = true;
+    retryBtn.textContent = "Reintentando...";
     void enter(token).then((outcome) => {
-      if (outcome === "ok") {
-        dom.pairLandingNotice.hidden = true;
-        dom.pairLandingNotice.replaceChildren();
-      } else if (outcome === "network-error") {
+      retrying = false;
+      if (outcome === "network-error") {
         retryBtn.disabled = false;
+        retryBtn.textContent = "Reintentar";
       }
     });
+  };
+  retryBtn.addEventListener("click", runRetry);
+
+  const clearCacheBtn = document.createElement("button");
+  clearCacheBtn.type = "button";
+  clearCacheBtn.className = "btn-quiet";
+  clearCacheBtn.textContent = "Recargar sin caché";
+  clearCacheBtn.addEventListener("click", () => {
+    clearCacheBtn.disabled = true;
+    retryBtn.disabled = true;
+    clearCacheBtn.textContent = "Limpiando caché...";
+    stopCatalogAutoRetry();
+    void clearBootLeagueCachesAndReload();
   });
-  dom.pairLandingNotice.append(text, retryBtn);
+
+  const onOnline = () => {
+    if (!document.hidden) runRetry();
+  };
+  const onVisible = () => {
+    if (!document.hidden && navigator.onLine !== false) runRetry();
+  };
+  window.addEventListener("online", onOnline);
+  document.addEventListener("visibilitychange", onVisible);
+  cancelCatalogAutoRetry = () => {
+    window.removeEventListener("online", onOnline);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+
+  actions.append(retryBtn, clearCacheBtn);
+  dom.pairLandingNotice.append(text, actions);
   dom.boot.hidden = true;
   dom.app.hidden = !catalogLoadedOnce;
   dom.settingsOpen.hidden = false;
@@ -922,6 +971,7 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
 }
 
 async function enter(token: string): Promise<EnterOutcome> {
+  stopCatalogAutoRetry();
   dom.boot.hidden = false;
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
@@ -986,7 +1036,7 @@ async function enter(token: string): Promise<EnterOutcome> {
       dom.gateError.textContent = catalogEnterErrorMessage(error);
       return "unauthorized";
     }
-    const isNetworkOrServer = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+    const isNetworkOrServer = isRecoverableCatalogError(error);
     const message = catalogEnterErrorMessage(error);
     if (isNetworkOrServer) {
       showCatalogRetryNotice(token, message);
@@ -1005,6 +1055,9 @@ async function enter(token: string): Promise<EnterOutcome> {
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
   dom.signoutButton.hidden = false;
+  dom.pairLandingNotice.hidden = true;
+  dom.pairLandingNotice.classList.remove("is-dismissible");
+  dom.pairLandingNotice.replaceChildren();
   setDeskTab(state.activeDeskTab);
   ui.renderStage();
   if (flow.meFailed) {
@@ -1014,6 +1067,7 @@ async function enter(token: string): Promise<EnterOutcome> {
 }
 
 function showGate() {
+  stopCatalogAutoRetry();
   agenda.setVisible(false);
   destroyDevicesPanel();
   dom.pairLandingNotice.hidden = true;
