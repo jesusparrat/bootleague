@@ -19,7 +19,12 @@ import {
 import { waitForPlayableManifest } from "./manifest-wait.ts";
 import { statPollIntervalMs, readStatError } from "./stat-poll.ts";
 import { createPeersTracker, readUpstreamReason, recordIncident } from "./diagnostics.ts";
-import { detectFullscreenSupport, type FullscreenContainerLike, type FullscreenDocumentLike } from "./fullscreen.ts";
+import {
+  detectFullscreenSupport,
+  ensureInlineVideoAttributes,
+  type FullscreenContainerLike,
+  type FullscreenDocumentLike,
+} from "./fullscreen.ts";
 import type HlsJs from "hls.js";
 
 export type PlayerPhase =
@@ -63,6 +68,7 @@ export type PlayerFailure = {
 export type PlayerCallbacks = {
   onFatal?: (failure: PlayerFailure) => void;
   onManualPause?: () => void;
+  onSourceSwitch?: () => void;
   loadHls?: () => Promise<{ default: typeof HlsJs }>;
 };
 
@@ -90,6 +96,7 @@ export type Player = {
   resume(): Promise<void>;
   pause(): void;
   stop(): Promise<void>;
+  syncFromVideo(pausedMessage?: string): void;
   destroy(): Promise<void>;
   currentAce(): string | null;
   getSnapshot(): PlayerSnapshot;
@@ -606,6 +613,15 @@ export function createPlayer(
     notifySnapshots();
   };
 
+  const onWebkitEndFullscreen = () => {
+    ensureInlineVideoAttributes(video);
+    if (nativeWatchdog) {
+      nativeWatchdog = resetNativeWatchdog(nativeWatchdog, video.currentTime, Date.now());
+    }
+    nativeStartupAt = Date.now();
+  };
+
+  ensureInlineVideoAttributes(video);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
   video.addEventListener("playing", onPlaying);
@@ -616,6 +632,7 @@ export function createPlayer(
   video.addEventListener("ended", onEnded);
   video.addEventListener("error", onVideoError);
   video.addEventListener("volumechange", onVolumeChange);
+  video.addEventListener("webkitendfullscreen", onWebkitEndFullscreen);
 
   async function releaseCurrent(silent = false) {
     switchingSource = true;
@@ -697,6 +714,19 @@ export function createPlayer(
       }
     },
 
+    syncFromVideo(pausedMessage?: string) {
+      if (!isVideoEventActive() || nativeReloadPending) return;
+      if (video.ended) {
+        emit({ phase: "ended", message: "La emisión ha terminado." });
+        return;
+      }
+      if (video.paused) {
+        emit({ phase: "paused", message: pausedMessage ?? "En pausa." });
+        return;
+      }
+      emit({ phase: "playing", message: "Señal en marcha." });
+    },
+
     async stop() {
       const mine = ++generation;
       stableStatPolls = 0;
@@ -710,6 +740,7 @@ export function createPlayer(
     async destroy() {
       generation += 1;
       activeVideoGeneration = null;
+      callbacks.onSourceSwitch?.();
       clearMediaSessionHandlers(instanceOwner);
       snapshotListeners.clear();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -722,6 +753,7 @@ export function createPlayer(
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("error", onVideoError);
       video.removeEventListener("volumechange", onVolumeChange);
+      video.removeEventListener("webkitendfullscreen", onWebkitEndFullscreen);
       await releaseCurrent(true);
     },
 
@@ -731,6 +763,7 @@ export function createPlayer(
       hlsRecovery = createHlsRecoveryCounters();
       peersTracker.reset();
       lastStatError = undefined;
+      callbacks.onSourceSwitch?.();
       await releaseCurrent(true);
       if (mine !== generation) return;
       currentTitle = title;

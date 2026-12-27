@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -51,10 +52,18 @@ fun TvChip(
         label = "tv_chip_scale",
     )
 
-    val containerColor = if (selected) palette.primary else palette.surface
+    val containerColor = when {
+        selected -> palette.primary
+        focused -> palette.ink.copy(alpha = 0.08f).compositeOver(palette.surface)
+        else -> palette.surface
+    }
     val contentColor = if (selected) palette.onPrimary else palette.ink
-    val innerBorderColor = if (selected) palette.primary else palette.lineStrong
-    val focusRingColor = if (focused) palette.primary else Color.Transparent
+    val innerBorderColor = if (selected || focused) palette.primary else palette.lineStrong
+    val focusRingColor = when {
+        !focused -> Color.Transparent
+        selected -> palette.ink
+        else -> palette.primary
+    }
 
     Box(
         modifier = modifier
@@ -65,7 +74,7 @@ fun TvChip(
             .border(
                 width = TvFocusBorderWidth,
                 color = focusRingColor,
-                shape = TvShape,
+                shape = TvFocusOuterShape,
             )
             .padding(TvFocusOffset)
             .semantics { this.selected = selected }
@@ -83,9 +92,9 @@ fun TvChip(
     ) {
         Row(
             modifier = Modifier
-                .clip(TvShape)
+                .clip(TvControlShape)
                 .background(containerColor)
-                .border(width = 1.dp, color = innerBorderColor, shape = TvShape)
+                .border(width = 1.dp, color = innerBorderColor, shape = TvControlShape)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -31,7 +31,7 @@ import {
 } from "./catalog-enter.ts";
 import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
-import { createFullscreenAdapter } from "./fullscreen.ts";
+import { createFullscreenAdapter, restoreAfterFullscreenExit } from "./fullscreen.ts";
 import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
 import {
   decidePairLanding,
@@ -267,9 +267,10 @@ dom.agendaAddFirst.addEventListener("click", () => {
 
 const dialogReturnFocus = new WeakMap<HTMLDialogElement, HTMLElement>();
 
-function syncModalScrollLock() {
+function syncModalScrollLock(): boolean {
   const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.channelDialog.open;
   document.documentElement.classList.toggle("modal-open", anyOpen);
+  return anyOpen;
 }
 
 function captureDialogReturnFocus(dialog: HTMLDialogElement) {
@@ -286,10 +287,17 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
     }
   });
   dialog.addEventListener("close", () => {
-    syncModalScrollLock();
+    const anyOpen = syncModalScrollLock();
     const prev = dialogReturnFocus.get(dialog);
     dialogReturnFocus.delete(dialog);
-    if (prev && prev.isConnected) {
+    if (anyOpen || !prev || !prev.isConnected) return;
+    const active = document.activeElement;
+    const shouldRestore =
+      !active
+      || active === document.body
+      || active === document.documentElement
+      || dialog.contains(active);
+    if (shouldRestore) {
       prev.focus();
     }
   });
@@ -635,16 +643,45 @@ const fullscreen = createFullscreenAdapter({
   container: dom.stageFrame,
   video: dom.video,
   onChange: () => syncFullscreenButton(),
-  onResumeBlocked: (message) => {
-    state.playerState = {
-      phase: "paused",
-      message,
-      telemetry: state.playerState.telemetry,
-      hasPlayedCurrentGeneration: state.playerState.hasPlayedCurrentGeneration,
-      rebufferStalled: false,
-      rebufferAnnounced: false,
+  onPlaybackSync: () => {
+    state.player?.syncFromVideo();
+  },
+  onExit: () => {
+    state.player?.syncFromVideo();
+    playerControls.reveal();
+    const restore = () => {
+      restoreAfterFullscreenExit({
+        stage: dom.stage,
+        frame: dom.stageFrame,
+        video: dom.video,
+        focusTarget: dom.fullscreenButton,
+        activeElement: document.activeElement,
+        docBody: document.body,
+        docElement: document.documentElement,
+        dialogOpen: anyDialogOpen(),
+      });
     };
-    ui.renderStage();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(restore);
+    } else {
+      restore();
+    }
+  },
+  onResumeBlocked: (message) => {
+    if (state.player) {
+      state.player.syncFromVideo(message);
+    } else {
+      state.playerState = {
+        phase: "paused",
+        message,
+        telemetry: state.playerState.telemetry,
+        hasPlayedCurrentGeneration: state.playerState.hasPlayedCurrentGeneration,
+        rebufferStalled: false,
+        rebufferAnnounced: false,
+      };
+      ui.renderStage();
+    }
+    playerControls.reveal();
   },
 });
 
@@ -991,6 +1028,7 @@ async function enter(token: string): Promise<EnterOutcome> {
   state.player = createPlayer(dom.video, state.api, token, onPlayerState, {
     onFatal: (failure) => void handlePlaybackFailure(state, ui, failure),
     onManualPause: () => fullscreen.markManualPause(),
+    onSourceSwitch: () => fullscreen.cancelPendingResume(),
   });
   unsubscribePlayerSnapshot = state.player.subscribe((snapshot) => {
     playerControls.update(snapshot);

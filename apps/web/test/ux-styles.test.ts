@@ -42,4 +42,21 @@ describe("invariantes UX 8B-2", () => {
     assert.match(manifest, /"background_color":\s*"#061310"/);
     assert.match(manifest, /"theme_color":\s*"#061310"/);
   });
+
+  it("criterio visual: radios coherentes (2px / 4-6px sin píldoras 999px), scrim HUD, listas sólidas y video inline estable", () => {
+    assert.match(stylesCss, /--radius:\s*2px;/);
+    assert.match(stylesCss, /--radius-control:\s*5px;/);
+    assert.doesNotMatch(stylesCss, /border-radius:\s*999px;/);
+    assert.match(stylesCss, /\.frame video\s*\{[\s\S]*?object-fit:\s*contain;/);
+    assert.match(stylesCss, /\.player-controls\s*\{[\s\S]*?linear-gradient\(\s*to top,/);
+
+    const btnOutlineBlock = stylesCss.match(/\.btn-outline\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.doesNotMatch(btnOutlineBlock, /backdrop-filter:/);
+
+    const sourceChipBlock = stylesCss.match(/\.source-chip\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.doesNotMatch(sourceChipBlock, /backdrop-filter:/);
+
+    const settingsDialogBlock = stylesCss.match(/\.settings-dialog\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.doesNotMatch(settingsDialogBlock, /backdrop-filter:/);
+  });
 });

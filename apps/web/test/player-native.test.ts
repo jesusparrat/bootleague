@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Api } from "../src/api.ts";
+import { createFullscreenAdapter, type FullscreenVideoLike } from "../src/fullscreen.ts";
 import { createPlayer } from "../src/player.ts";
 
 class FakeVideo {
@@ -152,6 +153,212 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       assert.equal(fatalCalls, 1);
     } finally {
+      await player.destroy();
+      restore();
+    }
+  });
+
+  it("syncFromVideo() sincroniza snapshots reales tras webkitendfullscreen y mantiene playsinline", async () => {
+    const restore = installNativeEnv();
+    const attrs = new Map<string, string>();
+    const video = new FakeVideo() as FakeVideo & {
+      playsInline?: boolean;
+      setAttribute?: (name: string, value: string) => void;
+    };
+    video.setAttribute = (name: string, value: string) => {
+      attrs.set(name, value);
+    };
+    const phases: string[] = [];
+    const messages: string[] = [];
+
+    const api = {
+      open: async () => ({
+        sessionId: "33333333-3333-4333-8333-333333333333",
+        playbackId: "44444444-4444-4444-8444-444444444444",
+        manifestUrl: "/v1/hls/33333333-3333-4333-8333-333333333333/index.m3u8",
+      }),
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined);
+    const unsubscribe = player.subscribe((snap) => {
+      phases.push(snap.phase);
+      messages.push(snap.message);
+    });
+
+    try {
+      assert.equal(video.playsInline, true);
+      assert.equal(attrs.get("playsinline"), "");
+      assert.equal(attrs.get("webkit-playsinline"), "");
+
+      await player.play("b".repeat(40), "Canal iPhone");
+      video.emit("playing");
+      assert.equal(player.getSnapshot().phase, "playing");
+
+      // Al salir de fullscreen en iOS el vídeo queda pausado: syncFromVideo actualiza snapshot y mensaje.
+      video.playsInline = false;
+      video.paused = true;
+      video.emit("webkitendfullscreen");
+      assert.equal(video.playsInline, true);
+
+      player.syncFromVideo("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+      assert.equal(player.getSnapshot().phase, "paused");
+      assert.match(messages.at(-1) ?? "", /pausado al salir/i);
+
+      // Si luego se reanuda el vídeo, syncFromVideo refleja playing sin quedarse colgado.
+      video.paused = false;
+      player.syncFromVideo();
+      assert.equal(player.getSnapshot().phase, "playing");
+      assert.equal(phases.at(-1), "playing");
+    } finally {
+      unsubscribe();
+      await player.destroy();
+      restore();
+    }
+  });
+
+  it("Player.play() al cambiar de fuente cancela el postExitTimer pendiente del adaptador fullscreen", async () => {
+    const restore = installNativeEnv();
+    const video = new FakeVideo() as FakeVideo & {
+      webkitDisplayingFullscreen?: boolean;
+      webkitEnterFullscreen?: () => void;
+      webkitExitFullscreen?: () => void;
+    };
+    video.webkitDisplayingFullscreen = false;
+    video.webkitEnterFullscreen = () => {
+      video.webkitDisplayingFullscreen = true;
+    };
+    video.webkitExitFullscreen = () => {
+      video.webkitDisplayingFullscreen = false;
+    };
+
+    const doc = {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+
+    const fullscreen = createFullscreenAdapter({
+      container: {},
+      video: video as unknown as FullscreenVideoLike,
+      doc,
+      postExitResumeDelayMs: 30,
+    });
+
+    let openCount = 0;
+    const api = {
+      open: async () => {
+        openCount += 1;
+        return {
+          sessionId: `55555555-5555-4555-8555-55555555555${openCount}`,
+          playbackId: `66666666-6666-4666-8666-66666666666${openCount}`,
+          manifestUrl: `/v1/hls/session-${openCount}/index.m3u8`,
+        };
+      },
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined, {
+      onManualPause: () => fullscreen.markManualPause(),
+      onSourceSwitch: () => fullscreen.cancelPendingResume(),
+    });
+
+    try {
+      await player.play("c".repeat(40), "Canal 1");
+      video.emit("playing");
+
+      // Entra y sale de fullscreen mientras sigue reproduciendo -> arma postExitTimer (30 ms).
+      await fullscreen.enter();
+      video.webkitDisplayingFullscreen = false;
+      video.paused = false;
+      video.emit("webkitendfullscreen");
+
+      // Cambia de fuente antes de que venza el timer: Player.play() dispara onSourceSwitch -> cancelPendingResume().
+      await player.play("d".repeat(40), "Canal 2");
+      const playsAfterSwitch = video.playCalls;
+      // Si el vídeo se pausa tras el cambio de fuente, el timer antiguo NO debe disparar un play() fantasma.
+      video.paused = true;
+      await new Promise((resolve) => setTimeout(resolve, 55));
+
+      assert.equal(video.playCalls, playsAfterSwitch);
+    } finally {
+      fullscreen.destroy();
+      await player.destroy();
+      restore();
+    }
+  });
+
+  it("pausa manual nativa rápida en fullscreen iOS sincroniza Player.syncFromVideo() sin forzar play()", async () => {
+    const restore = installNativeEnv();
+    const video = new FakeVideo() as FakeVideo & {
+      webkitDisplayingFullscreen?: boolean;
+      webkitPresentationMode?: string;
+      webkitEnterFullscreen?: () => void;
+    };
+    video.webkitDisplayingFullscreen = false;
+    video.webkitPresentationMode = "inline";
+    video.webkitEnterFullscreen = () => {
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+    };
+
+    const doc = {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+
+    let playerRef: ReturnType<typeof createPlayer> | null = null;
+    const fullscreen = createFullscreenAdapter({
+      container: {},
+      video: video as unknown as FullscreenVideoLike,
+      doc,
+      postExitResumeDelayMs: 0,
+      onPlaybackSync: () => playerRef?.syncFromVideo(),
+      onExit: () => playerRef?.syncFromVideo(),
+      onResumeBlocked: (message) => playerRef?.syncFromVideo(message),
+    });
+
+    const api = {
+      open: async () => ({
+        sessionId: "77777777-7777-4777-8777-777777777777",
+        playbackId: "88888888-8888-4888-8888-888888888888",
+        manifestUrl: "/v1/hls/77777777-7777-4777-8777-777777777777/index.m3u8",
+      }),
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined, {
+      onManualPause: () => fullscreen.markManualPause(),
+      onSourceSwitch: () => fullscreen.cancelPendingResume(),
+    });
+    playerRef = player;
+
+    try {
+      await player.play("e".repeat(40), "Canal iPhone");
+      video.emit("playing");
+      assert.equal(player.getSnapshot().phase, "playing");
+
+      await fullscreen.enter();
+      const playsBeforePause = video.playCalls;
+
+      // Pausa nativa dentro de fullscreen seguida de salida inmediata.
+      video.paused = true;
+      video.emit("pause");
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+
+      assert.equal(video.playCalls, playsBeforePause);
+      assert.equal(player.getSnapshot().phase, "paused");
+      assert.match(player.getSnapshot().message, /pausado/i);
+    } finally {
+      fullscreen.destroy();
       await player.destroy();
       restore();
     }

@@ -8,10 +8,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
-val TvRadius = 1.dp
+val TvRadius = 2.dp
 val TvShape = RoundedCornerShape(TvRadius)
+val TvControlRadius = 5.dp
+val TvControlShape = RoundedCornerShape(TvControlRadius)
+val TvBadgeShape = RoundedCornerShape(4.dp)
 val TvFocusBorderWidth = 3.dp
 val TvFocusOffset = 4.dp
+val TvFocusOuterShape = RoundedCornerShape(TvControlRadius + TvFocusOffset)
 const val TvFocusScale = 1.04f
 const val TvFullWidthFocusScale = 1.015f
 

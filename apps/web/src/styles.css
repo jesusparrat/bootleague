@@ -1,4 +1,4 @@
-/* BootLeague: 6 temas persistidos, radio 1px, cristal esmerilado y señal honesta */
+/* BootLeague: 6 temas persistidos, radios coherentes (2px contenedor / 4-6px controles) y señal honesta */
 
 :root,
 :root[data-palette="noche-britanica"] {
@@ -20,7 +20,9 @@
   --tier-warn: #f0b44c;
   --tier-idle: #9aa8a3;
   --tier-bad: #e36565;
-  --radius: 1px;
+  --radius: 2px;
+  --radius-control: 5px;
+  --radius-badge: 4px;
   --glass-intensity: 100%;
   --glass-blur: 18px;
   --glass-sat: 1.35;
@@ -387,17 +389,18 @@ html.modal-open body {
 .channel-remove,
 .desk-tabs [role="tab"],
 .theme-swatch,
-.fullscreen-exit,
+.fullscreen-exit {
+  border-radius: var(--radius-control);
+}
+
 .quality-pill,
 .origin-pill {
-  border-radius: var(--radius);
+  border-radius: var(--radius-badge);
 }
 
 .btn-outline {
   border: 1px solid var(--line-strong);
-  background: var(--glass-bg-soft);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  background: var(--glass-base);
   color: var(--ink);
   padding: 0 14px;
   transition: border-color 140ms ease, transform 140ms var(--ease-out);
@@ -491,7 +494,7 @@ select,
 textarea {
   width: 100%;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: var(--glass-base);
   color: var(--ink);
   padding: 8px 12px;
@@ -593,7 +596,7 @@ textarea {
   margin: 0;
   padding: 1px 6px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-badge);
   background: var(--surface-tint);
   color: var(--ink-2);
   font-size: 12px;
@@ -617,6 +620,7 @@ textarea {
 
 .frame {
   position: relative;
+  width: 100%;
   overflow: hidden;
   background: #000;
   border: 1px solid var(--line-strong);
@@ -629,6 +633,9 @@ textarea {
   display: block;
   width: 100%;
   height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
   background: #000;
 }
 
@@ -687,7 +694,7 @@ textarea {
   outline-color: #ffffff;
 }
 
-/* BARRA DE CONTROLES PROPIA DEL REPRODUCTOR (SIEMPRE BLANCO SOBRE DEGRADADO OSCURO) */
+/* BARRA DE CONTROLES PROPIA DEL REPRODUCTOR (SCRIM OSCURO FUNCIONAL SOBRE VIDEO) */
 .player-controls {
   position: absolute;
   left: 0;
@@ -697,8 +704,14 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 16px 8px 6px;
-  background: linear-gradient(to top, rgba(6, 10, 9, 0.84), rgba(6, 10, 9, 0.42) 60%, transparent);
+  padding: 28px 10px 8px;
+  background: linear-gradient(
+    to top,
+    rgba(6, 10, 9, 0.9) 0%,
+    rgba(6, 10, 9, 0.58) 54%,
+    rgba(6, 10, 9, 0.16) 82%,
+    transparent 100%
+  );
   color: #f2f5f3;
   transition: opacity 180ms ease;
 }
@@ -720,8 +733,8 @@ textarea {
   min-width: 44px;
   padding: 0;
   border: 1px solid rgba(242, 245, 243, 0.24);
-  border-radius: var(--radius);
-  background: rgba(6, 10, 9, 0.46);
+  border-radius: var(--radius-control);
+  background: rgba(6, 10, 9, 0.52);
   color: #f2f5f3;
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 12px;
@@ -779,7 +792,7 @@ textarea {
   letter-spacing: 0.06em;
   padding: 3px 6px;
   border: 1px solid rgba(255, 214, 10, 0.85);
-  border-radius: var(--radius);
+  border-radius: var(--radius-badge);
   background: rgba(6, 10, 9, 0.68);
   color: #f2f5f3;
   white-space: nowrap;
@@ -839,11 +852,11 @@ textarea {
   justify-content: center;
   align-items: center;
   gap: 8px 10px;
-  background: rgba(6, 10, 9, 0.72);
+  background: rgba(6, 10, 9, 0.78);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border: 1px solid rgba(242, 245, 243, 0.24);
-  border-radius: 999px;
+  border-radius: 6px;
   overflow: visible;
   pointer-events: none;
 }
@@ -865,7 +878,7 @@ textarea {
 
 .stage-overlay[data-rebuffer="true"] .btn-overlay-outline {
   min-height: 44px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   font-size: 12px;
   padding: 0 12px;
 }
@@ -991,8 +1004,8 @@ textarea {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--glass-bg-soft);
+  border-radius: var(--radius-control);
+  background: var(--glass-base);
   color: var(--ink);
   display: flex;
   align-items: center;
@@ -1056,9 +1069,7 @@ textarea {
   min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  background: var(--glass-bg-soft);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  background: var(--glass-base);
   color: var(--ink);
   text-align: left;
   display: flex;
@@ -1073,7 +1084,7 @@ textarea {
 }
 
 .source-chip[aria-pressed="true"] {
-  background: var(--glass-bg);
+  background: var(--glass-base);
   border-color: var(--primary);
   box-shadow: inset 0 1px 0 var(--spec-top), inset 0 -2px 0 var(--primary);
 }
@@ -1218,7 +1229,7 @@ textarea {
 }
 
 .desk-tabs [role="tab"][aria-selected="true"] {
-  background: var(--glass-bg);
+  background: var(--glass-base);
   border-color: var(--primary);
   color: var(--ink);
   box-shadow: inset 0 -2px 0 var(--primary);
@@ -1253,7 +1264,7 @@ textarea {
   min-height: 44px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: var(--surface-tint);
   color: var(--ink-2);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
@@ -1327,7 +1338,7 @@ textarea {
   color: var(--ink-2);
 }
 
-/* FILAS DE CANAL: DIAL + LOGO OPCIONAL LIMPIO + SEÑAL HONESTA DE 8 SEGMENTOS */
+/* FILAS DE CANAL: SUPERFICIE SOLIDA FLUIDA + LOGO OPCIONAL LIMPIO + SEÑAL HONESTA */
 .channels {
   list-style: none;
   margin: 6px 0 0;
@@ -1372,7 +1383,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   transition: color 140ms ease, background-color 140ms ease;
 }
 
@@ -1387,12 +1398,12 @@ textarea {
 }
 
 .channel.is-on .channel-play {
-  background: var(--glass-bg);
+  background: var(--glass-base);
   box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .channel.is-on .channel-fav {
-  background: var(--glass-bg);
+  background: var(--glass-base);
 }
 
 .channel.is-on .channel-dial {
@@ -1502,7 +1513,7 @@ textarea {
 .channel-health-num[data-tier="flaky"] { color: var(--tier-warn); }
 .channel-health-num[data-tier="failing"] { color: var(--tier-bad); }
 
-/* DIALOGOS CON CRISTAL Y ANIMACION DE ENTRADA */
+/* DIALOGOS: SUPERFICIE SOLIDA FLUIDA CON CABECERA Y TELON ESMERILADOS */
 @keyframes dialogIn {
   from {
     opacity: 0;
@@ -1523,9 +1534,7 @@ textarea {
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
-  background: var(--glass-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  background: var(--glass-base);
   color: var(--ink);
   box-shadow: inset 0 1px 0 var(--spec-top), var(--shadow-frame);
 }
@@ -1732,7 +1741,7 @@ textarea {
   font-size: 12px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-badge);
   border: 1px solid var(--line);
   white-space: nowrap;
 }
@@ -2095,7 +2104,7 @@ label.check {
 .agenda-status-badge {
   display: inline-block;
   padding: 1px 6px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-badge);
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 11px;
   font-weight: 600;
@@ -2255,7 +2264,7 @@ label.check {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font-size: 13px;
@@ -2360,7 +2369,7 @@ label.check {
 
   .player-controls {
     gap: 4px;
-    padding: 12px 6px 6px;
+    padding: 20px 6px 6px;
   }
 
   .pc-btn {
