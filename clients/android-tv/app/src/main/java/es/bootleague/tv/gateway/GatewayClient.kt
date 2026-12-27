@@ -56,7 +56,19 @@ class GatewayClient(
 
     suspend fun openSession(aceId: String): SessionResponse {
         val payload = json.encodeToString(OpenSessionRequest.serializer(), OpenSessionRequest(aceId))
-        return post("/v1/sessions", payload, SessionResponse.serializer())
+        val request = authorizedRequest("/v1/sessions")
+            .post(payload.toRequestBody(JSON))
+            .build()
+        val text = executeCancellable(
+            request = request,
+            onCancelledSuccess = { lateBody ->
+                runCatching { decode(lateBody, SessionResponse.serializer()) }
+                    .onSuccess { session ->
+                        releaseViewerFireAndForget(session.sessionId, session.playbackId)
+                    }
+            },
+        )
+        return decode(text, SessionResponse.serializer())
     }
 
     suspend fun sessionStat(sessionId: String): SessionStatResponse =
@@ -64,6 +76,20 @@ class GatewayClient(
 
     suspend fun releaseViewer(sessionId: String, playbackId: String) {
         delete("/v1/sessions/$sessionId/viewers/$playbackId")
+    }
+
+    fun releaseViewerFireAndForget(sessionId: String, playbackId: String) {
+        val request = authorizedRequest("/v1/sessions/$sessionId/viewers/$playbackId")
+            .delete()
+            .build()
+        http.newCall(request).enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) = Unit
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                }
+            },
+        )
     }
 
     suspend fun reportSourceHealth(sourceId: String, ok: Boolean) {
@@ -162,7 +188,10 @@ class GatewayClient(
             .header("Accept", "application/json")
     }
 
-    private suspend fun executeCancellable(request: Request): String =
+    private suspend fun executeCancellable(
+        request: Request,
+        onCancelledSuccess: ((String) -> Unit)? = null,
+    ): String =
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -186,7 +215,10 @@ class GatewayClient(
                                 continuation.resumeWithException(GatewayException(message, it.code))
                                 return
                             }
-                            if (continuation.isCancelled) return
+                            if (continuation.isCancelled) {
+                                onCancelledSuccess?.invoke(text)
+                                return
+                            }
                             continuation.resume(text)
                         }
                     }

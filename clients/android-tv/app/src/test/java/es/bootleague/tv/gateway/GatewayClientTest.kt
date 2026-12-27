@@ -241,4 +241,22 @@ class GatewayClientTest {
         assertTrue(body.contains("\"name\":\"Google Chromecast\""))
         server.shutdown()
     }
+
+    @Test
+    fun releaseViewerFireAndForgetEnviaDeleteConBearer() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+        server.start()
+        try {
+            val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-tv")
+            client.releaseViewerFireAndForget("sid-123", "pid-456")
+            val req = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertNotNull(req)
+            assertEquals("DELETE", req!!.method)
+            assertEquals("/v1/sessions/sid-123/viewers/pid-456", req.path)
+            assertEquals("Bearer clave-tv", req.getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
 }
