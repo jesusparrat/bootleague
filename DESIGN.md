@@ -47,13 +47,13 @@ Debajo del marco van la barra de estado real del motor, el botón de pantalla co
 
 Las filas de canal se separan con un filete punteado de 1 px y solo muestran la acción de reproducir, sin botones CRUD por fila. El canal en reproducción invierte tinta y papel para leerse desde el sofá.
 
-Los grupos y las fuentes son botones rectangulares de radio 2 px. El activo invierte la tinta. No son píldoras.
+Los grupos, chips y botones interactivos usan una escala coherente de 4 a 6 px de radio, mientras que los contenedores principales y el marco del vídeo mantienen 2 px. El activo invierte la tinta o destaca el borde. No se mezclan botones píldora muy redondeados junto a cajas cuadradas.
 
 ## Mando
 
 Flechas: grupos, canales, ajustes, escenario. Derecha salta al vídeo. Izquierda vuelve a la lista. Inicio y fin van a la búsqueda y al escenario. `F` alterna pantalla completa fuera de los campos de texto. Dentro de un campo de texto las flechas mueven el cursor. Escape sale del campo, cierra Ajustes y anula un "Confirmar" a medias.
 
-El foco visible es un contorno de 2 px, separado 3 px. En la fila invertida el contorno pasa a color papel para seguir viéndose. No se quita el contorno.
+El foco visible es un contorno de 2 px, separado 3 px. En la fila invertida el contorno pasa a color papel para seguir viéndose. En Android TV, el foco D-pad usa un anillo de alto contraste y un ligero realce sólido de superficie para leerse desde el sofá. No se quita el contorno.
 
 Dianas de 44 px en botones y campos.
 
@@ -65,13 +65,13 @@ Dianas de 44 px en botones y campos.
 
 | Sitio | Se toma | No se toma |
 |---|---|---|
-| illos.dev | Un acento solo, el producto a la vista | Degradados |
+| illos.dev | Un acento solo, el producto a la vista | Degradados decorativos |
 | neaticons.com | Una rejilla para la marca de casillas | Un campo de iconos decorativos |
 | autorouter.com | El control real (la clave, el identificador) en la primera pantalla | Estética de ventana de Mac |
 | ogimagecn.com | Titular apretado, botón sólido junto a botón de contorno | Geist |
 | mdxcn.dev | Filetes y densidad de texto | Rejilla de fondo |
 | amicro.dev | El indicador de grupo que cambia de estado al pulsarlo | Fondo negro por sistema |
-| easyui.site | La cifra grande del reloj junto a un control pequeño | Radios muy redondos |
+| easyui.site | La cifra grande del reloj junto a un control pequeño | Radios píldora incoherentes |
 | evilbuttons.com | Una marca con voz propia en el nombre | Degradado y perspectiva |
 | bencho.dev | Filtros con recuento | Hero centrado con dos llamadas |
 
@@ -81,4 +81,4 @@ Vacío: no hay canales y el propio marco ofrece abrir Ajustes. Cargando: "Abrien
 
 ## Qué no entra
 
-Degradados, orbes, vidrio, segundo acento, emojis, iconos de librería, insignias de "beta", flechas en los botones, secciones de tres pasos, testimonios, cifras de usuarios.
+Degradados decorativos ni brillos/glows de adorno (se permite solo un scrim oscuro suave tras el HUD sobre el vídeo para garantizar legibilidad), orbes, vidrio esmerilado en listas largas (se reserva `backdrop-filter` a cabecera, overlays y HUD; las listas largas de canales y agenda usan superficies sólidas), segundo acento, emojis, iconos de librería, insignias de "beta", flechas en los botones, secciones de tres pasos, testimonios, cifras de usuarios.

@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -58,6 +60,7 @@ import es.bootleague.tv.playback.PlayerHudStateMachine
 import es.bootleague.tv.playback.TelemetryFormat
 import es.bootleague.tv.ui.components.BootLeagueMark
 import es.bootleague.tv.ui.components.ChannelLogo
+import es.bootleague.tv.ui.components.TvBadgeShape
 import es.bootleague.tv.ui.components.TvButton
 import es.bootleague.tv.ui.components.TvButtonVariant
 import es.bootleague.tv.ui.components.TvChip
@@ -389,16 +392,29 @@ fun PlayerScreen(
             }
         }
 
-        // HUD inferior de consola con esquinas rectas (1.dp) y superficie translúcida
+        // HUD inferior de consola sobre scrim oscuro funcional para legibilidad sobre el césped
         AnimatedVisibility(
             visible = hudState.hudVisible,
             enter = fadeIn(animationSpec = tween(fadeDuration)),
             exit = fadeOut(animationSpec = tween(fadeDuration)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 36.dp, vertical = 26.dp),
+                .fillMaxWidth(),
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.50f),
+                                Color.Black.copy(alpha = 0.84f),
+                            ),
+                        ),
+                    )
+                    .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
+            ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Selector rápido de fuentes desplegable (sin clip en el contenedor para no recortar 1.015f)
                 if (hudState.sourcePickerOpen && sources.size > 1) {
@@ -478,7 +494,7 @@ fun PlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(palette.surface.copy(alpha = 0.88f), TvShape)
+                        .background(palette.surface.copy(alpha = 0.90f), TvShape)
                         .border(1.dp, palette.lineStrong, TvShape),
                 ) {
                     // Filete superior de estado real de la emisión
@@ -538,9 +554,9 @@ fun PlayerScreen(
                                     )
                                     Row(
                                         modifier = Modifier
-                                            .clip(TvShape)
+                                            .clip(TvBadgeShape)
                                             .background(palette.bg.copy(alpha = 0.72f))
-                                            .border(1.dp, phaseAccentColor.copy(alpha = 0.75f), TvShape)
+                                            .border(1.dp, phaseAccentColor.copy(alpha = 0.75f), TvBadgeShape)
                                             .padding(horizontal = 8.dp, vertical = 3.dp),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -586,9 +602,9 @@ fun PlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .padding(start = 12.dp)
-                                    .clip(TvShape)
+                                    .clip(TvBadgeShape)
                                     .background(palette.bg.copy(alpha = 0.65f))
-                                    .border(1.dp, palette.lineStrong, TvShape)
+                                    .border(1.dp, palette.lineStrong, TvBadgeShape)
                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -747,6 +763,7 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

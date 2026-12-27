@@ -414,11 +414,16 @@ export function createPlayerControls(
     update: renderSnapshot,
     syncFullscreen(active: boolean) {
       fullscreenActive = active;
+      if (!active) {
+        nativeFullscreen = false;
+      }
       syncFullscreenButton();
       if (active) {
         reveal();
       } else {
+        visible = true;
         applyVisibility();
+        scheduleHide();
       }
     },
     reveal,

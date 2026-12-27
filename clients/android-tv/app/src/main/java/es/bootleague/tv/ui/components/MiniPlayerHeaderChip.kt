@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,6 +66,11 @@ fun MiniPlayerHeaderBar(
         MiniPlayerStatus.Buffering -> palette.tierWarn
         MiniPlayerStatus.Paused -> palette.tierIdle
     }
+    val containerColor = if (chipFocused) {
+        palette.ink.copy(alpha = 0.07f).compositeOver(palette.surface)
+    } else {
+        palette.surface
+    }
     val innerBorderColor = when {
         chipFocused -> palette.primary
         model.status == MiniPlayerStatus.Live -> palette.primary.copy(alpha = 0.72f)
@@ -90,7 +96,7 @@ fun MiniPlayerHeaderBar(
                 .border(
                     width = TvFocusBorderWidth,
                     color = focusRingColor,
-                    shape = TvShape,
+                    shape = TvFocusOuterShape,
                 )
                 .padding(TvFocusOffset)
                 .onFocusChanged { state ->
@@ -106,9 +112,9 @@ fun MiniPlayerHeaderBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(TvShape)
-                    .background(palette.surface)
-                    .border(width = 1.dp, color = innerBorderColor, shape = TvShape)
+                    .clip(TvControlShape)
+                    .background(containerColor)
+                    .border(width = 1.dp, color = innerBorderColor, shape = TvControlShape)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -151,9 +157,9 @@ fun MiniPlayerHeaderBar(
                     color = palette.ink2,
                     maxLines = 1,
                     modifier = Modifier
-                        .clip(TvShape)
+                        .clip(TvBadgeShape)
                         .background(palette.bg.copy(alpha = 0.65f))
-                        .border(width = 1.dp, color = palette.lineStrong, shape = TvShape)
+                        .border(width = 1.dp, color = palette.lineStrong, shape = TvBadgeShape)
                         .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
 

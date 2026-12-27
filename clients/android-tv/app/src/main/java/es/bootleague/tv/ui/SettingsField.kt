@@ -45,9 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import es.bootleague.tv.ui.components.TvControlShape
 import es.bootleague.tv.ui.components.TvFocusBorderWidth
 import es.bootleague.tv.ui.components.TvFocusOffset
-import es.bootleague.tv.ui.components.TvShape
+import es.bootleague.tv.ui.components.TvFocusOuterShape
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 
 data class SettingsFieldState(
@@ -154,7 +155,7 @@ fun SettingsField(
                 .border(
                     width = TvFocusBorderWidth,
                     color = focusRingColor,
-                    shape = TvShape,
+                    shape = TvFocusOuterShape,
                 )
                 .padding(TvFocusOffset),
         ) {
@@ -162,9 +163,9 @@ fun SettingsField(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(TvShape)
+                        .clip(TvControlShape)
                         .background(palette.surface)
-                        .border(width = 2.dp, color = innerBorderColor, shape = TvShape)
+                        .border(width = 2.dp, color = innerBorderColor, shape = TvControlShape)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
                     if (value.isEmpty()) {
@@ -225,9 +226,9 @@ fun SettingsField(
                             indication = null,
                             onClick = { fieldState = SettingsFieldStateMachine.onConfirm(fieldState) },
                         )
-                        .clip(TvShape)
+                        .clip(TvControlShape)
                         .background(palette.surface)
-                        .border(width = 1.dp, color = innerBorderColor, shape = TvShape)
+                        .border(width = 1.dp, color = innerBorderColor, shape = TvControlShape)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,

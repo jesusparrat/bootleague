@@ -31,7 +31,7 @@ import {
 } from "./catalog-enter.ts";
 import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
-import { createFullscreenAdapter } from "./fullscreen.ts";
+import { createFullscreenAdapter, restoreAfterFullscreenExit } from "./fullscreen.ts";
 import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
 import {
   decidePairLanding,
@@ -635,16 +635,41 @@ const fullscreen = createFullscreenAdapter({
   container: dom.stageFrame,
   video: dom.video,
   onChange: () => syncFullscreenButton(),
-  onResumeBlocked: (message) => {
-    state.playerState = {
-      phase: "paused",
-      message,
-      telemetry: state.playerState.telemetry,
-      hasPlayedCurrentGeneration: state.playerState.hasPlayedCurrentGeneration,
-      rebufferStalled: false,
-      rebufferAnnounced: false,
+  onPlaybackSync: () => {
+    state.player?.syncFromVideo();
+  },
+  onExit: () => {
+    state.player?.syncFromVideo();
+    playerControls.reveal();
+    const restore = () => {
+      restoreAfterFullscreenExit({
+        stage: dom.stage,
+        frame: dom.stageFrame,
+        focusTarget: dom.fullscreenButton,
+        dialogOpen: anyDialogOpen(),
+      });
     };
-    ui.renderStage();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(restore);
+    } else {
+      restore();
+    }
+  },
+  onResumeBlocked: (message) => {
+    if (state.player) {
+      state.player.syncFromVideo(message);
+    } else {
+      state.playerState = {
+        phase: "paused",
+        message,
+        telemetry: state.playerState.telemetry,
+        hasPlayedCurrentGeneration: state.playerState.hasPlayedCurrentGeneration,
+        rebufferStalled: false,
+        rebufferAnnounced: false,
+      };
+      ui.renderStage();
+    }
+    playerControls.reveal();
   },
 });
 

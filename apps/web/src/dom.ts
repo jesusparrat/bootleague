@@ -32,6 +32,7 @@ export const dom = {
   gate: must<HTMLFormElement>("#gate"),
   gateError: must<HTMLElement>("#gate-error"),
   app: must<HTMLElement>("#app"),
+  stage: must<HTMLElement>("#stage"),
   stageKicker: must<HTMLElement>("#stage-kicker"),
   stagePeers: must<HTMLElement>("#stage-peers"),
   stageTitle: must<HTMLElement>("#stage-title"),

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   createFullscreenAdapter,
   detectFullscreenSupport,
+  restoreAfterFullscreenExit,
   type FullscreenDocumentLike,
   type FullscreenVideoLike,
 } from "../src/fullscreen.ts";
@@ -347,5 +348,164 @@ describe("adaptador de fullscreen PC + iOS", () => {
     assert.equal(adapter.isActive(), false);
     assert.deepEqual(changes, [true, false]);
     adapter.destroy();
+  });
+
+  it("iOS webkitendfullscreen: mantiene playsinline, corrige webkitDisplayingFullscreen rezagado y dispara onExit/onPlaybackSync", async () => {
+    const doc = makeFakeDoc();
+    const attrs = new Map<string, string>();
+    const exits: string[] = [];
+    let syncs = 0;
+    const changes: boolean[] = [];
+
+    const video = makeFakeVideo({
+      paused: false,
+      playsInline: false,
+      setAttribute(name: string, value: string) {
+        attrs.set(name, value);
+      },
+    });
+
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+      nav: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" },
+      postExitResumeDelayMs: 0,
+      onChange: (active) => changes.push(active),
+      onExit: (reason) => exits.push(reason),
+      onPlaybackSync: () => {
+        syncs += 1;
+      },
+    });
+
+    assert.equal(video.playsInline, true);
+    assert.equal(attrs.get("playsinline"), "");
+    assert.equal(attrs.get("webkit-playsinline"), "");
+
+    // Entrada nativa sin pasar por adapter.enter() (p. ej. gesto directo de Safari).
+    video.webkitDisplayingFullscreen = true;
+    video.emit("webkitbeginfullscreen");
+    assert.equal(adapter.isActive(), true);
+
+    // Simula WebKit donde webkitDisplayingFullscreen tarda un tick en pasar a false al disparar webkitendfullscreen.
+    video.paused = true;
+    video.emit("webkitendfullscreen");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(adapter.isActive(), false);
+    assert.equal(changes.at(-1), false);
+    assert.deepEqual(exits, ["video"]);
+    assert.equal(video.playCalls, 1);
+    assert.ok(syncs >= 1);
+    adapter.destroy();
+  });
+
+  it("iOS: si el usuario pausa dentro de fullscreen y luego reanuda antes de salir, webkitendfullscreen vuelve a reproducir", async () => {
+    const doc = makeFakeDoc();
+    const video = makeFakeVideo({ paused: false });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+      postExitResumeDelayMs: 0,
+    });
+
+    await adapter.enter();
+    video.webkitDisplayingFullscreen = true;
+    video.paused = true;
+    video.emit("pause");
+
+    // El usuario vuelve a pulsar Play dentro de fullscreen.
+    video.paused = false;
+    video.emit("playing");
+
+    // Sale de fullscreen y Safari pausa en la transición -> debe reanudar.
+    video.webkitDisplayingFullscreen = false;
+    video.paused = true;
+    video.emit("webkitendfullscreen");
+
+    assert.equal(video.playCalls, 1);
+    adapter.destroy();
+  });
+
+  it("iOS: si Safari pausa el vídeo inline un instante después de webkitendfullscreen, reintenta reanudar o avisa", async () => {
+    const doc = makeFakeDoc();
+    let syncs = 0;
+    const video = makeFakeVideo({ paused: false });
+    const adapter = createFullscreenAdapter({
+      container: {},
+      video,
+      doc,
+      postExitResumeDelayMs: 15,
+      onPlaybackSync: () => {
+        syncs += 1;
+      },
+    });
+
+    await adapter.enter();
+    video.webkitDisplayingFullscreen = false;
+    // Justo en webkitendfullscreen sigue sin pausar; un instante después iOS lo pausa.
+    video.paused = false;
+    video.emit("webkitendfullscreen");
+    assert.equal(video.playCalls, 0);
+
+    video.paused = true;
+    await new Promise((resolve) => setTimeout(resolve, 35));
+
+    assert.equal(video.playCalls, 1);
+    assert.ok(syncs >= 2);
+    adapter.destroy();
+  });
+
+  it("restoreAfterFullscreenExit devuelve el reproductor al viewport si quedó fuera y restaura foco sin saltos", () => {
+    let scrolled = 0;
+    let focusedOptions: FocusOptions | undefined;
+
+    // Caso 1: reproductor desplazado fuera del viewport -> hace scrollIntoView y enfoca con preventScroll.
+    restoreAfterFullscreenExit({
+      stage: {
+        scrollIntoView: () => {
+          scrolled += 1;
+        },
+      },
+      frame: {
+        getBoundingClientRect: () => ({ top: -120, bottom: 180, height: 300 }),
+      },
+      focusTarget: {
+        hidden: false,
+        disabled: false,
+        focus: (opts) => {
+          focusedOptions = opts;
+        },
+      },
+      viewportHeight: 800,
+      dialogOpen: false,
+    });
+    assert.equal(scrolled, 1);
+    assert.deepEqual(focusedOptions, { preventScroll: true });
+
+    // Caso 2: reproductor ya visible y diálogo abierto -> no desplaza ni roba foco al diálogo.
+    let focusedWhileDialog = false;
+    restoreAfterFullscreenExit({
+      stage: {
+        scrollIntoView: () => {
+          scrolled += 1;
+        },
+      },
+      frame: {
+        getBoundingClientRect: () => ({ top: 64, bottom: 364, height: 300 }),
+      },
+      focusTarget: {
+        hidden: false,
+        disabled: false,
+        focus: () => {
+          focusedWhileDialog = true;
+        },
+      },
+      viewportHeight: 800,
+      dialogOpen: true,
+    });
+    assert.equal(scrolled, 1);
+    assert.equal(focusedWhileDialog, false);
   });
 });

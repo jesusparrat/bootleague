@@ -156,4 +156,64 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       restore();
     }
   });
+
+  it("syncFromVideo() sincroniza snapshots reales tras webkitendfullscreen y mantiene playsinline", async () => {
+    const restore = installNativeEnv();
+    const attrs = new Map<string, string>();
+    const video = new FakeVideo() as FakeVideo & {
+      playsInline?: boolean;
+      setAttribute?: (name: string, value: string) => void;
+    };
+    video.setAttribute = (name: string, value: string) => {
+      attrs.set(name, value);
+    };
+    const phases: string[] = [];
+    const messages: string[] = [];
+
+    const api = {
+      open: async () => ({
+        sessionId: "33333333-3333-4333-8333-333333333333",
+        playbackId: "44444444-4444-4444-8444-444444444444",
+        manifestUrl: "/v1/hls/33333333-3333-4333-8333-333333333333/index.m3u8",
+      }),
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined);
+    const unsubscribe = player.subscribe((snap) => {
+      phases.push(snap.phase);
+      messages.push(snap.message);
+    });
+
+    try {
+      assert.equal(video.playsInline, true);
+      assert.equal(attrs.get("playsinline"), "");
+      assert.equal(attrs.get("webkit-playsinline"), "");
+
+      await player.play("b".repeat(40), "Canal iPhone");
+      video.emit("playing");
+      assert.equal(player.getSnapshot().phase, "playing");
+
+      // Al salir de fullscreen en iOS el vídeo queda pausado: syncFromVideo actualiza snapshot y mensaje.
+      video.playsInline = false;
+      video.paused = true;
+      video.emit("webkitendfullscreen");
+      assert.equal(video.playsInline, true);
+
+      player.syncFromVideo("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+      assert.equal(player.getSnapshot().phase, "paused");
+      assert.match(messages.at(-1) ?? "", /pausado al salir/i);
+
+      // Si luego se reanuda el vídeo, syncFromVideo refleja playing sin quedarse colgado.
+      video.paused = false;
+      player.syncFromVideo();
+      assert.equal(player.getSnapshot().phase, "playing");
+      assert.equal(phases.at(-1), "playing");
+    } finally {
+      unsubscribe();
+      await player.destroy();
+      restore();
+    }
+  });
 });

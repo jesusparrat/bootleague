@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -61,19 +62,26 @@ fun TvButton(
         label = "tv_button_scale",
     )
 
+    val isFilled = variant == TvButtonVariant.Primary || selected
     val containerColor = when {
-        variant == TvButtonVariant.Primary || selected -> palette.primary
+        isFilled -> palette.primary
+        focused && enabled -> palette.ink.copy(alpha = 0.08f).compositeOver(palette.surface)
         else -> palette.surface
     }
     val contentColor = when {
-        variant == TvButtonVariant.Primary || selected -> palette.onPrimary
+        isFilled -> palette.onPrimary
         else -> palette.ink
     }
     val innerBorderColor = when {
-        variant == TvButtonVariant.Primary || selected -> palette.primary
+        isFilled -> palette.primary
+        focused && enabled -> palette.primary
         else -> palette.lineStrong
     }
-    val focusRingColor = if (focused && enabled) palette.primary else Color.Transparent
+    val focusRingColor = when {
+        !focused || !enabled -> Color.Transparent
+        isFilled -> palette.ink
+        else -> palette.primary
+    }
 
     Box(
         modifier = modifier
@@ -85,7 +93,7 @@ fun TvButton(
             .border(
                 width = TvFocusBorderWidth,
                 color = focusRingColor,
-                shape = TvShape,
+                shape = TvFocusOuterShape,
             )
             .padding(TvFocusOffset)
             .semantics {
@@ -106,9 +114,9 @@ fun TvButton(
     ) {
         Row(
             modifier = Modifier
-                .clip(TvShape)
+                .clip(TvControlShape)
                 .background(containerColor)
-                .border(width = 1.dp, color = innerBorderColor, shape = TvShape)
+                .border(width = 1.dp, color = innerBorderColor, shape = TvControlShape)
                 .padding(contentPadding),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,

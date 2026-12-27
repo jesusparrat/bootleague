@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -54,11 +55,17 @@ fun TvCard(
     )
 
     val focusRingColor = if (focused && enabled) palette.primary else Color.Transparent
+    val containerColor = if (focused && enabled) {
+        palette.ink.copy(alpha = 0.07f).compositeOver(palette.surface)
+    } else {
+        palette.surface
+    }
     val innerBorderColor = when {
+        focused && enabled -> palette.primary
         selected -> palette.primary
         else -> palette.lineStrong
     }
-    val innerBorderWidth = if (selected) 2.dp else 1.dp
+    val innerBorderWidth = if (selected || (focused && enabled)) 2.dp else 1.dp
 
     val interactionSource = remember { MutableInteractionSource() }
     val clickModifier = if (onLongClick != null) {
@@ -89,7 +96,7 @@ fun TvCard(
             .border(
                 width = TvFocusBorderWidth,
                 color = focusRingColor,
-                shape = TvShape,
+                shape = TvFocusOuterShape,
             )
             .padding(TvFocusOffset)
             .semantics { this.selected = selected }
@@ -103,9 +110,9 @@ fun TvCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(TvShape)
-                .background(palette.surface)
-                .border(width = innerBorderWidth, color = innerBorderColor, shape = TvShape)
+                .clip(TvControlShape)
+                .background(containerColor)
+                .border(width = innerBorderWidth, color = innerBorderColor, shape = TvControlShape)
                 .padding(contentPadding),
             content = content,
         )
