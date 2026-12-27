@@ -1,3 +1,5 @@
+import { parseIsoTimestampMs } from "./playback.ts";
+
 const CLOCK = new Intl.DateTimeFormat("es-ES", {
   timeZone: "Europe/Madrid",
   hour: "2-digit",
@@ -186,4 +188,44 @@ export function groupEventsByMadridServiceDay<T extends { startsAt: string; time
       madrugada: bucket.madrugada.map((item) => item.event),
     };
   });
+}
+
+/** Ventana de retención tras el inicio del evento antes de considerarlo terminado (150 min). */
+export const EVENT_RETENTION_AFTER_START_MS = 150 * 60 * 1000;
+
+export type AgendaEventTemporalStatus = "upcoming" | "live" | "finished" | "unknown";
+
+/**
+ * Clasifica el estado temporal de un evento respecto a `now`:
+ * - `upcoming` (Próximo): now < startsAt
+ * - `live` (En directo): startsAt <= now < startsAt + 150 min
+ * - `finished` (Terminado): now >= startsAt + 150 min
+ * - `unknown`: timeKnown == false o startsAt no interpretable (sin inventar hora)
+ */
+export function agendaEventTemporalStatus(
+  event: { startsAt: string; timeKnown: boolean },
+  now: Date | number = Date.now(),
+): AgendaEventTemporalStatus {
+  if (!event.timeKnown) return "unknown";
+  const startMs = parseIsoTimestampMs(event.startsAt);
+  if (startMs === null) return "unknown";
+  const nowMs = typeof now === "number" ? now : now.getTime();
+  if (!Number.isFinite(nowMs)) return "unknown";
+  if (nowMs < startMs) return "upcoming";
+  if (nowMs < startMs + EVENT_RETENTION_AFTER_START_MS) return "live";
+  return "finished";
+}
+
+/**
+ * Filtra los eventos visibles de la Agenda de forma independiente al agrupador por día de servicio.
+ * Con showFinished == false oculta los eventos terminados (now >= startsAt + 150 min) y conserva
+ * siempre los eventos sin hora conocida (timeKnown == false).
+ */
+export function filterVisibleAgendaEvents<T extends { startsAt: string; timeKnown: boolean }>(
+  events: readonly T[],
+  now: Date | number = Date.now(),
+  showFinished = false,
+): T[] {
+  if (showFinished) return [...events];
+  return events.filter((event) => agendaEventTemporalStatus(event, now) !== "finished");
 }

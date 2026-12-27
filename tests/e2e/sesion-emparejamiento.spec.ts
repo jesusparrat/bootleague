@@ -126,7 +126,8 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await form.locator('select[name="sport"]').selectOption("f1");
     await form.locator('input[name="competition"]').fill("Fórmula 1");
     await form.locator('input[name="title"]').fill("Primer evento");
-    await form.locator('input[name="date"]').fill("2026-12-22");
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await form.locator('input[name="date"]').fill(tomorrow);
     await form.locator('input[name="time"]').fill("20:00");
     await form.getByRole("button", { name: "Guardar evento" }).click();
     await expect(page.locator("#agenda-create-status")).toContainText("Evento guardado");

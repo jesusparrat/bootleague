@@ -1,4 +1,12 @@
-import { channelSection, matchesQuery, normalize, type Catalog, type Channel, type Source } from "@bootleague/domain";
+import {
+  channelSection,
+  matchesQuery,
+  normalize,
+  sortChannelsForDisplay,
+  type Catalog,
+  type Channel,
+  type Source,
+} from "@bootleague/domain";
 import type { ActiveSelection, AppState } from "./app-state.ts";
 import { sourcesForChannel } from "./failover.ts";
 import { firstPlayableSource } from "./playable-source.ts";
@@ -19,7 +27,8 @@ export function activeSelection(state: AppState): ActiveSelection | null {
 }
 
 export function visibleChannels(state: AppState): { channel: Channel; primary: Source; sources: Source[] }[] {
-  let rows = state.catalog.channels.flatMap((channel) => {
+  const orderedChannels = sortChannelsForDisplay(state.catalog.channels, state.favoriteChannelIds);
+  let rows = orderedChannels.flatMap((channel) => {
     const sources = channelSources(state.catalog, channel.id);
     const primary = firstPlayableSource(sources) ?? sources[0];
     return primary ? [{ channel, primary, sources }] : [];

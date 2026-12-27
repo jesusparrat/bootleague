@@ -40,6 +40,7 @@ export type Channel = {
   sports: Sport[];
   section?: Section;
   logoUrl?: string | null;
+  order?: number;
 };
 
 /**

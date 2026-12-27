@@ -2,9 +2,11 @@ package es.bootleague.tv.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TvCard(
     onClick: () -> Unit,
@@ -35,6 +38,7 @@ fun TvCard(
     enabled: Boolean = true,
     selected: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+    onLongClick: (() -> Unit)? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -55,6 +59,26 @@ fun TvCard(
     }
     val innerBorderWidth = if (selected) 2.dp else 1.dp
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick,
+        )
+    }
+
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -73,13 +97,7 @@ fun TvCard(
                 focused = isFocused
                 onFocusChanged?.invoke(isFocused)
             }
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
+            .then(clickModifier),
     ) {
         Column(
             modifier = Modifier

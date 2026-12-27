@@ -48,6 +48,10 @@ class AppViewModelTest {
             .edit()
             .clear()
             .commit()
+        app.getSharedPreferences("bootleague_favorites", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
     }
 
     @Test
@@ -329,5 +333,55 @@ class AppViewModelTest {
         vm.markAttempt(s2.id)
         vm.playerRound.failedSourceIds.add(s2.id)
         assertNull(vm.pickNextAlternativeSource(activeOnS2))
+    }
+
+    @Test
+    fun channelsForHome_respetaFavoritosOrderYPosicionOriginalDelCatalogo() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        val chZ = es.bootleague.tv.domain.Channel(id = "ch-z", name = "Zeta", group = "Deportes")
+        val chOrd2 = es.bootleague.tv.domain.Channel(id = "ch-ord2", name = "Canal 2", group = "Deportes", order = 2L)
+        val chA = es.bootleague.tv.domain.Channel(id = "ch-a", name = "Alfa", group = "Deportes")
+        val chOrd1 = es.bootleague.tv.domain.Channel(id = "ch-ord1", name = "Canal 1", group = "Deportes", order = 1L)
+        val sources = listOf(chZ, chOrd2, chA, chOrd1).map { ch ->
+            es.bootleague.tv.domain.Source(
+                id = "src-${ch.id}",
+                channelId = ch.id,
+                acestreamId = "sintetico-${ch.id}",
+                priority = 0,
+            )
+        }
+        vm.setCatalogForTesting(
+            es.bootleague.tv.domain.Catalog(
+                channels = listOf(chZ, chOrd2, chA, chOrd1),
+                sources = sources,
+            ),
+        )
+
+        // Sin favoritos: primero order ascendente (1, 2), luego posición original (Zeta antes que Alfa)
+        assertEquals(
+            listOf("ch-ord1", "ch-ord2", "ch-z", "ch-a"),
+            vm.channelsForHome().map { it.channel.id },
+        )
+
+        // Marcar Alfa como favorito lo sube al inicio y persiste localmente
+        vm.toggleFavoriteChannel("ch-a")
+        assertEquals(
+            listOf("ch-a", "ch-ord1", "ch-ord2", "ch-z"),
+            vm.channelsForHome().map { it.channel.id },
+        )
+
+        // Un favorito obsoleto no rompe la ordenación
+        vm.toggleFavoriteChannel("canal-inexistente")
+        assertEquals(
+            listOf("ch-a", "ch-ord1", "ch-ord2", "ch-z"),
+            vm.channelsForHome().map { it.channel.id },
+        )
+
+        // Modo edición de favoritos se apaga al cambiar a Agenda
+        vm.toggleEditingFavorites()
+        assertTrue(vm.home.value.editingFavorites)
+        vm.selectHomeTab(HomeTab.Agenda)
+        assertFalse(vm.home.value.editingFavorites)
     }
 }

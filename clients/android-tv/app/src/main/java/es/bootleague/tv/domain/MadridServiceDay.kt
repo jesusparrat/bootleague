@@ -25,6 +25,13 @@ data class ServiceDayGroup(
     val items: List<ServiceDayItem>,
 )
 
+enum class AgendaEventTemporalStatus {
+    Upcoming,
+    Live,
+    Finished,
+    Unknown,
+}
+
 /**
  * Calcula el día de servicio en Europe/Madrid (08:00 a 07:59 del día siguiente).
  * Equivalente a madridServiceDayInfo en packages/domain/src/time.ts.
@@ -32,6 +39,10 @@ data class ServiceDayGroup(
  */
 object MadridServiceDay {
     const val SIN_FECHA = "sin-fecha"
+
+    /** Ventana de retención tras el inicio del evento antes de considerarlo terminado (150 min). */
+    const val EVENT_RETENTION_AFTER_START_MS: Long = 150L * 60L * 1000L
+
     private val MADRID: ZoneId = ZoneId.of("Europe/Madrid")
     private val ES_LOCALE: Locale = Locale("es", "ES")
     private val DATE_PREFIX_REGEX = Regex("^(\\d{4}-\\d{2}-\\d{2})")
@@ -40,6 +51,43 @@ object MadridServiceDay {
 
     fun parseInstant(raw: String): Instant? {
         return runCatching { OffsetDateTime.parse(raw.trim()).toInstant() }.getOrNull()
+    }
+
+    /**
+     * Clasifica el estado temporal de un evento respecto a `now`, paridad 1:1 con
+     * agendaEventTemporalStatus en packages/domain/src/time.ts:
+     * - Upcoming (Próximo): now < startsAt
+     * - Live (En directo): startsAt <= now < startsAt + 150 min
+     * - Finished (Terminado): now >= startsAt + 150 min
+     * - Unknown: timeKnown == false o startsAt no interpretable (sin inventar hora)
+     */
+    fun agendaEventTemporalStatus(
+        event: AgendaEvent,
+        now: Instant = Instant.now(),
+    ): AgendaEventTemporalStatus {
+        if (!event.timeKnown) return AgendaEventTemporalStatus.Unknown
+        val startMs = SourceOrdering.parseIsoTimestampMs(event.startsAt)
+            ?: return AgendaEventTemporalStatus.Unknown
+        val nowMs = now.toEpochMilli()
+        return when {
+            nowMs < startMs -> AgendaEventTemporalStatus.Upcoming
+            nowMs < startMs + EVENT_RETENTION_AFTER_START_MS -> AgendaEventTemporalStatus.Live
+            else -> AgendaEventTemporalStatus.Finished
+        }
+    }
+
+    /**
+     * Filtra los eventos visibles de la Agenda de forma independiente al agrupador actual.
+     * Con showFinished == false oculta los eventos terminados (now >= startsAt + 150 min)
+     * y conserva siempre los eventos con timeKnown == false.
+     */
+    fun filterVisibleAgendaEvents(
+        events: List<AgendaEvent>,
+        now: Instant = Instant.now(),
+        showFinished: Boolean = false,
+    ): List<AgendaEvent> {
+        if (showFinished) return events
+        return events.filter { agendaEventTemporalStatus(it, now) != AgendaEventTemporalStatus.Finished }
     }
 
     fun serviceDayInfo(event: AgendaEvent): MadridServiceDayInfo {

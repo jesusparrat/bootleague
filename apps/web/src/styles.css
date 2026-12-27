@@ -1339,7 +1339,8 @@ textarea {
 
 .channels li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1353,7 +1354,7 @@ textarea {
   width: 100%;
   min-height: 54px;
   text-align: left;
-  padding: 8px 10px;
+  padding: 8px 6px 8px 10px;
   transition: box-shadow 140ms ease, transform 140ms var(--ease-out);
 }
 
@@ -1361,9 +1362,37 @@ textarea {
   background: var(--surface-hover);
 }
 
+.channel-fav {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.channel-fav:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.channel-fav.is-fav,
+.channel-fav[aria-pressed="true"] {
+  color: var(--primary);
+}
+
 .channel.is-on .channel-play {
   background: var(--glass-bg);
   box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.channel.is-on .channel-fav {
+  background: var(--glass-bg);
 }
 
 .channel.is-on .channel-dial {
@@ -1846,6 +1875,21 @@ label.check {
   flex: 1 1 150px;
 }
 
+.agenda-filter-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.agenda-show-finished {
+  margin: 0;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
 .agenda-filter-more summary,
 .agenda-more-sources summary {
   display: inline-flex;
@@ -1920,6 +1964,30 @@ label.check {
   gap: 6px;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.agenda-item.is-finished .agenda-title {
+  color: var(--ink-2);
+}
+
+.agenda-status-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.agenda-status-badge.is-live {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.agenda-status-badge.is-finished {
+  border: 1px solid var(--line-strong);
+  color: var(--ink-2);
 }
 
 .agenda-meta,

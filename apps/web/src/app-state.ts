@@ -11,12 +11,14 @@ export type AppState = {
   query: string;
   section: SectionFilter;
   group: string;
+  favoriteChannelIds: Set<string>;
   activeDeskTab: DeskTab;
   editingChannelId: string | null;
   agendaEvents: AgendaEvent[];
   agendaSport: Sport | "";
   agendaFrom: string;
   agendaTo: string;
+  agendaShowFinished: boolean;
   agendaLoading: boolean;
   agendaError: string;
   activeChannelId: string | null;
@@ -48,12 +50,14 @@ export function createAppState(): AppState {
     query: "",
     section: "all",
     group: "Todos",
+    favoriteChannelIds: new Set(),
     activeDeskTab: "channels",
     editingChannelId: null,
     agendaEvents: [],
     agendaSport: "",
     agendaFrom: "",
     agendaTo: "",
+    agendaShowFinished: false,
     agendaLoading: false,
     agendaError: "",
     activeChannelId: null,

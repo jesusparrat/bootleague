@@ -141,4 +141,118 @@ class MadridServiceDayTest {
         )
         assertTrue(groups[0].label.startsWith("Sáb") || groups[0].label.startsWith("Sábado"))
     }
+
+    @Test
+    fun retencionDe150MinutosCoincideConTsEnLimitesYToggle() {
+        assertEquals(150L * 60L * 1000L, MadridServiceDay.EVENT_RETENTION_AFTER_START_MS)
+
+        // 2026-11-10 en invierno (CET = UTC+1): 13:00 Madrid = 12:00Z
+        val match1300 = event("m-1300", "2026-11-10T12:00:00.000Z")
+        val untimed = event("sin-hora", "2026-11-01", timeKnown = false)
+        val list = listOf(match1300, untimed)
+
+        val at1259 = Instant.parse("2026-11-10T11:59:00.000Z")
+        val at1300 = Instant.parse("2026-11-10T12:00:00.000Z")
+        val at1330 = Instant.parse("2026-11-10T12:30:00.000Z")
+        val at1529 = Instant.parse("2026-11-10T14:29:00.000Z")
+        val at1530 = Instant.parse("2026-11-10T14:30:00.000Z")
+        val at2300 = Instant.parse("2026-11-10T22:00:00.000Z")
+
+        assertEquals(AgendaEventTemporalStatus.Upcoming, MadridServiceDay.agendaEventTemporalStatus(match1300, at1259))
+        assertEquals(AgendaEventTemporalStatus.Live, MadridServiceDay.agendaEventTemporalStatus(match1300, at1300))
+        assertEquals(AgendaEventTemporalStatus.Live, MadridServiceDay.agendaEventTemporalStatus(match1300, at1330))
+        assertEquals(AgendaEventTemporalStatus.Live, MadridServiceDay.agendaEventTemporalStatus(match1300, at1529))
+        assertEquals(AgendaEventTemporalStatus.Finished, MadridServiceDay.agendaEventTemporalStatus(match1300, at1530))
+        assertEquals(AgendaEventTemporalStatus.Finished, MadridServiceDay.agendaEventTemporalStatus(match1300, at2300))
+        assertEquals(AgendaEventTemporalStatus.Unknown, MadridServiceDay.agendaEventTemporalStatus(untimed, at2300))
+
+        assertEquals(
+            listOf("m-1300", "sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at1259, showFinished = false).map { it.id },
+        )
+        assertEquals(
+            listOf("m-1300", "sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at1330, showFinished = false).map { it.id },
+        )
+        assertEquals(
+            listOf("m-1300", "sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at1529, showFinished = false).map { it.id },
+        )
+        assertEquals(
+            listOf("sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at1530, showFinished = false).map { it.id },
+        )
+        assertEquals(
+            listOf("sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at2300, showFinished = false).map { it.id },
+        )
+        assertEquals(
+            listOf("m-1300", "sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at1530, showFinished = true).map { it.id },
+        )
+        assertEquals(
+            listOf("m-1300", "sin-hora"),
+            MadridServiceDay.filterVisibleAgendaEvents(list, at2300, showFinished = true).map { it.id },
+        )
+    }
+
+    @Test
+    fun retencionDe150MinutosRespetaMadrugadaYCambiosDstVeranoEInvierno() {
+        // Madrugada CET: 01:00 Madrid del 11 nov = 00:00Z -> termina a las 03:30 Madrid (02:30Z)
+        val madrugada = event("mad", "2026-11-11T00:00:00.000Z")
+        assertEquals(
+            AgendaEventTemporalStatus.Live,
+            MadridServiceDay.agendaEventTemporalStatus(madrugada, Instant.parse("2026-11-11T02:29:00.000Z")),
+        )
+        assertEquals(
+            AgendaEventTemporalStatus.Finished,
+            MadridServiceDay.agendaEventTemporalStatus(madrugada, Instant.parse("2026-11-11T02:30:00.000Z")),
+        )
+        assertEquals(
+            listOf("mad"),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(madrugada), Instant.parse("2026-11-11T02:29:00.000Z"), false).map { it.id },
+        )
+        assertEquals(
+            emptyList<String>(),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(madrugada), Instant.parse("2026-11-11T02:30:00.000Z"), false).map { it.id },
+        )
+
+        // DST verano (2026-03-29): inicio 01:00 CET (00:00Z), 150 min reales = 02:30Z (04:30 CEST)
+        val springDst = event("dst-verano", "2026-03-29T00:00:00.000Z")
+        assertEquals(
+            AgendaEventTemporalStatus.Live,
+            MadridServiceDay.agendaEventTemporalStatus(springDst, Instant.parse("2026-03-29T02:29:00.000Z")),
+        )
+        assertEquals(
+            AgendaEventTemporalStatus.Finished,
+            MadridServiceDay.agendaEventTemporalStatus(springDst, Instant.parse("2026-03-29T02:30:00.000Z")),
+        )
+        assertEquals(
+            listOf("dst-verano"),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(springDst), Instant.parse("2026-03-29T02:29:00.000Z"), false).map { it.id },
+        )
+        assertEquals(
+            emptyList<String>(),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(springDst), Instant.parse("2026-03-29T02:30:00.000Z"), false).map { it.id },
+        )
+
+        // DST invierno (2026-10-25): inicio 02:00 CEST (00:00Z), 150 min reales = 02:30Z (03:30 CET)
+        val autumnDst = event("dst-invierno", "2026-10-25T00:00:00.000Z")
+        assertEquals(
+            AgendaEventTemporalStatus.Live,
+            MadridServiceDay.agendaEventTemporalStatus(autumnDst, Instant.parse("2026-10-25T02:29:00.000Z")),
+        )
+        assertEquals(
+            AgendaEventTemporalStatus.Finished,
+            MadridServiceDay.agendaEventTemporalStatus(autumnDst, Instant.parse("2026-10-25T02:30:00.000Z")),
+        )
+        assertEquals(
+            listOf("dst-invierno"),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(autumnDst), Instant.parse("2026-10-25T02:29:00.000Z"), false).map { it.id },
+        )
+        assertEquals(
+            emptyList<String>(),
+            MadridServiceDay.filterVisibleAgendaEvents(listOf(autumnDst), Instant.parse("2026-10-25T02:30:00.000Z"), false).map { it.id },
+        )
+    }
 }

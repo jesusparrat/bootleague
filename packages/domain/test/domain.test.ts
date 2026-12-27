@@ -329,4 +329,52 @@ describe("agenda y helpers de reproducción", () => {
     );
     assert.deepEqual(noMatch, []);
   });
+
+  it("exige zona explícita cuando timeKnown=true y fecha real de calendario cuando timeKnown=false", () => {
+    const baseEvent = {
+      id: "44444444-4444-4444-8444-444444444444",
+      sport: "football" as const,
+      competition: "Liga",
+      title: "Partido de validación",
+      home: null,
+      away: null,
+      durationEstMin: null,
+      broadcasters: [],
+      source: "manual",
+      confidence: "confirmed" as const,
+    };
+
+    const wrap = (startsAt: string, timeKnown: boolean) => ({
+      version: 1,
+      channels: [],
+      sources: [],
+      events: [{ ...baseEvent, startsAt, timeKnown }],
+    });
+
+    // Válidos con timeKnown=true (UTC y offset explícito)
+    assert.equal(parseCatalog(wrap("2026-12-27T20:00:00Z", true)).events.length, 1);
+    assert.equal(parseCatalog(wrap("2026-12-27T21:00:00+01:00", true)).events.length, 1);
+
+    // Rechazos con timeKnown=true (sin zona horaria, fecha sola o fecha imposible)
+    for (const invalid of ["2026-12-27T20:00:00", "2026-12-27", "2026-02-30T20:00:00Z"]) {
+      assert.throws(() => parseCatalog(wrap(invalid, true)), CatalogError);
+      assert.throws(
+        () => addEvent(emptyCatalog(), { ...baseEvent, startsAt: invalid, timeKnown: true }),
+        CatalogError,
+      );
+    }
+
+    // Válidos con timeKnown=false (incluyendo año bisiesto)
+    assert.equal(parseCatalog(wrap("2026-12-27", false)).events.length, 1);
+    assert.equal(parseCatalog(wrap("2024-02-29", false)).events.length, 1);
+
+    // Rechazos con timeKnown=false (fechas imposibles de calendario o con hora)
+    for (const invalid of ["2026-99-99", "2026-02-30", "2026-02-29", "2026-04-31", "2026-12-27T20:00:00Z"]) {
+      assert.throws(() => parseCatalog(wrap(invalid, false)), CatalogError);
+      assert.throws(
+        () => addEvent(emptyCatalog(), { ...baseEvent, startsAt: invalid, timeKnown: false }),
+        CatalogError,
+      );
+    }
+  });
 });

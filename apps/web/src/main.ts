@@ -53,8 +53,10 @@ import {
   enterWithFailClosedRole,
 } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
+import { readFavoriteChannelIds, toggleFavoriteChannelId } from "./favorites.ts";
 
 const state = createAppState();
+state.favoriteChannelIds = readFavoriteChannelIds();
 
 const ui = {
   renderList() {
@@ -145,6 +147,10 @@ const listActions = {
     scrollStageIntoViewIfNeeded();
     void playSource(state, ui, channel, source, { manual: false });
   },
+  onToggleFavorite(channelId: string) {
+    state.favoriteChannelIds = toggleFavoriteChannelId(state.favoriteChannelIds, channelId);
+    ui.renderList();
+  },
   onEditChannel(channelId: string) {
     channelEditor.open(channelId);
   },
@@ -187,9 +193,11 @@ function setDeskTab(tab: DeskTab) {
   dom.panelChannels.hidden = !isChannels;
   dom.panelAgenda.hidden = isChannels;
   if (isChannels) {
+    agenda.setVisible(false);
     ui.renderList();
   } else {
     agenda.render();
+    agenda.setVisible(true);
     void agenda.refresh();
   }
   syncAgendaTab();
@@ -275,6 +283,7 @@ function signOutWithMessage(message?: string) {
   closeSettings();
   closePairDialog();
   channelEditor.close();
+  agenda.setVisible(false);
   disposeLogoLoader();
   destroyDevicesPanel();
   clearToken();
@@ -282,6 +291,7 @@ function signOutWithMessage(message?: string) {
   catalogLoadedOnce = false;
   agendaForced = false;
   state.catalogOpError = "";
+  state.agendaShowFinished = false;
   const currentApi = state.api;
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;
@@ -976,6 +986,7 @@ async function enter(token: string): Promise<EnterOutcome> {
 }
 
 function showGate() {
+  agenda.setVisible(false);
   destroyDevicesPanel();
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");

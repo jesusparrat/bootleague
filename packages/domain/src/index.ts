@@ -57,20 +57,30 @@ export {
   type ParseResult,
 } from "./m3u.ts";
 export {
+  compareChannelsForDisplay,
+  FAILED_IN_SESSION_RANK,
   matchChannelsForEvent,
+  parseIsoTimestampMs,
+  sortChannelsForDisplay,
   sortSourcesForPlayback,
   sourceHealthTier,
+  TIER_RANK,
+  type DisplayChannel,
   type SourceHealthTier,
 } from "./playback.ts";
 export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
 export {
+  agendaEventTemporalStatus,
+  EVENT_RETENTION_AFTER_START_MS,
+  filterVisibleAgendaEvents,
   formatMadrid,
   formatMadridClock,
   formatMadridServiceDay,
   groupEventsByMadridServiceDay,
   madridParts,
   madridServiceDayInfo,
+  type AgendaEventTemporalStatus,
   type MadridParts,
   type MadridServiceDayInfo,
   type ServiceDayGroup,
