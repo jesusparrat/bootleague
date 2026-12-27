@@ -208,63 +208,120 @@ describe("adaptador de fullscreen PC + iOS", () => {
     adapter.destroy();
   });
 
-  it("P2.2: pausa manual sostenida dentro de fullscreen nativo (webkitDisplayingFullscreen) no fuerza play() al salir", async () => {
+  it("P2.2: pausa manual nativa dentro de fullscreen seguida de salida rápida (< 400 ms) NO fuerza play() y sincroniza estado pausado", async () => {
     const doc = makeFakeDoc();
     const notices: string[] = [];
-    let currentNow = 1_000;
     const video = makeFakeVideo({ paused: false });
     const adapter = createFullscreenAdapter({
       container: {},
       video,
       doc,
-      now: () => currentNow,
+      postExitResumeDelayMs: 0,
       onResumeBlocked: (msg) => notices.push(msg),
     });
 
     await adapter.enter();
     video.webkitDisplayingFullscreen = true;
+    video.webkitPresentationMode = "fullscreen";
+    // Usuario pulsa pausa en controles nativos de Safari y sale inmediatamente (sin depender de umbrales temporales).
     video.paused = true;
     video.emit("pause");
-    // El usuario permanece pausado 1 s dentro de fullscreen antes de cerrarlo.
-    currentNow += 1_000;
+    await new Promise((resolve) => setTimeout(resolve, 20));
     video.webkitDisplayingFullscreen = false;
+    video.webkitPresentationMode = "inline";
     video.emit("webkitendfullscreen");
 
+    assert.equal(adapter.isActive(), false);
     assert.equal(video.playCalls, 0);
     assert.equal(notices.length, 1);
     assert.match(notices[0] ?? "", /pausado/i);
     adapter.destroy();
   });
 
-  it("iOS carrera: pausa automática de Safari justo antes de webkitendfullscreen (con webkitDisplayingFullscreen=true) sí reanuda", async () => {
-    const doc = makeFakeDoc();
-    let syncs = 0;
-    let currentNow = 5_000;
-    const video = makeFakeVideo({ paused: false });
-    const adapter = createFullscreenAdapter({
-      container: {},
-      video,
-      doc,
-      now: () => currentNow,
-      postExitResumeDelayMs: 0,
-      onPlaybackSync: () => {
-        syncs += 1;
-      },
-    });
+  it("iOS salida: pausa de transición tras webkitpresentationmodechanged=inline, webkitDisplayingFullscreen=false o exit() sí reanuda", async () => {
+    // Caso 1: WebKit anuncia webkitpresentationmodechanged -> "inline" antes de disparar pause y webkitendfullscreen.
+    {
+      const doc = makeFakeDoc();
+      let syncs = 0;
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        postExitResumeDelayMs: 0,
+        onPlaybackSync: () => {
+          syncs += 1;
+        },
+      });
 
-    await adapter.enter();
-    video.webkitDisplayingFullscreen = true;
-    // Safari dispara pause automáticamente durante la animación de cierre todavía con webkitDisplayingFullscreen=true.
-    video.paused = true;
-    video.emit("pause");
-    currentNow += 80;
-    video.emit("webkitendfullscreen");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.emit("webkitbeginfullscreen");
 
-    assert.equal(adapter.isActive(), false);
-    assert.equal(video.playCalls, 1);
-    assert.ok(syncs >= 1);
-    adapter.destroy();
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitpresentationmodechanged");
+      video.paused = true;
+      video.emit("pause");
+      video.webkitDisplayingFullscreen = false;
+      video.emit("webkitendfullscreen");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(adapter.isActive(), false);
+      assert.equal(video.playCalls, 1);
+      assert.ok(syncs >= 1);
+      adapter.destroy();
+    }
+
+    // Caso 2: WebKit pone webkitDisplayingFullscreen = false antes de disparar pause y webkitendfullscreen.
+    {
+      const doc = makeFakeDoc();
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        postExitResumeDelayMs: 0,
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = false;
+      video.paused = true;
+      video.emit("pause");
+      video.emit("webkitendfullscreen");
+
+      assert.equal(video.playCalls, 1);
+      adapter.destroy();
+    }
+
+    // Caso 3: salida iniciada por adapter.exit() donde Safari dispara pause antes de webkitendfullscreen.
+    {
+      const doc = makeFakeDoc();
+      const video = makeFakeVideo({
+        paused: false,
+        webkitExitFullscreen() {
+          video.exitCalls += 1;
+          // Safari todavía reporta webkitDisplayingFullscreen = true mientras dispara pause al salir.
+          video.paused = true;
+          video.emit("pause");
+        },
+      });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        postExitResumeDelayMs: 0,
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      await adapter.exit();
+      video.webkitDisplayingFullscreen = false;
+      video.emit("webkitendfullscreen");
+
+      assert.equal(video.playCalls, 1);
+      adapter.destroy();
+    }
   });
 
   it("destroy() mientras requestFullscreen() sigue pendiente no ejecuta fallback ni muta estado", async () => {

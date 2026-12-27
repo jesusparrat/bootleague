@@ -4,6 +4,7 @@ export type FullscreenVideoLike = {
   readyState?: number;
   playsInline?: boolean;
   webkitDisplayingFullscreen?: boolean;
+  webkitPresentationMode?: "inline" | "fullscreen" | "picture-in-picture" | string;
   webkitSupportsFullscreen?: boolean;
   setAttribute?: (name: string, value: string) => void;
   requestFullscreen?: () => Promise<void> | void;
@@ -163,13 +164,6 @@ export type FullscreenAdapterOptions = {
   video: FullscreenVideoLike;
   doc?: FullscreenDocumentLike;
   nav?: FullscreenNavigatorLike;
-  now?: () => number;
-  /**
-   * Ventana (ms) inmediatamente anterior a `webkitendfullscreen` en la que un `pause`
-   * sin pausa explícita previa se interpreta como pausa automática de WebKit al cerrar
-   * pantalla completa, y no como pausa manual del usuario.
-   */
-  exitPauseWindowMs?: number;
   postExitResumeDelayMs?: number;
   onChange?: (active: boolean) => void;
   onExit?: (reason: FullscreenExitReason) => void;
@@ -188,7 +182,6 @@ export type FullscreenAdapter = {
   destroy(): void;
 };
 
-export const IOS_EXIT_PAUSE_WINDOW_MS = 400;
 const DEFAULT_POST_EXIT_RESUME_DELAY_MS = 160;
 
 function isIosFullscreenDevice(nav: FullscreenNavigatorLike): boolean {
@@ -202,15 +195,14 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   const { container, video } = opts;
   const doc = opts.doc ?? (document as unknown as FullscreenDocumentLike);
   const nav = opts.nav ?? (typeof navigator !== "undefined" ? navigator : {});
-  const now = opts.now ?? Date.now;
-  const exitPauseWindowMs = opts.exitPauseWindowMs ?? IOS_EXIT_PAUSE_WINDOW_MS;
   const postExitResumeDelayMs = opts.postExitResumeDelayMs ?? DEFAULT_POST_EXIT_RESUME_DELAY_MS;
 
   let activeMode: "container" | "video" | null = null;
   let webkitFullscreenEnded = false;
+  let exitingVideoFullscreen = false;
   let wasPlayingBeforeFullscreen = false;
   let explicitManualPause = false;
-  let pauseInFullscreenAt: number | null = null;
+  let pausedInFullscreen = false;
   let postExitTimer: ReturnType<typeof setTimeout> | null = null;
   let operationId = 0;
   let destroyed = false;
@@ -233,7 +225,10 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   }
 
   function isVideoFullscreen(): boolean {
-    return !webkitFullscreenEnded && Boolean(video.webkitDisplayingFullscreen);
+    if (webkitFullscreenEnded || video.webkitPresentationMode === "inline") {
+      return false;
+    }
+    return Boolean(video.webkitDisplayingFullscreen) || video.webkitPresentationMode === "fullscreen";
   }
 
   function isActive(): boolean {
@@ -282,55 +277,74 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     notifyChange();
   }
 
+  /**
+   * WebKit en iOS no incluye metadatos en el evento `pause` para diferenciar una pausa del
+   * botón nativo de una pausa disparada antes de anunciar salida. Sin umbrales temporales:
+   * solo se ignora un `pause` como pausa de transición si WebKit ya pasó a modo `inline`
+   * (`webkitPresentationMode === "inline"` o `webkitDisplayingFullscreen === false`) o si la
+   * salida se inició explícitamente con `exit()`. Cualquier `pause` mientras fullscreen sigue
+   * activo se respeta como pausa (incluso si el usuario sale justo después) y la UI sincroniza
+   * el estado pausado real.
+   */
   function onVideoPause(): void {
     if (destroyed) return;
-    if (video.webkitDisplayingFullscreen === true && !webkitFullscreenEnded) {
-      if (pauseInFullscreenAt === null) {
-        pauseInFullscreenAt = now();
-      }
+    if (isVideoFullscreen() && !exitingVideoFullscreen) {
+      pausedInFullscreen = true;
     }
   }
 
   function onVideoPlay(): void {
     if (destroyed) return;
-    if (video.webkitDisplayingFullscreen === true || activeMode === "video") {
+    if (isVideoFullscreen() || activeMode === "video") {
       explicitManualPause = false;
-      pauseInFullscreenAt = null;
+      pausedInFullscreen = false;
       wasPlayingBeforeFullscreen = true;
+    }
+  }
+
+  function onWebkitPresentationModeChanged(): void {
+    if (destroyed) return;
+    if (video.webkitPresentationMode === "fullscreen") {
+      onWebkitBeginFullscreen();
+    } else if (video.webkitPresentationMode === "inline" && (activeMode === "video" || !webkitFullscreenEnded)) {
+      exitingVideoFullscreen = true;
     }
   }
 
   function onWebkitBeginFullscreen(): void {
     if (destroyed) return;
     clearPostExitTimer();
+    const alreadyActive = activeMode === "video" && !webkitFullscreenEnded;
     webkitFullscreenEnded = false;
+    exitingVideoFullscreen = false;
     activeMode = "video";
-    if (!video.paused && !video.ended) {
+    if (!alreadyActive && !video.paused && !video.ended) {
       wasPlayingBeforeFullscreen = true;
       explicitManualPause = false;
-      pauseInFullscreenAt = null;
+      pausedInFullscreen = false;
     }
-    notifyChange();
+    if (!alreadyActive) {
+      notifyChange();
+    }
   }
 
   function onWebkitEndFullscreen(): void {
     if (destroyed) return;
     clearPostExitTimer();
     ensureInlineVideoAttributes(video);
-    const pauseAgeMs = pauseInFullscreenAt !== null ? now() - pauseInFullscreenAt : null;
-    const hadSustainedPauseInFullscreen = pauseAgeMs !== null && pauseAgeMs >= exitPauseWindowMs;
-    const hadManualPause = explicitManualPause || hadSustainedPauseInFullscreen;
-    const shouldResume = wasPlayingBeforeFullscreen && !hadManualPause && !video.ended;
+    const hadPauseInFullscreen = explicitManualPause || pausedInFullscreen;
+    const shouldResume = wasPlayingBeforeFullscreen && !hadPauseInFullscreen && !video.ended;
 
     activeMode = null;
     webkitFullscreenEnded = true;
+    exitingVideoFullscreen = false;
     wasPlayingBeforeFullscreen = false;
     explicitManualPause = false;
-    pauseInFullscreenAt = null;
+    pausedInFullscreen = false;
     notifyChange();
     opts.onExit?.("video");
 
-    if (hadManualPause && video.paused) {
+    if (hadPauseInFullscreen && video.paused) {
       opts.onResumeBlocked?.("La reproducción se ha pausado. Pulsa para reanudar.");
       return;
     }
@@ -362,6 +376,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   function enterVideoFullscreen(): FullscreenActionResult {
     try {
       webkitFullscreenEnded = false;
+      exitingVideoFullscreen = false;
       video.webkitEnterFullscreen!();
       if (isVideoFullscreen()) {
         notifyChange();
@@ -381,9 +396,10 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     clearPostExitTimer();
     const mine = ++operationId;
     webkitFullscreenEnded = false;
+    exitingVideoFullscreen = false;
     wasPlayingBeforeFullscreen = !video.paused && !video.ended;
     explicitManualPause = false;
-    pauseInFullscreenAt = null;
+    pausedInFullscreen = false;
 
     const canVideoFullscreen =
       typeof video.webkitEnterFullscreen === "function" && video.webkitSupportsFullscreen !== false;
@@ -436,11 +452,13 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     if (mode === "video") {
       if (typeof video.webkitExitFullscreen === "function") {
         try {
+          exitingVideoFullscreen = true;
           video.webkitExitFullscreen();
           activeMode = null;
           notifyChange();
           return { ok: true, mode: "none" };
         } catch {
+          exitingVideoFullscreen = false;
           return { ok: false, message: "No se ha podido salir de pantalla completa." };
         }
       }
@@ -488,6 +506,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   video.addEventListener("pause", onVideoPause);
   video.addEventListener("play", onVideoPlay);
   video.addEventListener("playing", onVideoPlay);
+  video.addEventListener("webkitpresentationmodechanged", onWebkitPresentationModeChanged);
   video.addEventListener("webkitbeginfullscreen", onWebkitBeginFullscreen);
   video.addEventListener("webkitendfullscreen", onWebkitEndFullscreen);
 
@@ -508,6 +527,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
       video.removeEventListener("pause", onVideoPause);
       video.removeEventListener("play", onVideoPlay);
       video.removeEventListener("playing", onVideoPlay);
+      video.removeEventListener("webkitpresentationmodechanged", onWebkitPresentationModeChanged);
       video.removeEventListener("webkitbeginfullscreen", onWebkitBeginFullscreen);
       video.removeEventListener("webkitendfullscreen", onWebkitEndFullscreen);
     },

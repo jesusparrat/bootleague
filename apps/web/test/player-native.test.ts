@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Api } from "../src/api.ts";
+import { createFullscreenAdapter, type FullscreenVideoLike } from "../src/fullscreen.ts";
 import { createPlayer } from "../src/player.ts";
 
 class FakeVideo {
@@ -212,6 +213,79 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       assert.equal(phases.at(-1), "playing");
     } finally {
       unsubscribe();
+      await player.destroy();
+      restore();
+    }
+  });
+
+  it("Player.play() al cambiar de fuente cancela el postExitTimer pendiente del adaptador fullscreen", async () => {
+    const restore = installNativeEnv();
+    const video = new FakeVideo() as FakeVideo & {
+      webkitDisplayingFullscreen?: boolean;
+      webkitEnterFullscreen?: () => void;
+      webkitExitFullscreen?: () => void;
+    };
+    video.webkitDisplayingFullscreen = false;
+    video.webkitEnterFullscreen = () => {
+      video.webkitDisplayingFullscreen = true;
+    };
+    video.webkitExitFullscreen = () => {
+      video.webkitDisplayingFullscreen = false;
+    };
+
+    const doc = {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+
+    const fullscreen = createFullscreenAdapter({
+      container: {},
+      video: video as unknown as FullscreenVideoLike,
+      doc,
+      postExitResumeDelayMs: 30,
+    });
+
+    let openCount = 0;
+    const api = {
+      open: async () => {
+        openCount += 1;
+        return {
+          sessionId: `55555555-5555-4555-8555-55555555555${openCount}`,
+          playbackId: `66666666-6666-4666-8666-66666666666${openCount}`,
+          manifestUrl: `/v1/hls/session-${openCount}/index.m3u8`,
+        };
+      },
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined, {
+      onManualPause: () => fullscreen.markManualPause(),
+      onSourceSwitch: () => fullscreen.cancelPendingResume(),
+    });
+
+    try {
+      await player.play("c".repeat(40), "Canal 1");
+      video.emit("playing");
+
+      // Entra y sale de fullscreen mientras sigue reproduciendo -> arma postExitTimer (30 ms).
+      await fullscreen.enter();
+      video.webkitDisplayingFullscreen = false;
+      video.paused = false;
+      video.emit("webkitendfullscreen");
+
+      // Cambia de fuente antes de que venza el timer: Player.play() dispara onSourceSwitch -> cancelPendingResume().
+      await player.play("d".repeat(40), "Canal 2");
+      const playsAfterSwitch = video.playCalls;
+      // Si el vídeo se pausa tras el cambio de fuente, el timer antiguo NO debe disparar un play() fantasma.
+      video.paused = true;
+      await new Promise((resolve) => setTimeout(resolve, 55));
+
+      assert.equal(video.playCalls, playsAfterSwitch);
+    } finally {
+      fullscreen.destroy();
       await player.destroy();
       restore();
     }
