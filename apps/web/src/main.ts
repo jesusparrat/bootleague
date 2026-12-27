@@ -14,6 +14,7 @@ import { dom } from "./dom.ts";
 import { startEngineBadgeRefresh } from "./engine-badge.ts";
 import { bindFocusNavigation } from "./focus-nav.ts";
 import { createLogoLoader, type LogoLoader } from "./logo-loader.ts";
+import { initM3uSourcesPanel, parseGroupFilterInput } from "./m3u-sources-panel.ts";
 import {
   handlePlaybackFailure,
   handlePlayerState,
@@ -136,6 +137,20 @@ const agenda = initAgenda(state, {
     ui.renderList();
     ui.renderStage();
     syncAgendaTab();
+  },
+});
+
+const m3uSourcesPanel = initM3uSourcesPanel({
+  form: dom.m3uSourceForm,
+  statusEl: dom.m3uSourcesStatus,
+  emptyEl: dom.m3uSourcesEmpty,
+  listEl: dom.m3uSourcesList,
+  getApi: () => state.api,
+  onCatalogUpdated(catalog) {
+    state.catalog = catalog;
+    ui.renderList();
+    ui.renderStage();
+    agenda.render();
   },
 });
 
@@ -286,6 +301,7 @@ function signOutWithMessage(message?: string) {
   agenda.setVisible(false);
   disposeLogoLoader();
   destroyDevicesPanel();
+  m3uSourcesPanel.clear();
   clearToken();
   clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
   catalogLoadedOnce = false;
@@ -574,9 +590,11 @@ dom.importFile.addEventListener("change", () => {
 dom.importForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!state.api) return;
-  const text = String(new FormData(dom.importForm).get("text") ?? "");
+  const data = new FormData(dom.importForm);
+  const text = String(data.get("text") ?? "");
+  const groups = parseGroupFilterInput(String(data.get("groups") ?? ""));
   dom.importResult.textContent = "";
-  void state.api.importM3u(text).then((result) => {
+  void state.api.importM3u(text, groups).then((result) => {
     state.catalog = result.catalog;
     dom.importForm.reset();
     dom.importFile.value = "";
@@ -1011,6 +1029,9 @@ function openSettings() {
   }
   if (devicesPanel) {
     void devicesPanel.refresh();
+  }
+  if (state.sessionRole === "admin") {
+    void m3uSourcesPanel.refresh();
   }
 }
 

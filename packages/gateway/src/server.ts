@@ -48,6 +48,8 @@ import {
 import { rewritePlaylist } from "./hls.ts";
 import { log } from "./log.ts";
 import { createLogoProxy, type LogoProxy, type LogoProxyOptions } from "./logoProxy.ts";
+import { createM3uSourcesManager, type M3uSourceFetcher, type M3uSourcesManager } from "./m3uSourcesManager.ts";
+import { createM3uSourcesStore, type M3uSourcesStore } from "./m3uSourcesStore.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
 import { createPairingManager, type PairingManager, type PairingOptions } from "./pairing.ts";
 import {
@@ -56,10 +58,12 @@ import {
   parseDevicePatch,
   parseEventInput,
   parseImportEvents,
+  parseOptionalGroups,
   parseReorderSources,
   parseReportHealth,
   parseUpdateChannel,
   parseUpdateSource,
+  parseUpsertM3uSource,
   validateM3uImport,
 } from "./payloads.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
@@ -80,6 +84,9 @@ export type AppDeps = {
   healthReportThrottleMs?: number;
   logoProxy?: LogoProxy;
   logoProxyOptions?: Omit<LogoProxyOptions, "clock">;
+  m3uSourcesStore?: M3uSourcesStore;
+  m3uSourcesManager?: M3uSourcesManager;
+  m3uSourceFetcher?: M3uSourceFetcher;
 };
 
 export type AppServer = Server & {
@@ -122,6 +129,18 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const logoProxy = deps.logoProxy ?? createLogoProxy({
     clock: config.clock,
     ...deps.logoProxyOptions,
+  });
+  const m3uSourcesStore = deps.m3uSourcesStore ?? createM3uSourcesStore(config.m3uSourcesPath);
+  const m3uSources = deps.m3uSourcesManager ?? createM3uSourcesManager({
+    store: m3uSourcesStore,
+    clock: config.clock,
+    mutateCatalog,
+    fetchText: deps.m3uSourceFetcher,
+  });
+  void m3uSources.start().catch((error: unknown) => {
+    log("warn", "no se pudieron programar las fuentes m3u guardadas", {
+      message: error instanceof Error ? error.message : "error",
+    });
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
   const sessionOpenHits = new Map<string, number[]>();
@@ -436,13 +455,56 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const text = stringField(body.text);
-      validateM3uImport(text);
+      const groups = parseOptionalGroups(body.groups);
+      validateM3uImport(text, { groups });
       const value = await mutateCatalog((current) => {
-        const imported = importM3u(current, text);
+        const imported = importM3u(current, text, { groups });
         return { catalog: imported.catalog, value: imported };
       });
       sendJson(res, 200, value);
       return true;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/m3u-sources") {
+      if (!requireAdmin(ctx, res)) return true;
+      sendJson(res, 200, { sources: await m3uSources.list() });
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/m3u-sources") {
+      if (!requireAdmin(ctx, res)) return true;
+      const body = await readJson(req);
+      const input = parseUpsertM3uSource(body);
+      const source = await m3uSources.create(input);
+      sendJson(res, 201, { source });
+      return true;
+    }
+    const m3uSourceRefresh = /^\/v1\/m3u-sources\/([^/]+)\/refresh$/.exec(url.pathname);
+    if (req.method === "POST" && m3uSourceRefresh?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const sourceId = m3uSourceRefresh[1];
+      if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente M3U no válido.");
+      const result = await m3uSources.refresh(sourceId);
+      sendJson(res, 200, result);
+      return true;
+    }
+    const m3uSourceMatch = /^\/v1\/m3u-sources\/([^/]+)$/.exec(url.pathname);
+    if (m3uSourceMatch?.[1]) {
+      const sourceId = m3uSourceMatch[1];
+      if (req.method === "PUT") {
+        if (!requireAdmin(ctx, res)) return true;
+        if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente M3U no válido.");
+        const body = await readJson(req);
+        const input = parseUpsertM3uSource(body);
+        const source = await m3uSources.update(sourceId, input);
+        sendJson(res, 200, { source });
+        return true;
+      }
+      if (req.method === "DELETE") {
+        if (!requireAdmin(ctx, res)) return true;
+        if (!isUuid(sourceId)) throw new HttpError(400, "Identificador de fuente M3U no válido.");
+        await m3uSources.remove(sourceId);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
     }
     if (req.method === "POST" && url.pathname === "/v1/sessions") {
       const rate = consumeSessionOpen(ctx.deviceId);
@@ -808,7 +870,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
             })
           : Promise.resolve();
         try {
-          await Promise.all([sessions.dispose(), closed]);
+          await Promise.all([sessions.dispose(), m3uSources.dispose(), closed]);
         } finally {
           try {
             await health.dispose();

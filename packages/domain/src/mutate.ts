@@ -329,18 +329,91 @@ export function removeEvent(catalog: Catalog, id: string): Catalog {
   };
 }
 
-export function importM3u(catalog: Catalog, text: string): {
+export type ImportM3uOptions = {
+  /** Si es true, admite además canales HLS en directo (.m3u8 http/https sin credenciales). */
+  allowHls?: boolean;
+  /** Lista opcional de group-title permitidos (sin distinguir mayúsculas, tras trim). */
+  groups?: readonly string[];
+};
+
+export function importM3u(
+  catalog: Catalog,
+  text: string,
+  options: ImportM3uOptions = {},
+): {
   catalog: Catalog;
   addedChannels: number;
   addedSources: number;
   skipped: number;
 } {
-  const parsed = parseM3u(text);
+  const parsed = parseM3u(text, options);
   let next = catalog;
   let addedChannels = 0;
   let addedSources = 0;
   let skipped = parsed.skipped;
+
+  const existingAceIds = new Set<string>();
+  const existingHlsUrls = new Set<string>();
+  for (const source of catalog.sources) {
+    if (source.acestreamId) existingAceIds.add(source.acestreamId.toLowerCase());
+    if (source.hlsUrl) existingHlsUrls.add(source.hlsUrl);
+  }
+
   for (const entry of parsed.entries) {
+    if (entry.kind === "hls" && entry.hlsUrl) {
+      if (existingHlsUrls.has(entry.hlsUrl)) {
+        skipped += 1;
+        continue;
+      }
+      const name = entry.name.trim();
+      if (name.length < 1 || name.length > 80) {
+        skipped += 1;
+        continue;
+      }
+      const group = suggestGroup(name, entry.group);
+      if (group.length > 40) {
+        skipped += 1;
+        continue;
+      }
+      const key = channelKey(name);
+      const existing = next.channels.find((channel) => channelKey(channel.name) === key && channel.group === group);
+      const aliases = unique([name, ...entry.aliases, ...(existing?.aliases ?? [])]);
+      const channel: Channel = existing
+        ? { ...existing, aliases }
+        : {
+            id: globalThis.crypto.randomUUID(),
+            name,
+            aliases,
+            group,
+            broadcaster: null,
+            sports: [],
+          };
+      const source: Source = {
+        id: globalThis.crypto.randomUUID(),
+        channelId: channel.id,
+        acestreamId: "",
+        kind: "hls",
+        hlsUrl: entry.hlsUrl,
+        quality: entry.quality,
+        label: null,
+        priority: next.sources.filter((item) => item.channelId === channel.id).length,
+        health: { checks: 0, ok: 0, lastOkAt: null },
+      };
+      const channels = existing
+        ? next.channels.map((item) => (item.id === channel.id ? channel : item))
+        : [...next.channels, channel];
+      next = { ...next, channels, sources: [...next.sources, source] };
+      existingHlsUrls.add(entry.hlsUrl);
+      if (!existing) addedChannels += 1;
+      addedSources += 1;
+      continue;
+    }
+
+    if (existingAceIds.has(entry.aceId)) {
+      skipped += 1;
+      continue;
+    }
+
     try {
       const added = addChannel(next, {
         name: entry.name,
@@ -350,6 +423,7 @@ export function importM3u(catalog: Catalog, text: string): {
         quality: entry.quality,
       });
       next = added.catalog;
+      existingAceIds.add(entry.aceId);
       if (added.createdChannel) addedChannels += 1;
       addedSources += 1;
     } catch (error) {

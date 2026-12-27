@@ -12,6 +12,9 @@ import type {
   ImportM3uResponse,
   ListEventsQuery,
   ListEventsResponse,
+  ListM3uSourcesResponse,
+  M3uSourceResponse,
+  RefreshM3uSourceResponse,
   ReorderSourcesResponse,
   ReportSourceHealthResponse,
   SessionResponse,
@@ -21,6 +24,7 @@ import type {
   UpdateChannelResponse,
   UpdateSourceRequest,
   UpdateSourceResponse,
+  UpsertM3uSourceRequest,
 } from "@bootleague/domain";
 
 export type { SessionResponse, SessionStatResponse, SessionTelemetry };
@@ -171,8 +175,25 @@ export function createApi(token: string) {
       }),
     removeSource: (sourceId: string) =>
       send<DeleteSourceResponse>(`/v1/sources/${sourceId}`, { method: "DELETE" }),
-    importM3u: (text: string) =>
-      send<ImportM3uResponse>("/v1/import/m3u", { method: "POST", body: JSON.stringify({ text }) }),
+    importM3u: (text: string, groups?: string[]) =>
+      send<ImportM3uResponse>("/v1/import/m3u", {
+        method: "POST",
+        body: JSON.stringify(groups && groups.length > 0 ? { text, groups } : { text }),
+      }),
+    listM3uSources: () => send<ListM3uSourcesResponse>("/v1/m3u-sources"),
+    createM3uSource: (input: UpsertM3uSourceRequest) =>
+      send<M3uSourceResponse>("/v1/m3u-sources", { method: "POST", body: JSON.stringify(input) }),
+    updateM3uSource: (id: string, input: UpsertM3uSourceRequest) =>
+      send<M3uSourceResponse>(`/v1/m3u-sources/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(input),
+      }),
+    removeM3uSource: (id: string) =>
+      send<{ ok: boolean }>(`/v1/m3u-sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    refreshM3uSource: (id: string) =>
+      send<RefreshM3uSourceResponse>(`/v1/m3u-sources/${encodeURIComponent(id)}/refresh`, {
+        method: "POST",
+      }),
     listEvents: (query: ListEventsQuery = {}) => {
       const params = new URLSearchParams();
       if (query.from) params.set("from", query.from);

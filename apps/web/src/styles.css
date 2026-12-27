@@ -1634,6 +1634,52 @@ textarea {
   border-top: 1px solid var(--line);
 }
 
+.m3u-sources-block {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.m3u-sources-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.m3u-source-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.m3u-source-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.m3u-source-name {
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.m3u-source-meta {
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.m3u-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .manage-channels-list {
   list-style: none;
   margin: 0;
