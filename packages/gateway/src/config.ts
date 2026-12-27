@@ -1,5 +1,6 @@
 import { defaultAuthDbPath } from "./authStore.ts";
 import { systemClock, type Clock } from "./clock.ts";
+import { defaultM3uSourcesPath } from "./m3uSourcesStore.ts";
 
 const EXAMPLE_TOKENS = new Set([
   "cambia-esto-por-una-clave-larga",
@@ -26,6 +27,7 @@ export type Config = {
   corsOrigins: string[];
   webRoot: string | null;
   catalogPath: string;
+  m3uSourcesPath: string;
   authDbPath: string;
   nodeEnv: string;
   clock: Clock;
@@ -77,6 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     corsOrigins,
     webRoot: env.WEB_ROOT ? env.WEB_ROOT : null,
     catalogPath: env.CATALOG_PATH ?? "data/catalog.json",
+    m3uSourcesPath: env.M3U_SOURCES_PATH ?? defaultM3uSourcesPath(env.CATALOG_PATH ?? "data/catalog.json"),
     authDbPath: env.BOOTLEAGUE_AUTH_DB ?? defaultAuthDbPath(env.CATALOG_PATH ?? "data/catalog.json"),
     nodeEnv,
     clock,

@@ -5,12 +5,14 @@ import {
   type AgendaEvent,
   type EventInput,
   type ImportEventsRequest,
+  type ImportM3uOptions,
   type Quality,
   type ReorderSourcesRequest,
   type ReportSourceHealthRequest,
   type Sport,
   type UpdateChannelRequest,
   type UpdateSourceRequest,
+  type UpsertM3uSourceRequest,
 } from "@bootleague/domain";
 import { normalizeDeviceName, type DevicePatch, type DeviceRole } from "./authStore.ts";
 import { HttpError } from "./errors.ts";
@@ -180,16 +182,40 @@ export function parseEventInput(value: unknown): EventInput {
   return event;
 }
 
-export function validateM3uImport(text: string): void {
+export function validateM3uImport(text: string, options: ImportM3uOptions = {}): void {
   let parsed;
   try {
-    parsed = parseM3u(text);
+    parsed = parseM3u(text, options);
   } catch (error) {
     throw new HttpError(400, error instanceof Error ? error.message : "Lista m3u no válida.");
   }
   if (parsed.entries.length > MAX_M3U_IMPORT_CHANNELS) {
     throw new HttpError(400, `Demasiados canales en la lista m3u (máximo ${MAX_M3U_IMPORT_CHANNELS}).`);
   }
+}
+
+export function parseUpsertM3uSource(body: Record<string, unknown>): UpsertM3uSourceRequest {
+  if (typeof body.name !== "string") throw new HttpError(400, "name tiene que ser texto.");
+  if (typeof body.url !== "string") throw new HttpError(400, "url tiene que ser texto.");
+  const req: UpsertM3uSourceRequest = {
+    name: body.name,
+    url: body.url,
+  };
+  if ("groups" in body && body.groups !== undefined) {
+    req.groups = requireStringArray(body.groups, "groups");
+  }
+  if ("refreshIntervalMinutes" in body && body.refreshIntervalMinutes !== undefined) {
+    if (body.refreshIntervalMinutes !== null && typeof body.refreshIntervalMinutes !== "number") {
+      throw new HttpError(400, "refreshIntervalMinutes tiene que ser número o null.");
+    }
+    req.refreshIntervalMinutes = body.refreshIntervalMinutes;
+  }
+  return req;
+}
+
+export function parseOptionalGroups(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  return requireStringArray(value, "groups");
 }
 
 export function parseImportEvents(body: Record<string, unknown>): ImportEventsRequest {

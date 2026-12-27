@@ -320,9 +320,34 @@
             <label>O pega el texto de la lista
               <textarea name="text" rows="5" spellcheck="false"></textarea>
             </label>
+            <label>Filtro de grupos (opcional, separados por coma)
+              <input name="groups" type="text" autocomplete="off" />
+            </label>
             <button type="submit" class="btn-solid">Incorporar lista</button>
             <p id="import-result" class="form-note" role="status"></p>
           </form>
+
+          <div class="m3u-sources-block">
+            <h4 id="m3u-sources-title">Fuentes M3U guardadas</h4>
+            <form id="m3u-source-form" class="import-form">
+              <label>Nombre
+                <input name="name" type="text" required maxlength="80" autocomplete="off" />
+              </label>
+              <label>URL HTTPS
+                <input name="url" type="url" required placeholder="https://ejemplo.test/lista.m3u" autocomplete="off" />
+              </label>
+              <label>Filtro de grupos (opcional, separados por coma)
+                <input name="groups" type="text" autocomplete="off" />
+              </label>
+              <label>Actualización automática en minutos (opcional, mín. 15)
+                <input name="refreshIntervalMinutes" type="number" min="15" max="10080" step="1" autocomplete="off" />
+              </label>
+              <button type="submit" class="btn-solid">Guardar fuente</button>
+              <p id="m3u-sources-status" class="form-note" role="status" aria-live="polite"></p>
+            </form>
+            <p id="m3u-sources-empty" class="form-note" hidden>No hay fuentes M3U guardadas.</p>
+            <ul id="m3u-sources-list" class="m3u-sources-list" aria-labelledby="m3u-sources-title"></ul>
+          </div>
         </section>
 
         <section class="manage-channels-section" aria-labelledby="manage-channels-title">

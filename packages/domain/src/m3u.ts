@@ -18,6 +18,8 @@ export type ParsedEntry = {
 export type ParseM3uOptions = {
   /** Si es true, admite además canales HLS en directo (.m3u8 http/https sin credenciales). */
   allowHls?: boolean;
+  /** Lista opcional de group-title permitidos (sin distinguir mayúsculas, tras trim). */
+  groups?: readonly string[];
 };
 
 export type ParseResult = {
@@ -32,12 +34,16 @@ type Pending = {
   tvgId: string;
 };
 
+const HEX_40_RE = /^[a-f0-9]{40}$/i;
+
 export function parseM3u(text: string, options: ParseM3uOptions = {}): ParseResult {
   if (!text.includes("#EXTM3U")) {
     throw new Error("La lista no parece un m3u: falta #EXTM3U.");
   }
 
   const allowHls = options.allowHls === true;
+  const allowedGroups = buildAllowedGroups(options.groups);
+  const seenKeys = new Set<string>();
   const entries: ParsedEntry[] = [];
   let skipped = 0;
   let pending: Pending | null = null;
@@ -54,8 +60,22 @@ export function parseM3u(text: string, options: ParseM3uOptions = {}): ParseResu
       skipped += 1;
       continue;
     }
-    const aceId = normalizeAceId(line);
+
+    if (allowedGroups && !allowedGroups.has(pending.group.trim().toLowerCase())) {
+      skipped += 1;
+      pending = null;
+      continue;
+    }
+
+    const aceId = normalizeAceId(line) ?? parseAceGetStreamId(line);
     if (aceId) {
+      const dedupKey = `ace:${aceId}`;
+      if (seenKeys.has(dedupKey)) {
+        skipped += 1;
+        pending = null;
+        continue;
+      }
+      seenKeys.add(dedupKey);
       const aliases = [pending.name];
       if (pending.tvgId && pending.tvgId !== pending.name) aliases.push(pending.tvgId);
       entries.push({
@@ -71,6 +91,13 @@ export function parseM3u(text: string, options: ParseM3uOptions = {}): ParseResu
     if (allowHls) {
       const hlsUrl = normalizeHlsUrl(line);
       if (hlsUrl && !isVodUrl(hlsUrl) && isHlsPlaylistUrl(hlsUrl)) {
+        const dedupKey = `hls:${hlsUrl}`;
+        if (seenKeys.has(dedupKey)) {
+          skipped += 1;
+          pending = null;
+          continue;
+        }
+        seenKeys.add(dedupKey);
         const aliases = [pending.name];
         if (pending.tvgId && pending.tvgId !== pending.name) aliases.push(pending.tvgId);
         entries.push({
@@ -91,6 +118,32 @@ export function parseM3u(text: string, options: ParseM3uOptions = {}): ParseResu
   }
 
   return { entries, skipped };
+}
+
+function buildAllowedGroups(groups?: readonly string[]): Set<string> | null {
+  if (!groups || groups.length === 0) return null;
+  const set = new Set<string>();
+  for (const raw of groups) {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized) set.add(normalized);
+  }
+  return set.size > 0 ? set : null;
+}
+
+/** Extrae el hash de 40 hex desde http(s)://.../ace/getstream?id=<40-hex>. */
+function parseAceGetStreamId(line: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(line);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  const pathname = url.pathname.toLowerCase().replace(/\/+$/, "");
+  if (pathname !== "/ace/getstream" && !pathname.endsWith("/ace/getstream")) return null;
+  const id = url.searchParams.get("id");
+  if (!id || !HEX_40_RE.test(id)) return null;
+  return id.toLowerCase();
 }
 
 function parseExtInf(line: string): Pending {
