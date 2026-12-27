@@ -27,6 +27,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -271,16 +272,154 @@ class Wave9UiBehaviorTest {
         // Restauración solo una vez: un tick de reloj posterior no vuelve a robar el foco
         assertTrue(
             AgendaListModel.shouldRestoreFocus(
-                HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
-                alreadyRestored = false,
+                lastFocusTarget = HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+                restoredTarget = null,
+                didInitialFocus = false,
             ),
         )
         assertFalse(
             AgendaListModel.shouldRestoreFocus(
-                HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
-                alreadyRestored = true,
+                lastFocusTarget = HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+                restoredTarget = HomeFocusTarget.AgendaEventChannel("ev_noche", "ch2"),
+                didInitialFocus = true,
             ),
         )
-        assertFalse(AgendaListModel.shouldRestoreFocus(null, alreadyRestored = false))
+        // Entrada inicial con null enfoca una vez
+        assertTrue(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = null,
+                restoredTarget = null,
+                didInitialFocus = false,
+            ),
+        )
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = null,
+                restoredTarget = null,
+                didInitialFocus = true,
+            ),
+        )
+    }
+
+    @Test
+    fun agendaTabFocusesFirstActionableEventWhenEnteringFromChannelCardAndIgnoresClockTick() {
+        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val eSinCanal = AgendaEvent(
+            id = "ev_sin_canal",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido sin canal",
+            startsAt = "2026-12-26T16:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val eConCanal = AgendaEvent(
+            id = "ev_con_canal",
+            sport = "football",
+            competition = "LaLiga",
+            title = "Partido con canal",
+            startsAt = "2026-12-26T20:00:00Z",
+            timeKnown = true,
+            confidence = "confirmed",
+        )
+        val channelCardOrigin = HomeFocusTarget.ChannelCard("ch1")
+
+        // Entrar en Agenda desde Canales (lastFocusTarget = ChannelCard) debe enfocar una vez
+        assertTrue(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = channelCardOrigin,
+                restoredTarget = null,
+                didInitialFocus = false,
+            ),
+        )
+
+        // Tras ejecutar el foco inicial, un nuevo cálculo (por ejemplo tras un tick de 60 s)
+        // no debe volver a pedir foco ni robarlo
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = channelCardOrigin,
+                restoredTarget = null,
+                didInitialFocus = true,
+            ),
+        )
+
+        // Al volver de un evento del reproductor diferente sí vuelve a restaurar
+        val fromPlayer = HomeFocusTarget.AgendaEventChannel("ev_con_canal", "ch1")
+        assertTrue(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = fromPlayer,
+                restoredTarget = null,
+                didInitialFocus = true,
+            ),
+        )
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = fromPlayer,
+                restoredTarget = fromPlayer,
+                didInitialFocus = true,
+            ),
+        )
+
+        // La resolución de foco salta filas sin canal y apunta al primer evento accionable
+        val t0 = Instant.parse("2026-12-26T12:00:00Z")
+        val matcher: (AgendaEvent) -> List<Channel> = { ev ->
+            if (ev.id == "ev_con_canal") listOf(c1) else emptyList()
+        }
+        val rowsT0 = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal, eConCanal), now = t0),
+            matcher,
+        )
+        val planFromChannelCard = AgendaListModel.planFocusScroll(rowsT0, channelCardOrigin)
+        assertEquals("ev_con_canal", planFromChannelCard?.eventId)
+
+        // Si el objetivo pedido ya no tiene canal, cae al primer evento accionable
+        val planMissingChannel = AgendaListModel.planFocusScroll(
+            rowsT0,
+            HomeFocusTarget.AgendaEventChannel("ev_sin_canal", "ch_gone"),
+        )
+        assertEquals("ev_con_canal", planMissingChannel?.eventId)
+
+        // Si no hay ningún evento con canal, no fuerza foco sobre filas no interactivas
+        val rowsNoChannels = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal), now = t0),
+        ) { emptyList() }
+        assertNull(AgendaListModel.resolveTargetEventId(rowsNoChannels, channelCardOrigin))
+        assertNull(AgendaListModel.planFocusScroll(rowsNoChannels, channelCardOrigin))
+
+        // Simular avance del reloj de 60 s: la decisión de foco sigue siendo false
+        val tPlus60s = t0.plusSeconds(60)
+        val rowsT60 = AgendaListModel.buildRows(
+            MadridServiceDay.groupEvents(listOf(eSinCanal, eConCanal), now = tPlus60s),
+            matcher,
+        )
+        assertEquals("ev_con_canal", AgendaListModel.resolveTargetEventId(rowsT60, channelCardOrigin))
+        assertFalse(
+            AgendaListModel.shouldRestoreFocus(
+                lastFocusTarget = channelCardOrigin,
+                restoredTarget = null,
+                didInitialFocus = true,
+            ),
+        )
+
+        // Verificar que AgendaTab en HomeScreen.kt delega realmente en AgendaListModel.shouldRestoreFocus
+        // y que LaunchedEffect solo depende de lastFocusTarget (no de `now`).
+        val homeScreenFile = listOf(
+            File("src/main/java/es/bootleague/tv/ui/HomeScreen.kt"),
+            File("app/src/main/java/es/bootleague/tv/ui/HomeScreen.kt"),
+        ).firstOrNull { it.exists() }
+        assertTrue("No se encontró HomeScreen.kt", homeScreenFile != null)
+        val source = homeScreenFile!!.readText()
+        assertTrue(
+            "AgendaTab debe usar AgendaListModel.shouldRestoreFocus",
+            source.contains("AgendaListModel.shouldRestoreFocus(lastFocusTarget, restoredTarget, didInitialFocus)"),
+        )
+        assertTrue(
+            "LaunchedEffect de foco en AgendaTab debe depender solo de lastFocusTarget",
+            source.contains("LaunchedEffect(lastFocusTarget)"),
+        )
+        assertTrue(
+            "Las filas sin canal deben mostrar 'Sin canal asignado'",
+            source.contains("\"Sin canal asignado\""),
+        )
     }
 }

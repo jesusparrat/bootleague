@@ -81,24 +81,26 @@ object AgendaListModel {
     }
 
     /**
-     * Mapea el objetivo de foco restaurado al identificador de evento de la fila compacta.
+     * Mapea el objetivo de foco restaurado al identificador de evento accionable (con canal asignado).
      * No modifica HomeFocusTarget en AppViewModel: AgendaEventChannel(eventId, channelId)
-     * se restaura sobre la fila del mismo eventId.
+     * se restaura sobre la fila del mismo eventId si tiene canal asignado.
      */
     fun resolveTargetEventId(
         rows: List<AgendaListRow>,
         lastFocusTarget: HomeFocusTarget?,
     ): String? {
-        val eventRows = rows.filterIsInstance<AgendaListRow.EventRow>()
-        if (eventRows.isEmpty()) return null
+        val actionableRows = rows
+            .filterIsInstance<AgendaListRow.EventRow>()
+            .filter { it.primaryChannel != null }
+        if (actionableRows.isEmpty()) return null
         val requestedEventId = when (lastFocusTarget) {
             is HomeFocusTarget.AgendaEventChannel -> lastFocusTarget.eventId
             else -> null
         }
-        if (requestedEventId != null && eventRows.any { it.item.event.id == requestedEventId }) {
+        if (requestedEventId != null && actionableRows.any { it.item.event.id == requestedEventId }) {
             return requestedEventId
         }
-        return eventRows.first().item.event.id
+        return actionableRows.first().item.event.id
     }
 
     /**
@@ -132,11 +134,21 @@ object AgendaListModel {
         )
     }
 
+    /**
+     * Decide si Agenda debe pedir foco ahora.
+     * - Al volver del reproductor ([HomeFocusTarget.AgendaEventChannel]), restaura una sola vez
+     *   por cada objetivo distinto.
+     * - En cualquier otro caso (entrada inicial con null o llegando desde Canales con
+     *   [HomeFocusTarget.ChannelCard]), enfoca el primer evento accionable una sola vez al entrar.
+     */
     fun shouldRestoreFocus(
         lastFocusTarget: HomeFocusTarget?,
-        alreadyRestored: Boolean,
+        restoredTarget: HomeFocusTarget?,
+        didInitialFocus: Boolean,
     ): Boolean {
-        if (alreadyRestored) return false
-        return lastFocusTarget is HomeFocusTarget.AgendaEventChannel
+        return when (lastFocusTarget) {
+            is HomeFocusTarget.AgendaEventChannel -> restoredTarget != lastFocusTarget
+            else -> !didInitialFocus
+        }
     }
 }

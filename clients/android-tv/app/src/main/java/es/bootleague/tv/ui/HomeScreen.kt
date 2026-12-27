@@ -67,6 +67,7 @@ import es.bootleague.tv.ui.components.TvButton
 import es.bootleague.tv.ui.components.TvButtonVariant
 import es.bootleague.tv.ui.components.TvCard
 import es.bootleague.tv.ui.components.TvChip
+import es.bootleague.tv.ui.components.TvFocusOffset
 import es.bootleague.tv.ui.components.TvFullWidthFocusScale
 import es.bootleague.tv.ui.components.TvShape
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
@@ -622,20 +623,19 @@ private fun AgendaTab(
     var restoredTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
     var didInitialFocus by remember { mutableStateOf(false) }
 
-    // Restauración de foco solo al volver del reproductor (o entrada inicial).
+    // Restauración de foco al volver del reproductor o al entrar en Agenda desde otro tab.
     // No depende de `now`, `visibleEvents` ni `grouped.size`, por lo que el refresco
     // local de 60 s nunca roba el foco del mando.
     LaunchedEffect(lastFocusTarget) {
-        val shouldRestoreFromPlayer = lastFocusTarget is HomeFocusTarget.AgendaEventChannel &&
-            restoredTarget != lastFocusTarget
-        val shouldRunInitial = lastFocusTarget == null && !didInitialFocus
-        if (!shouldRestoreFromPlayer && !shouldRunInitial) return@LaunchedEffect
+        if (!AgendaListModel.shouldRestoreFocus(lastFocusTarget, restoredTarget, didInitialFocus)) {
+            return@LaunchedEffect
+        }
 
         val plan = AgendaListModel.planFocusScroll(currentAgendaRows, lastFocusTarget) ?: return@LaunchedEffect
         agendaListState.scrollToItem(plan.scrollIndex)
         withFrameNanos { }
         runCatching { targetAgendaFocus.requestFocus() }
-        if (shouldRestoreFromPlayer) {
+        if (lastFocusTarget is HomeFocusTarget.AgendaEventChannel) {
             restoredTarget = lastFocusTarget
         }
         didInitialFocus = true
@@ -743,31 +743,11 @@ private fun AgendaTab(
                             "Hora por confirmar"
                         }
                         val channelsSummary = if (matches.isEmpty()) {
-                            "Sin canal enlazado en tu catálogo."
+                            "Sin canal asignado"
                         } else {
                             matches.joinToString(" · ") { it.name }
                         }
-                        val rowModifier = if (event.id == targetEventId) {
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 68.dp)
-                                .focusRequester(targetAgendaFocus)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 68.dp)
-                        }
-
-                        TvCard(
-                            onClick = {
-                                if (primaryChannel != null) {
-                                    onPlayEventChannel(event, primaryChannel)
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                            focusScale = TvFullWidthFocusScale,
-                            modifier = rowModifier,
-                        ) {
+                        val rowContent: @Composable () -> Unit = {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -776,7 +756,7 @@ private fun AgendaTab(
                                 Text(
                                     text = timeLabel,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = palette.primary,
+                                    color = if (primaryChannel != null) palette.primary else palette.ink3,
                                     maxLines = 1,
                                 )
                                 if (temporalStatus == AgendaEventTemporalStatus.Live) {
@@ -805,7 +785,7 @@ private fun AgendaTab(
                                 Text(
                                     text = event.title,
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = palette.ink,
+                                    color = if (primaryChannel != null) palette.ink else palette.ink2,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -826,6 +806,45 @@ private fun AgendaTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+
+                        if (primaryChannel != null) {
+                            val rowModifier = if (event.id == targetEventId) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                                    .focusRequester(targetAgendaFocus)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                            }
+                            TvCard(
+                                onClick = { onPlayEventChannel(event, primaryChannel) },
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                focusScale = TvFullWidthFocusScale,
+                                modifier = rowModifier,
+                            ) {
+                                rowContent()
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp)
+                                    .padding(TvFocusOffset),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(TvShape)
+                                        .background(palette.surface.copy(alpha = 0.6f))
+                                        .border(width = 1.dp, color = palette.line, shape = TvShape)
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    rowContent()
+                                }
+                            }
                         }
                     }
                 }

@@ -3,9 +3,16 @@ package es.bootleague.tv.update
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
+import java.security.KeyStore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +130,61 @@ class OtaUpdateRepositoryTest {
             } catch (_: UpdateException) {
                 // Esperado
             }
+        }
+    }
+
+    @Test
+    fun fetchRemoteLatest_sigueCadenaRedirectHttpsReal() = runBlocking {
+        val tls = createLocalhostTlsContext()
+        val server = MockWebServer()
+        server.useHttps(tls.sslContext.socketFactory, false)
+        val sha = "f0e1d2c3b4a59687".repeat(4)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "/releases/download/android-tv-v0.2.3/latest.json"),
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "versionCode": 6,
+                      "versionName": "0.2.3",
+                      "apkUrl": "https://github.com/jesusparrat/bootleague/releases/download/android-tv-v0.2.3/bootleague-tv-0.2.3.apk",
+                      "sha256": "$sha",
+                      "notes": "Redirect HTTPS verificado",
+                      "minSdk": 26
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.start()
+        try {
+            val http = OtaUpdateRepository.defaultClient().newBuilder()
+                .sslSocketFactory(tls.sslContext.socketFactory, tls.trustManager)
+                .build()
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val url = server.url("/releases/latest/download/latest.json").toString()
+            assertTrue("La URL de prueba debe usar https://", url.startsWith("https://"))
+
+            val repo = OtaUpdateRepository(
+                context = app,
+                http = http,
+                latestJsonUrl = url,
+                requireHttpsManifest = true,
+            )
+            val latest = repo.fetchRemoteLatest()
+            assertEquals(6, latest.versionCode)
+            assertEquals("0.2.3", latest.versionName)
+            assertEquals(sha, latest.sha256)
+            assertEquals(2, server.requestCount)
+            assertEquals("/releases/latest/download/latest.json", server.takeRequest().path)
+            assertEquals("/releases/download/android-tv-v0.2.3/latest.json", server.takeRequest().path)
+        } finally {
+            server.shutdown()
+            tls.keystoreFile.delete()
         }
     }
 
@@ -361,6 +423,58 @@ class OtaUpdateRepositoryTest {
 
         assertFalse("El APK obsoleto debe eliminarse", oldApk.exists())
         assertFalse("El .part obsoleto debe eliminarse", oldPart.exists())
+    }
+
+    private data class LocalhostTls(
+        val sslContext: SSLContext,
+        val trustManager: X509TrustManager,
+        val keystoreFile: File,
+    )
+
+    private fun createLocalhostTlsContext(): LocalhostTls {
+        val keystoreFile = File.createTempFile("bootleague-test-tls-", ".p12")
+        keystoreFile.delete()
+        val password = "changeit"
+        val keytoolPath = File(System.getProperty("java.home"), "bin/keytool").absolutePath
+        val process = ProcessBuilder(
+            keytoolPath,
+            "-genkeypair",
+            "-alias", "localhost",
+            "-keyalg", "RSA",
+            "-keysize", "2048",
+            "-validity", "1",
+            "-storetype", "PKCS12",
+            "-keystore", keystoreFile.absolutePath,
+            "-storepass", password,
+            "-keypass", password,
+            "-dname", "CN=localhost",
+            "-ext", "SAN=dns:localhost,ip:127.0.0.1",
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (!process.waitFor(15, TimeUnit.SECONDS) || process.exitValue() != 0) {
+            keystoreFile.delete()
+            error("keytool falló: $output")
+        }
+
+        val keyStore = KeyStore.getInstance("PKCS12")
+        FileInputStream(keystoreFile).use { input ->
+            keyStore.load(input, password.toCharArray())
+        }
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(keyStore, password.toCharArray())
+        }
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(keyStore)
+        }
+        val trustManager = tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            init(kmf.keyManagers, arrayOf(trustManager), null)
+        }
+        return LocalhostTls(
+            sslContext = sslContext,
+            trustManager = trustManager,
+            keystoreFile = keystoreFile,
+        )
     }
 
     private suspend fun awaitJobFinished(job: Job) {
