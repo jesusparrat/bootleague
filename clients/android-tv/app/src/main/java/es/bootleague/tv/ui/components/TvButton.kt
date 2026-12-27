@@ -47,6 +47,7 @@ fun TvButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    focusScale: Float = TvFocusScale,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -55,7 +56,7 @@ fun TvButton(
     var focused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) TvFocusScale else 1f,
+        targetValue = if (focused && enabled) focusScale else 1f,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 120),
         label = "tv_button_scale",
     )
@@ -129,6 +130,8 @@ fun TvButton(
     variant: TvButtonVariant = TvButtonVariant.Primary,
     enabled: Boolean = true,
     selected: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    focusScale: Float = TvFocusScale,
     onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     TvButton(
@@ -137,6 +140,8 @@ fun TvButton(
         variant = variant,
         enabled = enabled,
         selected = selected,
+        contentPadding = contentPadding,
+        focusScale = focusScale,
         onFocusChanged = onFocusChanged,
     ) {
         Text(text = text)

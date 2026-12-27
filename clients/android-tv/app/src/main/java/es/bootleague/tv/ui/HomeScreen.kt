@@ -63,6 +63,7 @@ import es.bootleague.tv.domain.SourceHealthLabel
 import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.ui.components.BootLeagueMark
 import es.bootleague.tv.ui.components.ChannelLogo
+import es.bootleague.tv.ui.components.MiniPlayerHeaderBar
 import es.bootleague.tv.ui.components.TvButton
 import es.bootleague.tv.ui.components.TvButtonVariant
 import es.bootleague.tv.ui.components.TvCard
@@ -86,6 +87,9 @@ fun HomeScreen(
     groupCounts: Map<String, Int>,
     channels: List<AppViewModel.ChannelRow>,
     lastFocusTarget: HomeFocusTarget?,
+    miniPlayer: HomeMiniPlayerModel? = null,
+    onExpandMiniPlayer: () -> Unit = {},
+    onStopMiniPlayer: () -> Unit = {},
     onTab: (HomeTab) -> Unit,
     onGroup: (String) -> Unit,
     onToggleShowFinished: () -> Unit = {},
@@ -103,6 +107,30 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnResumeRefresh = rememberUpdatedState(onResumeRefresh)
     val errorRetryFocus = remember { FocusRequester() }
+    val fallbackHeaderFocus = remember { FocusRequester() }
+    val isMiniPlayerVisible = miniPlayer != null
+    val currentMiniPlayerVisible by rememberUpdatedState(isMiniPlayerVisible)
+    var previousMiniPlayerVisible by remember { mutableStateOf(isMiniPlayerVisible) }
+    var focusWasInMiniPlayer by remember { mutableStateOf(false) }
+
+    // Seguridad de foco D-pad: si el mini-reproductor desaparece mientras tenía el foco
+    // (pulsar Detener, tecla Stop o error de red), mover el foco a la pestaña activa de
+    // la cabecera en el siguiente frame. Nunca roba el foco al aparecer ni en ticks de reloj.
+    LaunchedEffect(isMiniPlayerVisible) {
+        val shouldRestore = HomeMiniPlayerFocusPolicy.shouldRestoreFallbackFocus(
+            wasVisible = previousMiniPlayerVisible,
+            isVisible = isMiniPlayerVisible,
+            hadFocus = focusWasInMiniPlayer,
+        )
+        previousMiniPlayerVisible = isMiniPlayerVisible
+        if (shouldRestore) {
+            focusWasInMiniPlayer = false
+            withFrameNanos { }
+            runCatching { fallbackHeaderFocus.requestFocus() }
+        } else if (!isMiniPlayerVisible) {
+            focusWasInMiniPlayer = false
+        }
+    }
 
     // Atrás sale primero del modo de edición de favoritos; desde Agenda vuelve a Canales;
     // desde un grupo filtrado vuelve a "Todos".
@@ -169,11 +197,21 @@ fun HomeScreen(
                     text = "Canales",
                     selected = ui.selectedTab == HomeTab.Channels,
                     onClick = { onTab(HomeTab.Channels) },
+                    modifier = if (ui.selectedTab == HomeTab.Channels) {
+                        Modifier.focusRequester(fallbackHeaderFocus)
+                    } else {
+                        Modifier
+                    },
                 )
                 TvChip(
                     text = "Agenda",
                     selected = ui.selectedTab == HomeTab.Agenda,
                     onClick = { onTab(HomeTab.Agenda) },
+                    modifier = if (ui.selectedTab == HomeTab.Agenda) {
+                        Modifier.focusRequester(fallbackHeaderFocus)
+                    } else {
+                        Modifier
+                    },
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 TvButton(
@@ -188,6 +226,26 @@ fun HomeScreen(
                     onClick = onOpenSettings,
                 )
             }
+        }
+
+        if (miniPlayer != null) {
+            MiniPlayerHeaderBar(
+                model = miniPlayer,
+                client = client,
+                onExpand = onExpandMiniPlayer,
+                onStop = {
+                    focusWasInMiniPlayer = true
+                    onStopMiniPlayer()
+                },
+                onFocusPresenceChanged = { hasFocus ->
+                    focusWasInMiniPlayer = HomeMiniPlayerFocusPolicy.nextTrackedFocus(
+                        isVisible = currentMiniPlayerVisible,
+                        currentHasFocus = hasFocus,
+                        previousHadFocus = focusWasInMiniPlayer,
+                    )
+                },
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
         }
 
         // Separador decorativo
@@ -273,6 +331,7 @@ fun HomeScreen(
                     channels = channels,
                     favoriteChannelIds = ui.favoriteChannelIds,
                     editingFavorites = ui.editingFavorites,
+                    activePlayingChannelId = miniPlayer?.channelId,
                     lastFocusTarget = lastFocusTarget,
                     onGroup = onGroup,
                     onToggleFavorite = onToggleFavorite,
@@ -294,6 +353,7 @@ private fun ChannelsTab(
     channels: List<AppViewModel.ChannelRow>,
     favoriteChannelIds: Set<String>,
     editingFavorites: Boolean,
+    activePlayingChannelId: String?,
     lastFocusTarget: HomeFocusTarget?,
     onGroup: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -410,6 +470,7 @@ private fun ChannelsTab(
                 items(channels, key = { it.channel.id }) { row ->
                     val aggregatedHealth = SourceHealthLabel.aggregateChannelHealth(row.sources)
                     val isFavorite = favoriteChannelIds.contains(row.channel.id)
+                    val isPlayingNow = row.channel.id == activePlayingChannelId
                     val cardModifier = if (row.channel.id == targetChannelId) {
                         Modifier
                             .fillMaxWidth()
@@ -456,6 +517,19 @@ private fun ChannelsTab(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
+                                    if (isPlayingNow) {
+                                        Text(
+                                            text = "En emisión",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.onPrimary,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .padding(start = 8.dp)
+                                                .clip(TvShape)
+                                                .background(palette.primary)
+                                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        )
+                                    }
                                     if (isFavorite) {
                                         Text(
                                             text = "★",

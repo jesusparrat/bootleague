@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,15 +50,18 @@ import androidx.tv.material3.Text
 import es.bootleague.tv.domain.HealthTier
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.domain.SourceHealthLabel
+import es.bootleague.tv.gateway.GatewayClient
+import es.bootleague.tv.playback.PlaybackPhase
 import es.bootleague.tv.playback.PlaybackUiState
 import es.bootleague.tv.playback.PlayerBackAction
-import es.bootleague.tv.playback.PlayerHudState
 import es.bootleague.tv.playback.PlayerHudStateMachine
 import es.bootleague.tv.playback.TelemetryFormat
 import es.bootleague.tv.ui.components.BootLeagueMark
+import es.bootleague.tv.ui.components.ChannelLogo
 import es.bootleague.tv.ui.components.TvButton
 import es.bootleague.tv.ui.components.TvButtonVariant
 import es.bootleague.tv.ui.components.TvChip
+import es.bootleague.tv.ui.components.TvFullWidthFocusScale
 import es.bootleague.tv.ui.components.TvShape
 import es.bootleague.tv.ui.components.rememberReducedMotion
 import es.bootleague.tv.ui.theme.BootLeagueThemeTokens
@@ -65,17 +69,28 @@ import kotlinx.coroutines.delay
 
 /**
  * Capa declarativa de HUD y control D-pad sobre [PlaybackUiState].
- * El ciclo de vida del motor [androidx.media3.exoplayer.ExoPlayer] y de la sesion
+ * El ciclo de vida del motor [androidx.media3.exoplayer.ExoPlayer] y de la sesión
  * viven en [es.bootleague.tv.playback.PlaybackController] y [PlayerSurfaceHost].
+ *
+ * Semántica de Atrás / Minimizar / Detener en Fire TV:
+ * - Selector de fuentes abierto -> Atrás cierra el selector.
+ * - HUD visible en directo -> Atrás oculta el HUD.
+ * - HUD oculto en directo con audio -> Atrás minimiza a Home manteniendo la sesión activa
+ *   y mostrando el chip de mini-reproductor con acceso directo a volver o detener.
+ * - Antes del primer fotograma, en pausa silenciosa o con error terminal -> Atrás detiene
+ *   la reproducción y libera la sesión remota para no dejar nunca streams silenciosos.
+ * - "Minimizar" y "Detener" están siempre disponibles de forma explícita en la barra del HUD.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     state: PlaybackUiState,
+    client: GatewayClient? = null,
     onSelectSource: (Source) -> Unit,
     onTryNextSource: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSetPlayWhenReady: (Boolean) -> Unit,
+    onMinimizeToHome: () -> Unit = {},
     onStopAndClose: () -> Unit,
 ) {
     val channel = state.channel ?: return
@@ -84,6 +99,7 @@ fun PlayerScreen(
 
     val palette = BootLeagueThemeTokens.palette
     val reducedMotion = rememberReducedMotion()
+    val currentOnMinimizeToHome by rememberUpdatedState(onMinimizeToHome)
     val currentOnStopAndClose by rememberUpdatedState(onStopAndClose)
 
     val rootFocus = remember { FocusRequester() }
@@ -94,16 +110,9 @@ fun PlayerScreen(
     var lastGeneration by remember { mutableLongStateOf(state.generation) }
     var hudState by remember {
         mutableStateOf(
-            PlayerHudState(
-                hudVisible = true,
-                isBuffering = state.isBuffering,
-                hasRenderedFirstFrame = state.hasRenderedFirstFrame,
-                hasTerminalError = state.hasTerminalError,
-                rebufferStartedAtMs = if (state.isBuffering && state.hasRenderedFirstFrame) {
-                    SystemClock.elapsedRealtime()
-                } else {
-                    null
-                },
+            PlayerHudStateMachine.fromPlaybackState(
+                playback = state,
+                nowMs = SystemClock.elapsedRealtime(),
             ),
         )
     }
@@ -111,7 +120,7 @@ fun PlayerScreen(
 
     val hasAlternativeSource = state.hasAlternativeSource
 
-    // Sincroniza cambios de generacion (nuevo canal, failover o cambio manual de fuente)
+    // Sincroniza cambios de generación (nuevo canal, failover o cambio manual de fuente)
     LaunchedEffect(state.generation) {
         if (state.generation != lastGeneration) {
             lastGeneration = state.generation
@@ -135,17 +144,27 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(state.playWhenReady) {
+        if (state.playWhenReady != hudState.playWhenReady) {
+            hudState = PlayerHudStateMachine.onPlayWhenReadyChanged(
+                state = hudState,
+                playWhenReady = state.playWhenReady,
+            )
+        }
+    }
+
     LaunchedEffect(state.hasTerminalError) {
         if (state.hasTerminalError && !hudState.hasTerminalError) {
             hudState = PlayerHudStateMachine.onTerminalError(hudState)
         }
     }
 
-    // Auto-ocultado del HUD tras iniciar video (nunca oculta errores terminales)
+    // Auto-ocultado del HUD tras iniciar vídeo (nunca oculta en pausa ni en error terminal)
     LaunchedEffect(
         hudState.autoHideToken,
         hudState.hudVisible,
         hudState.hasRenderedFirstFrame,
+        hudState.playWhenReady,
         hudState.sourcePickerOpen,
         hudState.hasTerminalError,
     ) {
@@ -181,7 +200,7 @@ fun PlayerScreen(
         }
     }
 
-    // Gestion explicita del foco entre video, HUD y selector de fuentes.
+    // Gestión explícita del foco entre vídeo, HUD y selector de fuentes.
     LaunchedEffect(
         hudState.hudVisible,
         hudState.sourcePickerOpen,
@@ -215,6 +234,11 @@ fun PlayerScreen(
         }
     }
 
+    fun minimizeToHomeCleanly() {
+        consumeNextWakeKeyUp = false
+        currentOnMinimizeToHome()
+    }
+
     fun closePlayerCleanly() {
         consumeNextWakeKeyUp = false
         hudState = PlayerHudStateMachine.onStopOrExit(hudState)
@@ -224,14 +248,41 @@ fun PlayerScreen(
     BackHandler {
         val (next, action) = PlayerHudStateMachine.onBackPressed(hudState)
         hudState = next
-        if (action == PlayerBackAction.ExitPlayer) {
-            closePlayerCleanly()
+        when (action) {
+            PlayerBackAction.Consume -> Unit
+            PlayerBackAction.MinimizeToHome -> minimizeToHomeCleanly()
+            PlayerBackAction.ExitPlayer -> closePlayerCleanly()
         }
     }
 
     val fadeDuration = if (reducedMotion) 0 else 180
     val telemetryLine = TelemetryFormat.format(state.telemetry)
     val showRebufferPill = PlayerHudStateMachine.shouldShowRebufferPill(hudState)
+    val canMinimize = PlayerHudStateMachine.canMinimize(hudState)
+    val activeSourceIndex = sources.indexOfFirst { it.id == activeSource.id }.coerceAtLeast(0)
+    val activeHealth = SourceHealthLabel.format(activeSource.health)
+
+    val phasePillLabel = when {
+        state.hasTerminalError || state.phase == PlaybackPhase.Error -> "Sin señal"
+        !state.playWhenReady && state.hasRenderedFirstFrame -> "En pausa"
+        state.phase == PlaybackPhase.Playing && !state.isBuffering -> "En directo"
+        state.hasRenderedFirstFrame && state.isBuffering -> "Cargando señal"
+        else -> "Conectando"
+    }
+    val phaseAccentColor = when {
+        state.hasTerminalError || state.phase == PlaybackPhase.Error -> palette.tierBad
+        !state.playWhenReady && state.hasRenderedFirstFrame -> palette.tierIdle
+        state.phase == PlaybackPhase.Playing && !state.isBuffering -> palette.tierOk
+        else -> palette.tierWarn
+    }
+    val healthDotColor = when (activeHealth.tier) {
+        HealthTier.Ok -> palette.tierOk
+        HealthTier.Warn -> palette.tierWarn
+        HealthTier.Bad -> palette.tierBad
+        HealthTier.Idle -> palette.tierIdle
+    }
+
+    val hudActionPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
 
     Box(
         modifier = Modifier
@@ -277,8 +328,8 @@ fun PlayerScreen(
                             event.key == Key.Menu ||
                             event.key == Key.Info
                         if (isWakeKey) {
-                            // Si la pildora ofrece "Probar siguiente fuente" con el HUD oculto,
-                            // dejar pasar OK/Enter para activar el boton enfocado sin taparlo.
+                            // Si la píldora ofrece "Probar siguiente fuente" con el HUD oculto,
+                            // dejar pasar OK/Enter para activar el botón enfocado sin taparlo.
                             if (!hudState.hudVisible && hudState.showNextSourceAction && hasAlternativeSource && isSelectKey) {
                                 return@onPreviewKeyEvent false
                             }
@@ -296,7 +347,7 @@ fun PlayerScreen(
                 false
             },
     ) {
-        // Pildora discreta de rebuffering (mantiene ultimo fotograma, visible con o sin HUD)
+        // Píldora discreta de rebuffering (mantiene último fotograma, visible con o sin HUD)
         AnimatedVisibility(
             visible = showRebufferPill,
             enter = fadeIn(animationSpec = tween(fadeDuration)),
@@ -307,8 +358,7 @@ fun PlayerScreen(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(TvShape)
-                    .background(palette.surface.copy(alpha = 0.92f))
+                    .background(palette.surface.copy(alpha = 0.90f), TvShape)
                     .border(1.dp, palette.lineStrong, TvShape)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -330,6 +380,8 @@ fun PlayerScreen(
                     TvButton(
                         text = "Probar siguiente fuente",
                         variant = TvButtonVariant.Primary,
+                        contentPadding = hudActionPadding,
+                        focusScale = TvFullWidthFocusScale,
                         onClick = { onTryNextSource() },
                         modifier = Modifier.focusRequester(rebufferNextSourceFocus),
                     )
@@ -337,7 +389,7 @@ fun PlayerScreen(
             }
         }
 
-        // HUD inferior que se oculta solo tras AUTO_HIDE_MS
+        // HUD inferior de consola con esquinas rectas (1.dp) y superficie translúcida
         AnimatedVisibility(
             visible = hudState.hudVisible,
             enter = fadeIn(animationSpec = tween(fadeDuration)),
@@ -345,37 +397,56 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 36.dp, vertical = 28.dp),
+                .padding(horizontal = 36.dp, vertical = 26.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Selector de fuentes desplegable (solo si el usuario lo abre)
+                // Selector rápido de fuentes desplegable (sin clip en el contenedor para no recortar 1.015f)
                 if (hudState.sourcePickerOpen && sources.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(TvShape)
-                            .background(palette.surface.copy(alpha = 0.94f))
+                            .background(palette.surface.copy(alpha = 0.90f), TvShape)
                             .border(1.dp, palette.lineStrong, TvShape)
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Fuentes",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = palette.ink2,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Fuentes",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.ink,
+                            )
+                            Text(
+                                text = "${activeSourceIndex + 1}/${sources.size}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.ink3,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                         LazyRow(
                             modifier = Modifier.weight(1f),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             itemsIndexed(sources, key = { _, s -> s.id }) { index, source ->
                                 val isSelected = source.id == activeSource.id
                                 val health = SourceHealthLabel.format(source.health)
-                                val labelBase = source.label ?: source.quality ?: "Alt"
+                                val labelBase = source.label?.takeIf { it.isNotBlank() }
+                                    ?: source.quality?.takeIf { it.isNotBlank() }
+                                    ?: "Fuente ${index + 1}"
+                                val qualitySuffix = source.quality
+                                    ?.takeIf { it.isNotBlank() && !it.equals(labelBase, ignoreCase = true) }
+                                val chipText = buildString {
+                                    append(labelBase)
+                                    if (qualitySuffix != null) {
+                                        append(" · ")
+                                        append(qualitySuffix)
+                                    }
+                                    append(" · ")
+                                    append(health.label)
+                                }
                                 val chipModifier = if (
                                     isSelected ||
                                     (index == 0 && sources.none { it.id == activeSource.id })
@@ -385,8 +456,9 @@ fun PlayerScreen(
                                     Modifier
                                 }
                                 TvChip(
-                                    text = "$labelBase · ${health.label}",
+                                    text = chipText,
                                     selected = isSelected,
+                                    focusScale = TvFullWidthFocusScale,
                                     onClick = {
                                         if (isSelected && !state.hasTerminalError) {
                                             hudState = PlayerHudStateMachine.onToggleSourcePicker(hudState)
@@ -402,62 +474,153 @@ fun PlayerScreen(
                     }
                 }
 
-                // Barra principal compacta
-                Row(
+                // Consola principal de canal, señal/fuente y controles explícitos
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(TvShape)
-                        .background(palette.surface.copy(alpha = 0.92f))
-                        .border(1.dp, palette.lineStrong, TvShape)
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(palette.surface.copy(alpha = 0.88f), TvShape)
+                        .border(1.dp, palette.lineStrong, TvShape),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.weight(1f),
+                    // Filete superior de estado real de la emisión
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(phaseAccentColor),
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        BootLeagueMark(
-                            palette = palette,
-                            barWidth = 4.dp,
-                            barGap = 2.dp,
-                            shortBarHeight = 10.dp,
-                            tallBarHeight = 18.dp,
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            val sourceLabel = activeSource.label ?: activeSource.quality ?: "Fuente"
-                            val health = SourceHealthLabel.format(activeSource.health)
-                            val dotColor = when (health.tier) {
-                                HealthTier.Ok -> palette.tierOk
-                                HealthTier.Warn -> palette.tierWarn
-                                HealthTier.Bad -> palette.tierBad
-                                HealthTier.Idle -> palette.tierIdle
+                        // Fila superior: identidad del canal + píldora de señal/fuente
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!channel.logoUrl.isNullOrBlank()) {
+                                    ChannelLogo(
+                                        channelName = channel.name,
+                                        logoUrl = channel.logoUrl,
+                                        client = client,
+                                        size = 38.dp,
+                                    )
+                                } else {
+                                    BootLeagueMark(
+                                        palette = palette,
+                                        barWidth = 4.dp,
+                                        barGap = 2.dp,
+                                        shortBarHeight = 10.dp,
+                                        tallBarHeight = 18.dp,
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = channel.name,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(TvShape)
+                                            .background(palette.bg.copy(alpha = 0.72f))
+                                            .border(1.dp, phaseAccentColor.copy(alpha = 0.75f), TvShape)
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(TvShape)
+                                                .background(phaseAccentColor),
+                                        )
+                                        Text(
+                                            text = phasePillLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.ink,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    val groupLabel = channel.group.trim()
+                                    if (groupLabel.isNotEmpty()) {
+                                        Text(
+                                            text = groupLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.ink3,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Píldora de señal y fuente activa (solo datos reales)
+                            val sourceLabel = activeSource.label?.takeIf { it.isNotBlank() }
+                                ?: activeSource.quality?.takeIf { it.isNotBlank() }
+                                ?: "Fuente ${activeSourceIndex + 1}"
+                            val sourceQuality = activeSource.quality
+                                ?.takeIf { it.isNotBlank() && !it.equals(sourceLabel, ignoreCase = true) }
+                            val signalPillParts = buildList {
+                                add(sourceLabel)
+                                if (sourceQuality != null) add(sourceQuality)
+                                add(activeHealth.label)
+                                if (sources.size > 1) add("${activeSourceIndex + 1}/${sources.size}")
                             }
                             Row(
+                                modifier = Modifier
+                                    .padding(start = 12.dp)
+                                    .clip(TvShape)
+                                    .background(palette.bg.copy(alpha = 0.65f))
+                                    .border(1.dp, palette.lineStrong, TvShape)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text(
-                                    text = channel.name,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = palette.ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
                                 Box(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(TvShape)
-                                        .background(dotColor),
+                                        .background(healthDotColor),
                                 )
                                 Text(
-                                    text = sourceLabel,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = signalPillParts.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = palette.ink2,
+                                    maxLines = 1,
                                 )
                             }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(palette.line),
+                        )
+
+                        // Fila inferior: telemetría real + botones de control (sin recorte a 1.015f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             val detailLine = if (telemetryLine.isNotEmpty()) {
                                 "${state.statusMessage} · $telemetryLine"
                             } else {
@@ -469,36 +632,119 @@ fun PlayerScreen(
                                 color = palette.ink2,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 14.dp),
                             )
-                        }
-                    }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 16.dp),
-                    ) {
-                        if (sources.size > 1) {
-                            TvButton(
-                                text = if (hudState.sourcePickerOpen) "Cerrar fuentes" else "Fuentes (${sources.size})",
-                                variant = TvButtonVariant.Secondary,
-                                selected = hudState.sourcePickerOpen,
-                                onClick = {
-                                    hudState = PlayerHudStateMachine.onToggleSourcePicker(hudState)
-                                },
-                                modifier = Modifier.focusRequester(hudPrimaryFocus),
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (canMinimize) {
+                                    val playPauseGetsPrimary = !state.playWhenReady || sources.size <= 1
+                                    TvButton(
+                                        text = if (state.playWhenReady) "Pausar" else "Reanudar",
+                                        variant = if (state.playWhenReady) {
+                                            TvButtonVariant.Secondary
+                                        } else {
+                                            TvButtonVariant.Primary
+                                        },
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = {
+                                            onTogglePlayPause()
+                                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                                        },
+                                        modifier = if (playPauseGetsPrimary) {
+                                            Modifier.focusRequester(hudPrimaryFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    if (sources.size > 1) {
+                                        TvButton(
+                                            text = if (hudState.sourcePickerOpen) {
+                                                "Cerrar fuentes"
+                                            } else {
+                                                "Fuentes (${sources.size})"
+                                            },
+                                            variant = TvButtonVariant.Secondary,
+                                            selected = hudState.sourcePickerOpen,
+                                            contentPadding = hudActionPadding,
+                                            focusScale = TvFullWidthFocusScale,
+                                            onClick = {
+                                                hudState = PlayerHudStateMachine.onToggleSourcePicker(hudState)
+                                            },
+                                            modifier = if (!playPauseGetsPrimary) {
+                                                Modifier.focusRequester(hudPrimaryFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                    }
+                                    TvButton(
+                                        text = "Minimizar",
+                                        variant = TvButtonVariant.Secondary,
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = { minimizeToHomeCleanly() },
+                                    )
+                                    TvButton(
+                                        text = "Detener",
+                                        variant = TvButtonVariant.Secondary,
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = { closePlayerCleanly() },
+                                    )
+                                } else {
+                                    val showRetryNext = hudState.hasTerminalError && hasAlternativeSource
+                                    if (showRetryNext) {
+                                        TvButton(
+                                            text = "Probar siguiente fuente",
+                                            variant = TvButtonVariant.Primary,
+                                            contentPadding = hudActionPadding,
+                                            focusScale = TvFullWidthFocusScale,
+                                            onClick = { onTryNextSource() },
+                                            modifier = Modifier.focusRequester(hudPrimaryFocus),
+                                        )
+                                    }
+                                    if (sources.size > 1) {
+                                        TvButton(
+                                            text = if (hudState.sourcePickerOpen) {
+                                                "Cerrar fuentes"
+                                            } else {
+                                                "Fuentes (${sources.size})"
+                                            },
+                                            variant = TvButtonVariant.Secondary,
+                                            selected = hudState.sourcePickerOpen,
+                                            contentPadding = hudActionPadding,
+                                            focusScale = TvFullWidthFocusScale,
+                                            onClick = {
+                                                hudState = PlayerHudStateMachine.onToggleSourcePicker(hudState)
+                                            },
+                                            modifier = if (!showRetryNext) {
+                                                Modifier.focusRequester(hudPrimaryFocus)
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                    }
+                                    TvButton(
+                                        text = if (hudState.hasTerminalError) "Detener" else "Cancelar",
+                                        variant = TvButtonVariant.Secondary,
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = { closePlayerCleanly() },
+                                        modifier = if (!showRetryNext && sources.size <= 1) {
+                                            Modifier.focusRequester(hudPrimaryFocus)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                }
+                            }
                         }
-                        TvButton(
-                            text = if (hudState.hasRenderedFirstFrame) "Salir" else "Cancelar",
-                            variant = TvButtonVariant.Secondary,
-                            onClick = { closePlayerCleanly() },
-                            modifier = if (sources.size <= 1) {
-                                Modifier.focusRequester(hudPrimaryFocus)
-                            } else {
-                                Modifier
-                            },
-                        )
                     }
                 }
             }

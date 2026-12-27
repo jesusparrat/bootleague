@@ -38,6 +38,7 @@ fun TvChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    focusScale: Float = TvFocusScale,
     onFocusChanged: ((Boolean) -> Unit)? = null,
 ) {
     val palette = BootLeagueThemeTokens.palette
@@ -45,7 +46,7 @@ fun TvChip(
     var focused by remember { mutableStateOf(false) }
 
     val scale by animateFloatAsState(
-        targetValue = if (focused) TvFocusScale else 1f,
+        targetValue = if (focused) focusScale else 1f,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 120),
         label = "tv_chip_scale",
     )

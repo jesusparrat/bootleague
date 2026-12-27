@@ -32,6 +32,17 @@ data class PlaybackUiState(
 ) {
     val isActive: Boolean
         get() = channel != null && source != null && phase != PlaybackPhase.Idle
+
+    /**
+     * Indica si la reproduccion puede mostrarse en el mini-reproductor de Home.
+     * Solo es visible con sesion viva (en directo, cargando o en pausa) y nunca en Idle o Error.
+     */
+    val isMiniPlayerVisible: Boolean
+        get() = channel != null &&
+            source != null &&
+            !hasTerminalError &&
+            phase != PlaybackPhase.Idle &&
+            phase != PlaybackPhase.Error
 }
 
 /**

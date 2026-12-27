@@ -559,6 +559,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _screen.value = AppScreen.Home
     }
 
+    /**
+     * Vuelve a Home manteniendo viva la reproducción activa en [es.bootleague.tv.playback.PlaybackController].
+     */
+    fun minimizePlayer() {
+        _screen.value = AppScreen.Home
+    }
+
+    /**
+     * Reabre el reproductor a pantalla completa desde el chip de mini-reproductor
+     * sin recrear ExoPlayer ni volver a abrir sesión en el gateway.
+     */
+    fun expandMiniPlayer() {
+        _screen.value = AppScreen.Player
+    }
+
     fun catalogChannelCount(): Int = _home.value.catalog?.channels?.size ?: 0
 
     fun catalogSourceCount(): Int = _home.value.catalog?.sources?.size ?: 0

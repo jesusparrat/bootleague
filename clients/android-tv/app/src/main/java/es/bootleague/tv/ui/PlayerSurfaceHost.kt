@@ -43,16 +43,30 @@ fun PlayerSurfaceHost(
             }
         },
         update = { view ->
-            val targetVisibility = if (visible) View.VISIBLE else View.GONE
-            if (view.visibility != targetVisibility) {
-                view.visibility = targetVisibility
-            }
-            if (view.keepScreenOn != visible) {
-                view.keepScreenOn = visible
-            }
-            val targetPlayer = if (visible) exoPlayer else null
-            if (view.player !== targetPlayer) {
-                view.player = targetPlayer
+            if (visible) {
+                // Vincula el motor antes de hacer visible la superficie para evitar
+                // fotogramas vacios al volver desde el mini-reproductor de Home.
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
+                }
+                if (!view.keepScreenOn) {
+                    view.keepScreenOn = true
+                }
+                if (view.visibility != View.VISIBLE) {
+                    view.visibility = View.VISIBLE
+                }
+            } else {
+                // Oculta la SurfaceView con GONE antes de desvincular el motor para
+                // eliminar el destello negro al minimizar hacia Home o entrar en Ajustes.
+                if (view.visibility != View.GONE) {
+                    view.visibility = View.GONE
+                }
+                if (view.keepScreenOn) {
+                    view.keepScreenOn = false
+                }
+                if (view.player != null) {
+                    view.player = null
+                }
             }
         },
         onRelease = { view ->

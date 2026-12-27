@@ -12,10 +12,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import es.bootleague.tv.playback.PlaybackViewModel
+import es.bootleague.tv.ui.HomeMiniPlayerMapper
 import es.bootleague.tv.ui.HomeScreen
 import es.bootleague.tv.ui.PlayerScreen
 import es.bootleague.tv.ui.PlayerSurfaceHost
@@ -59,11 +65,41 @@ class MainActivity : ComponentActivity() {
                 val client = viewModel.clientOrNull()
                 val isConfigured = viewModel.hasSavedConnection()
                 val showPlayerSurface = screen == AppScreen.Player && playbackState.isActive
+                val miniPlayer = HomeMiniPlayerMapper.fromPlaybackState(playbackState)
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(if (screen == AppScreen.Player) Color.Black else palette.bg),
+                        .background(if (screen == AppScreen.Player) Color.Black else palette.bg)
+                        .onPreviewKeyEvent { event ->
+                            if (
+                                screen == AppScreen.Home &&
+                                playbackState.isMiniPlayerVisible &&
+                                event.type == KeyEventType.KeyDown
+                            ) {
+                                when (event.key) {
+                                    Key.MediaPlayPause -> {
+                                        playbackViewModel.togglePlayPause()
+                                        true
+                                    }
+                                    Key.MediaPlay -> {
+                                        playbackViewModel.setPlayWhenReady(true)
+                                        true
+                                    }
+                                    Key.MediaPause -> {
+                                        playbackViewModel.setPlayWhenReady(false)
+                                        true
+                                    }
+                                    Key.MediaStop -> {
+                                        playbackViewModel.stop()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        },
                 ) {
                     when (screen) {
                         AppScreen.Settings -> SettingsScreen(
@@ -121,6 +157,13 @@ class MainActivity : ComponentActivity() {
                             groupCounts = viewModel.groupCounts(),
                             channels = viewModel.channelsForHome(),
                             lastFocusTarget = lastHomeFocusTarget,
+                            miniPlayer = miniPlayer,
+                            onExpandMiniPlayer = {
+                                if (playbackState.isMiniPlayerVisible) {
+                                    viewModel.expandMiniPlayer()
+                                }
+                            },
+                            onStopMiniPlayer = playbackViewModel::stop,
                             onTab = viewModel::selectHomeTab,
                             onGroup = viewModel::selectGroup,
                             onToggleShowFinished = viewModel::toggleShowFinishedEvents,
@@ -167,10 +210,12 @@ class MainActivity : ComponentActivity() {
                         if (client != null && playbackState.isActive) {
                             PlayerScreen(
                                 state = playbackState,
+                                client = client,
                                 onSelectSource = playbackViewModel::selectSource,
                                 onTryNextSource = { playbackViewModel.tryNextAlternativeSource() },
                                 onTogglePlayPause = playbackViewModel::togglePlayPause,
                                 onSetPlayWhenReady = playbackViewModel::setPlayWhenReady,
+                                onMinimizeToHome = viewModel::minimizePlayer,
                                 onStopAndClose = {
                                     playbackViewModel.stop()
                                     viewModel.closePlayer()

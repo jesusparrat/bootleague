@@ -70,14 +70,13 @@ class PlaybackController(
         val source = sources.firstOrNull { it.id == manualSourceId } ?: sources.firstOrNull() ?: return
 
         val current = _uiState.value
-        val sameChannelAndSource = activeChannel?.id == channel.id &&
-            activeSource?.id == source.id &&
+        val sameActiveChannel = activeChannel?.id == channel.id &&
             currentGateway == gateway &&
             manualSourceId == null &&
             !suspendedForBackground &&
             current.phase != PlaybackPhase.Idle &&
             current.phase != PlaybackPhase.Error
-        if (sameChannelAndSource) {
+        if (sameActiveChannel) {
             return
         }
 
