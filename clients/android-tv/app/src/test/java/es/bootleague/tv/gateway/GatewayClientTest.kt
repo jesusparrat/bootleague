@@ -1,10 +1,19 @@
 package es.bootleague.tv.gateway
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -240,5 +249,164 @@ class GatewayClientTest {
         assertTrue(body.contains("\"code\":\"654321\""))
         assertTrue(body.contains("\"name\":\"Google Chromecast\""))
         server.shutdown()
+    }
+
+    @Test
+    fun releaseViewerFireAndForgetEnviaDeleteConBearer() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+        server.start()
+        try {
+            val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-tv")
+            client.releaseViewerFireAndForget("sid-123", "pid-456")
+            val req = server.takeRequest(5, TimeUnit.SECONDS)
+            assertNotNull(req)
+            assertEquals("DELETE", req!!.method)
+            assertEquals("/v1/sessions/sid-123/viewers/pid-456", req.path)
+            assertEquals("Bearer clave-tv", req.getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun openSessionLimpiaEspectadorSiSeCancelaTrasResume() {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "sessionId":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      "playbackId":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "manifestUrl":"/v1/hls/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/index.m3u8"
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
+        server.start()
+        try {
+            val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-race")
+            val resumeArrived = CountDownLatch(1)
+            val queued = LinkedBlockingQueue<Runnable>()
+            val controlledDispatcher = object : CoroutineDispatcher() {
+                override fun dispatch(context: CoroutineContext, block: Runnable) {
+                    queued.add(block)
+                    if (server.requestCount >= 1) {
+                        resumeArrived.countDown()
+                    }
+                }
+            }
+
+            var caught: Throwable? = null
+            var returnedNormally = false
+            val job = CoroutineScope(controlledDispatcher).launch {
+                try {
+                    client.openSession("0123456789abcdef0123456789abcdef01234567")
+                    returnedNormally = true
+                } catch (error: Throwable) {
+                    caught = error
+                }
+            }
+
+            // First dispatch runs the coroutine up to suspendCancellableCoroutine.
+            val initial = queued.poll(5, TimeUnit.SECONDS)
+            assertNotNull(initial)
+            initial!!.run()
+
+            // Wait for OkHttp to receive HTTP 200 and call continuation.resume(parsed).
+            assertTrue("No llego el dispatch tras resume()", resumeArrived.await(5, TimeUnit.SECONDS))
+
+            // Cancel strictly AFTER continuation.resume() and BEFORE resuming the caller.
+            job.cancel()
+            val afterResume = queued.poll(5, TimeUnit.SECONDS)
+            assertNotNull(afterResume)
+            afterResume!!.run()
+
+            // Drain any remaining cancellation dispatches.
+            while (true) {
+                val next = queued.poll(100, TimeUnit.MILLISECONDS) ?: break
+                next.run()
+            }
+
+            assertTrue("No debio devolver sesion tras cancelacion", !returnedNormally)
+            assertTrue("Se esperaba CancellationException", caught is CancellationException)
+
+            val openReq = server.takeRequest(5, TimeUnit.SECONDS)
+            assertNotNull(openReq)
+            assertEquals("POST", openReq!!.method)
+            assertEquals("/v1/sessions", openReq.path)
+
+            val deleteReq = server.takeRequest(5, TimeUnit.SECONDS)
+            assertNotNull("Falto DELETE de limpieza tras cancelacion post-resume", deleteReq)
+            assertEquals("DELETE", deleteReq!!.method)
+            assertEquals(
+                "/v1/sessions/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/viewers/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                deleteReq.path,
+            )
+            assertEquals("Bearer clave-race", deleteReq.getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun openSessionNoEnviaDeleteEnExitoNormal() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "sessionId":"cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+                      "playbackId":"dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                      "manifestUrl":"/v1/hls/cccccccc-cccc-4ccc-8ccc-cccccccccccc/index.m3u8"
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        server.start()
+        try {
+            val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-ok")
+            val session = client.openSession("0123456789abcdef0123456789abcdef01234567")
+            assertEquals("cccccccc-cccc-4ccc-8ccc-cccccccccccc", session.sessionId)
+            val openReq = server.takeRequest(5, TimeUnit.SECONDS)
+            assertNotNull(openReq)
+            assertEquals("POST", openReq!!.method)
+            assertEquals("/v1/sessions", openReq.path)
+
+            val unexpectedDelete = server.takeRequest(300, TimeUnit.MILLISECONDS)
+            assertNull("No se debe enviar DELETE en exito normal", unexpectedDelete)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun openSessionPropagaErrorDeParseoJson() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{no-es-json"""),
+        )
+        server.start()
+        try {
+            val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-bad")
+            try {
+                client.openSession("0123456789abcdef0123456789abcdef01234567")
+                fail("Se esperaba GatewayException")
+            } catch (caught: GatewayException) {
+                assertTrue(caught.message!!.contains("inesperada"))
+            }
+            val unexpectedDelete = server.takeRequest(200, TimeUnit.MILLISECONDS)
+            assertEquals("POST", unexpectedDelete?.method)
+            assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
+        } finally {
+            server.shutdown()
+        }
     }
 }

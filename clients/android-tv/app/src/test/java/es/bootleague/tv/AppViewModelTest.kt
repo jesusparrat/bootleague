@@ -305,34 +305,47 @@ class AppViewModelTest {
     }
 
     @Test
-    fun pickNextAlternativeSource_evitaPingPongCuandoFuentesYaFallaron() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val vm = AppViewModel(app)
-        val ch = es.bootleague.tv.domain.Channel(id = "ch-1", name = "Canal 1", group = "Deportes")
-        val s1 = es.bootleague.tv.domain.Source(
-            id = "s-1",
-            channelId = "ch-1",
-            acestreamId = "0123456789abcdef0123456789abcdef01234567",
-            priority = 1,
-        )
-        val s2 = es.bootleague.tv.domain.Source(
-            id = "s-2",
-            channelId = "ch-1",
-            acestreamId = "abcdef0123456789abcdef0123456789abcdef01",
-            priority = 2,
-        )
-        val activeOnS1 = ActivePlayback(channel = ch, source = s1, sources = listOf(s1, s2))
-        val activeOnS2 = ActivePlayback(channel = ch, source = s2, sources = listOf(s1, s2))
+    fun unlinkDeviceYSaveConnection_invocanOnConnectionInvalidatedAntesDeCambiarCliente() {
+        val mainScheduler = TestCoroutineScheduler()
+        val ioScheduler = TestCoroutineScheduler()
+        val mainDispatcher = StandardTestDispatcher(mainScheduler)
+        val ioDispatcher = StandardTestDispatcher(ioScheduler)
+        Dispatchers.setMain(mainDispatcher)
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            vm.ioDispatcher = ioDispatcher
 
-        vm.playerRound.reset(manual = false)
-        vm.markAttempt(s1.id)
-        vm.playerRound.failedSourceIds.add(s1.id)
-        assertEquals(s2.id, vm.pickNextAlternativeSource(activeOnS1)?.id)
+            var invalidations = 0
+            var clientWasPresentDuringUnlink = false
+            vm.onConnectionInvalidated = {
+                invalidations += 1
+                clientWasPresentDuringUnlink = vm.hasSavedConnection()
+            }
 
-        // Tras fallar s2 también, no debe volver a s1 (sin ping-pong).
-        vm.markAttempt(s2.id)
-        vm.playerRound.failedSourceIds.add(s2.id)
-        assertNull(vm.pickNextAlternativeSource(activeOnS2))
+            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+            vm.updateGatewayUrl("http://127.0.0.1:8080")
+            vm.updateToken("token-uno")
+            vm.saveConnection()
+            mainScheduler.advanceUntilIdle()
+            ioScheduler.advanceUntilIdle()
+            mainScheduler.advanceUntilIdle()
+
+            assertEquals(1, invalidations)
+            assertTrue(vm.hasSavedConnection())
+
+            vm.unlinkDevice()
+            assertEquals(2, invalidations)
+            assertTrue(
+                "onConnectionInvalidated debe ejecutarse antes de borrar la conexion guardada",
+                clientWasPresentDuringUnlink,
+            )
+            assertFalse(vm.hasSavedConnection())
+            assertEquals(AppScreen.Settings, vm.screen.value)
+        } finally {
+            Dispatchers.resetMain()
+            Dispatchers.setMain(UnconfinedTestDispatcher())
+        }
     }
 
     @Test

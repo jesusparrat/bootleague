@@ -10,7 +10,6 @@ import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.ChannelOrdering
 import es.bootleague.tv.domain.EventMatching
-import es.bootleague.tv.domain.FailoverCoordinator
 import es.bootleague.tv.domain.ServiceDayGroup
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.domain.SourceOrdering
@@ -71,12 +70,6 @@ enum class HomeTab {
     Channels,
     Agenda,
 }
-
-data class ActivePlayback(
-    val channel: Channel,
-    val source: Source,
-    val sources: List<Source>,
-)
 
 sealed interface HomeFocusTarget {
     data class ChannelCard(val channelId: String) : HomeFocusTarget
@@ -156,14 +149,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
     val home: StateFlow<HomeUi> = _home.asStateFlow()
 
-    private val _playback = MutableStateFlow<ActivePlayback?>(null)
-    val playback: StateFlow<ActivePlayback?> = _playback.asStateFlow()
-
     private val _lastHomeFocusTarget = MutableStateFlow<HomeFocusTarget?>(null)
     val lastHomeFocusTarget: StateFlow<HomeFocusTarget?> = _lastHomeFocusTarget.asStateFlow()
 
     private var client: GatewayClient? = null
     private var lastHomeReloadAtMs: Long = 0L
+
+    /**
+     * Hook registrado por [MainActivity] para detener [es.bootleague.tv.playback.PlaybackViewModel]
+     * y liberar cualquier sesion remota antes de borrar o sustituir [GatewayClient].
+     */
+    var onConnectionInvalidated: (() -> Unit)? = null
 
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
@@ -203,21 +199,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updatePlayback(active: ActivePlayback) {
-        _playback.value = active
-    }
-
     fun hasSavedConnection(): Boolean = prefs.isConfigured()
 
     fun unlinkDevice() {
+        onConnectionInvalidated?.invoke()
         prefs.clear()
         client = null
         lastHomeReloadAtMs = 0L
         ChannelLogoCache.clear()
-        _playback.value = null
         _lastHomeFocusTarget.value = null
         _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
-        _playerRound = PlaybackRound()
         _connection.value = ConnectionUi(
             gatewayUrl = "",
             token = "",
@@ -417,6 +408,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
         val saved = validated.getOrThrow()
+        onConnectionInvalidated?.invoke()
         prefs.save(saved.gatewayUrl, saved.token)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
@@ -446,6 +438,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val saved = validated.getOrThrow()
+        onConnectionInvalidated?.invoke()
         prefs.save(saved.gatewayUrl, saved.token)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
@@ -544,34 +537,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playChannel(channel: Channel, manualSourceId: String? = null, manual: Boolean = false) {
+    fun openPlayerForChannel(channel: Channel): List<Source>? {
         _lastHomeFocusTarget.value = HomeFocusTarget.ChannelCard(channel.id)
-        startChannelPlayback(channel, manualSourceId, manual)
+        return resolvePlayableSourcesAndOpenPlayer(channel)
     }
 
-    fun playEventChannel(event: AgendaEvent, channel: Channel) {
+    fun openPlayerForEventChannel(event: AgendaEvent, channel: Channel): List<Source>? {
         _lastHomeFocusTarget.value = HomeFocusTarget.AgendaEventChannel(event.id, channel.id)
-        startChannelPlayback(channel)
+        return resolvePlayableSourcesAndOpenPlayer(channel)
     }
 
-    private fun startChannelPlayback(
-        channel: Channel,
-        manualSourceId: String? = null,
-        manual: Boolean = false,
-    ) {
-        val catalog = _home.value.catalog ?: return
+    private fun resolvePlayableSourcesAndOpenPlayer(channel: Channel): List<Source>? {
+        val catalog = _home.value.catalog ?: return null
         val sources = SourceOrdering.sourcesForChannel(catalog.sources, channel.id)
-        val source = sources.firstOrNull { it.id == manualSourceId } ?: sources.firstOrNull() ?: return
-        _playback.value = ActivePlayback(channel, source, sources)
+        if (sources.isEmpty()) return null
         _screen.value = AppScreen.Player
-        _playerRound = PlaybackRound()
-        _playerRound.reset(manual)
+        return sources
     }
 
     fun closePlayer() {
-        _playback.value = null
         _screen.value = AppScreen.Home
-        _playerRound = PlaybackRound()
     }
 
     fun catalogChannelCount(): Int = _home.value.catalog?.channels?.size ?: 0
@@ -651,105 +636,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun releaseViewerBestEffort(sessionId: String, playbackId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val gateway = client ?: ConnectionInput.buildClientIfValid(
-                prefs.readGatewayUrl(),
-                prefs.readToken(),
-                sharedHttpClient,
-            )
-            runSuspendCatchingSuspend {
-                gateway?.releaseViewer(sessionId, playbackId)
-            }
-        }
-    }
-
-    fun reportSourceHealthBestEffort(sourceId: String, ok: Boolean) {
-        val round = _playerRound
-        if (round.healthReportedForAttempt) return
-        round.healthReportedForAttempt = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val gateway = client ?: ConnectionInput.buildClientIfValid(
-                prefs.readGatewayUrl(),
-                prefs.readToken(),
-                sharedHttpClient,
-            )
-            runSuspendCatchingSuspend {
-                gateway?.reportSourceHealth(sourceId, ok)
-            }
-        }
-    }
-
-    fun reportSourceHealthFailureBestEffort(sourceId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val gateway = client ?: ConnectionInput.buildClientIfValid(
-                prefs.readGatewayUrl(),
-                prefs.readToken(),
-                sharedHttpClient,
-            )
-            runSuspendCatchingSuspend {
-                gateway?.reportSourceHealth(sourceId, false)
-            }
-        }
-    }
-
     data class ChannelRow(
         val channel: Channel,
         val primary: Source,
         val sources: List<Source>,
     )
-
-    // Estado de failover compartido con la pantalla de reproductor.
-    var playerRound: PlaybackRound
-        get() = _playerRound
-        set(value) { _playerRound = value }
-
-    private var _playerRound = PlaybackRound()
-
-    data class PlaybackRound(
-        val attemptedSourceIds: MutableSet<String> = mutableSetOf(),
-        val failedSourceIds: MutableSet<String> = mutableSetOf(),
-        var manualSourcePick: Boolean = false,
-        var healthReportedForAttempt: Boolean = false,
-        var failoverInFlight: Boolean = false,
-    ) {
-        fun reset(manual: Boolean) {
-            attemptedSourceIds.clear()
-            failedSourceIds.clear()
-            manualSourcePick = manual
-            healthReportedForAttempt = false
-            failoverInFlight = false
-        }
-    }
-
-    fun pickFailover(active: ActivePlayback): Source? {
-        return FailoverCoordinator.pickFailoverSource(
-            FailoverCoordinator.Context(
-                sources = active.sources,
-                attemptedSourceIds = _playerRound.attemptedSourceIds,
-                failedSourceIds = _playerRound.failedSourceIds,
-                manualSourcePick = _playerRound.manualSourcePick,
-            ),
-        )
-    }
-
-    /**
-     * Elige la siguiente fuente disponible para "Probar siguiente fuente" durante un corte.
-     * Prioriza la lógica de failover sin imponer selección manual y descarta fuentes ya falladas.
-     */
-    fun pickNextAlternativeSource(active: ActivePlayback): Source? {
-        if (active.sources.size <= 1) return null
-        pickFailover(active)?.let { return it }
-        val ordered = SourceOrdering.sortSourcesForPlayback(active.sources, _playerRound.failedSourceIds)
-        return ordered.firstOrNull {
-            it.id != active.source.id && !_playerRound.failedSourceIds.contains(it.id)
-        }
-    }
-
-    fun markAttempt(sourceId: String) {
-        _playerRound.attemptedSourceIds.add(sourceId)
-        _playerRound.healthReportedForAttempt = false
-    }
 
     companion object {
         private const val HOME_STALE_RELOAD_MS = 30_000L

@@ -23,6 +23,7 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -56,7 +57,16 @@ class GatewayClient(
 
     suspend fun openSession(aceId: String): SessionResponse {
         val payload = json.encodeToString(OpenSessionRequest.serializer(), OpenSessionRequest(aceId))
-        return post("/v1/sessions", payload, SessionResponse.serializer())
+        val request = authorizedRequest("/v1/sessions")
+            .post(payload.toRequestBody(JSON))
+            .build()
+        return executeCancellableParsed(
+            request = request,
+            parse = { text -> decode(text, SessionResponse.serializer()) },
+            onCancelledSuccess = { session ->
+                releaseViewerFireAndForget(session.sessionId, session.playbackId)
+            },
+        )
     }
 
     suspend fun sessionStat(sessionId: String): SessionStatResponse =
@@ -64,6 +74,20 @@ class GatewayClient(
 
     suspend fun releaseViewer(sessionId: String, playbackId: String) {
         delete("/v1/sessions/$sessionId/viewers/$playbackId")
+    }
+
+    fun releaseViewerFireAndForget(sessionId: String, playbackId: String) {
+        val request = authorizedRequest("/v1/sessions/$sessionId/viewers/$playbackId")
+            .delete()
+            .build()
+        http.newCall(request).enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) = Unit
+                override fun onResponse(call: Call, response: Response) {
+                    response.close()
+                }
+            },
+        )
     }
 
     suspend fun reportSourceHealth(sourceId: String, ok: Boolean) {
@@ -162,9 +186,26 @@ class GatewayClient(
             .header("Accept", "application/json")
     }
 
-    private suspend fun executeCancellable(request: Request): String =
+    private suspend fun executeCancellable(
+        request: Request,
+    ): String = executeCancellableParsed(
+        request = request,
+        parse = { it },
+    )
+
+    private suspend fun <T> executeCancellableParsed(
+        request: Request,
+        parse: (String) -> T,
+        onCancelledSuccess: ((T) -> Unit)? = null,
+    ): T =
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
+            val cleanupInvoked = AtomicBoolean(false)
+            fun invokeCleanupOnce(value: T) {
+                if (onCancelledSuccess != null && cleanupInvoked.compareAndSet(false, true)) {
+                    onCancelledSuccess(value)
+                }
+            }
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -186,8 +227,21 @@ class GatewayClient(
                                 continuation.resumeWithException(GatewayException(message, it.code))
                                 return
                             }
-                            if (continuation.isCancelled) return
-                            continuation.resume(text)
+                            val parsed = try {
+                                parse(text)
+                            } catch (error: Exception) {
+                                if (!continuation.isCancelled) {
+                                    continuation.resumeWithException(error)
+                                }
+                                return
+                            }
+                            if (continuation.isCancelled) {
+                                invokeCleanupOnce(parsed)
+                                return
+                            }
+                            continuation.resume(parsed) { _, _, _ ->
+                                invokeCleanupOnce(parsed)
+                            }
                         }
                     }
                 },

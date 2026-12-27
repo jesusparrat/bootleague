@@ -7,12 +7,18 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.tv.material3.ExperimentalTvMaterial3Api
+import es.bootleague.tv.playback.PlaybackViewModel
 import es.bootleague.tv.ui.HomeScreen
 import es.bootleague.tv.ui.PlayerScreen
+import es.bootleague.tv.ui.PlayerSurfaceHost
 import es.bootleague.tv.ui.SettingsScreen
 import es.bootleague.tv.ui.theme.BootLeagueTheme
 import es.bootleague.tv.update.OpenUnknownSourcesResult
@@ -21,28 +27,43 @@ import es.bootleague.tv.update.UpdateViewModel
 
 class MainActivity : ComponentActivity() {
     private val viewModel: AppViewModel by viewModels()
+    private val playbackViewModel: PlaybackViewModel by viewModels()
     private val updateViewModel: UpdateViewModel by viewModels()
 
     @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        viewModel.onConnectionInvalidated = playbackViewModel::stop
+
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> playbackViewModel.onHostStop(isChangingConfigurations)
+                    Lifecycle.Event.ON_START -> playbackViewModel.onHostStart()
+                    else -> Unit
+                }
+            },
+        )
+
         setContent {
             val palette by viewModel.palette.collectAsState()
             BootLeagueTheme(palette = palette) {
                 val screen by viewModel.screen.collectAsState()
                 val connection by viewModel.connection.collectAsState()
                 val home by viewModel.home.collectAsState()
-                val playback by viewModel.playback.collectAsState()
+                val playbackState by playbackViewModel.uiState.collectAsState()
                 val lastHomeFocusTarget by viewModel.lastHomeFocusTarget.collectAsState()
                 val updateState by updateViewModel.state.collectAsState()
                 val updateDownloadInProgress by updateViewModel.downloadInProgress.collectAsState()
                 val client = viewModel.clientOrNull()
                 val isConfigured = viewModel.hasSavedConnection()
+                val showPlayerSurface = screen == AppScreen.Player && playbackState.isActive
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(palette.bg),
+                        .background(if (screen == AppScreen.Player) Color.Black else palette.bg),
                 ) {
                     when (screen) {
                         AppScreen.Settings -> SettingsScreen(
@@ -106,25 +127,63 @@ class MainActivity : ComponentActivity() {
                             onToggleFavorite = viewModel::toggleFavoriteChannel,
                             onToggleEditingFavorites = viewModel::toggleEditingFavorites,
                             onExitEditingFavorites = { viewModel.setEditingFavorites(false) },
-                            onPlayChannel = { viewModel.playChannel(it) },
-                            onPlayEventChannel = viewModel::playEventChannel,
+                            onPlayChannel = { channel ->
+                                val activeClient = viewModel.clientOrNull()
+                                if (activeClient != null) {
+                                    val sources = viewModel.openPlayerForChannel(channel)
+                                    if (sources != null) {
+                                        playbackViewModel.playChannel(activeClient, channel, sources)
+                                    }
+                                } else {
+                                    viewModel.openSettings()
+                                }
+                            },
+                            onPlayEventChannel = { event, channel ->
+                                val activeClient = viewModel.clientOrNull()
+                                if (activeClient != null) {
+                                    val sources = viewModel.openPlayerForEventChannel(event, channel)
+                                    if (sources != null) {
+                                        playbackViewModel.playChannel(activeClient, channel, sources)
+                                    }
+                                } else {
+                                    viewModel.openSettings()
+                                }
+                            },
                             onOpenSettings = viewModel::openSettings,
                             matchedChannels = viewModel::matchedChannels,
                             onReload = viewModel::reloadHome,
                             onResumeRefresh = viewModel::reloadHomeIfStale,
                         )
-                        AppScreen.Player -> {
-                            val active = playback
-                            if (client != null && active != null) {
-                                PlayerScreen(
-                                    client = client,
-                                    appViewModel = viewModel,
-                                    active = active,
-                                    onClose = viewModel::closePlayer,
-                                    onSourceChanged = viewModel::updatePlayback,
-                                )
-                            } else {
-                                viewModel.openSettings()
+                        AppScreen.Player -> Unit
+                    }
+
+                    PlayerSurfaceHost(
+                        exoPlayer = playbackViewModel.exoPlayer,
+                        visible = showPlayerSurface,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    if (screen == AppScreen.Player) {
+                        if (client != null && playbackState.isActive) {
+                            PlayerScreen(
+                                state = playbackState,
+                                onSelectSource = playbackViewModel::selectSource,
+                                onTryNextSource = { playbackViewModel.tryNextAlternativeSource() },
+                                onTogglePlayPause = playbackViewModel::togglePlayPause,
+                                onSetPlayWhenReady = playbackViewModel::setPlayWhenReady,
+                                onStopAndClose = {
+                                    playbackViewModel.stop()
+                                    viewModel.closePlayer()
+                                },
+                            )
+                        } else {
+                            LaunchedEffect(client, playbackState.isActive) {
+                                if (client == null) {
+                                    playbackViewModel.stop()
+                                    viewModel.openSettings()
+                                } else {
+                                    viewModel.closePlayer()
+                                }
                             }
                         }
                     }
