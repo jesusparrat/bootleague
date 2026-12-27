@@ -224,11 +224,21 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     return Boolean(doc.fullscreenElement ?? doc.webkitFullscreenElement);
   }
 
+  /**
+   * Precedencia explícita entre señales WebKit: cualquier señal de salida
+   * (`webkitFullscreenEnded`, `webkitPresentationMode === "inline"` o
+   * `webkitDisplayingFullscreen === false`) prevalece sobre un valor rezagado
+   * de la otra propiedad (`"fullscreen"` o `true`).
+   */
   function isVideoFullscreen(): boolean {
-    if (webkitFullscreenEnded || video.webkitPresentationMode === "inline") {
+    if (
+      webkitFullscreenEnded
+      || video.webkitPresentationMode === "inline"
+      || video.webkitDisplayingFullscreen === false
+    ) {
       return false;
     }
-    return Boolean(video.webkitDisplayingFullscreen) || video.webkitPresentationMode === "fullscreen";
+    return video.webkitDisplayingFullscreen === true || video.webkitPresentationMode === "fullscreen";
   }
 
   function isActive(): boolean {

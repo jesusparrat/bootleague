@@ -322,6 +322,61 @@ describe("adaptador de fullscreen PC + iOS", () => {
       assert.equal(video.playCalls, 1);
       adapter.destroy();
     }
+
+    // Caso 4 (señales contradictorias): webkitDisplayingFullscreen = false prevalece sobre webkitPresentationMode = "fullscreen".
+    {
+      const doc = makeFakeDoc();
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        postExitResumeDelayMs: 0,
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.emit("webkitbeginfullscreen");
+
+      // WebKit ya bajó webkitDisplayingFullscreen a false aunque webkitPresentationMode siga rezagado en "fullscreen".
+      video.webkitDisplayingFullscreen = false;
+      video.paused = true;
+      video.emit("pause");
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+
+      assert.equal(adapter.isActive(), false);
+      assert.equal(video.playCalls, 1);
+      adapter.destroy();
+    }
+
+    // Caso 5 (señales contradictorias): webkitPresentationMode = "inline" prevalece sobre webkitDisplayingFullscreen = true.
+    {
+      const doc = makeFakeDoc();
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        postExitResumeDelayMs: 0,
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.emit("webkitbeginfullscreen");
+
+      // WebKit ya pasó webkitPresentationMode a "inline" aunque webkitDisplayingFullscreen siga rezagado en true.
+      video.webkitPresentationMode = "inline";
+      video.paused = true;
+      video.emit("pause");
+      video.emit("webkitendfullscreen");
+
+      assert.equal(adapter.isActive(), false);
+      assert.equal(video.playCalls, 1);
+      adapter.destroy();
+    }
   });
 
   it("destroy() mientras requestFullscreen() sigue pendiente no ejecuta fallback ni muta estado", async () => {

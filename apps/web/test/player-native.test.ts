@@ -290,4 +290,77 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       restore();
     }
   });
+
+  it("pausa manual nativa rápida en fullscreen iOS sincroniza Player.syncFromVideo() sin forzar play()", async () => {
+    const restore = installNativeEnv();
+    const video = new FakeVideo() as FakeVideo & {
+      webkitDisplayingFullscreen?: boolean;
+      webkitPresentationMode?: string;
+      webkitEnterFullscreen?: () => void;
+    };
+    video.webkitDisplayingFullscreen = false;
+    video.webkitPresentationMode = "inline";
+    video.webkitEnterFullscreen = () => {
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+    };
+
+    const doc = {
+      fullscreenElement: null,
+      webkitFullscreenElement: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    };
+
+    let playerRef: ReturnType<typeof createPlayer> | null = null;
+    const fullscreen = createFullscreenAdapter({
+      container: {},
+      video: video as unknown as FullscreenVideoLike,
+      doc,
+      postExitResumeDelayMs: 0,
+      onPlaybackSync: () => playerRef?.syncFromVideo(),
+      onExit: () => playerRef?.syncFromVideo(),
+      onResumeBlocked: (message) => playerRef?.syncFromVideo(message),
+    });
+
+    const api = {
+      open: async () => ({
+        sessionId: "77777777-7777-4777-8777-777777777777",
+        playbackId: "88888888-8888-4888-8888-888888888888",
+        manifestUrl: "/v1/hls/77777777-7777-4777-8777-777777777777/index.m3u8",
+      }),
+      release: async () => ({ ok: true }),
+      sessionStat: async () => ({ available: false, stat: null }),
+    } as unknown as Api;
+
+    const player = createPlayer(video as unknown as HTMLVideoElement, api, "tok", () => undefined, {
+      onManualPause: () => fullscreen.markManualPause(),
+      onSourceSwitch: () => fullscreen.cancelPendingResume(),
+    });
+    playerRef = player;
+
+    try {
+      await player.play("e".repeat(40), "Canal iPhone");
+      video.emit("playing");
+      assert.equal(player.getSnapshot().phase, "playing");
+
+      await fullscreen.enter();
+      const playsBeforePause = video.playCalls;
+
+      // Pausa nativa dentro de fullscreen seguida de salida inmediata.
+      video.paused = true;
+      video.emit("pause");
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+
+      assert.equal(video.playCalls, playsBeforePause);
+      assert.equal(player.getSnapshot().phase, "paused");
+      assert.match(player.getSnapshot().message, /pausado/i);
+    } finally {
+      fullscreen.destroy();
+      await player.destroy();
+      restore();
+    }
+  });
 });
