@@ -1680,6 +1680,82 @@ textarea {
   gap: 6px;
 }
 
+.catalog-check-block {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.catalog-check-summary {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.catalog-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+
+.catalog-check-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.catalog-check-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.catalog-check-name {
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.catalog-check-meta {
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.catalog-check-badge {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.catalog-check-badge-ok {
+  color: var(--tier-ok);
+  border-color: currentColor;
+}
+
+.catalog-check-badge-timeout {
+  color: var(--tier-warn);
+  border-color: currentColor;
+}
+
+.catalog-check-badge-unreachable {
+  color: var(--tier-bad);
+  border-color: currentColor;
+}
+
+.catalog-check-badge-unsupported {
+  color: var(--tier-idle);
+}
+
 .manage-channels-list {
   list-style: none;
   margin: 0;

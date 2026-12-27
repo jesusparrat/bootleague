@@ -1,4 +1,4 @@
-import type { AgendaEvent, Catalog, Channel, Quality, Source, Sport } from "./types.ts";
+import type { AgendaEvent, Catalog, Channel, Quality, Source, SourceKind, Sport } from "./types.ts";
 
 export type ApiErrorResponse = {
   error: string;
@@ -217,4 +217,47 @@ export type ImportEventsResponse = {
 
 export type DeleteEventResponse = {
   catalog: Catalog;
+};
+
+export type CatalogCheckStatus = "ok" | "unreachable" | "timeout" | "unsupported";
+
+export type CatalogCheckRequest = {
+  channelIds?: string[];
+};
+
+export type CatalogCheckSourceResult = {
+  sourceId: string;
+  channelId: string;
+  kind: SourceKind;
+  status: CatalogCheckStatus;
+  latencyMs: number;
+  httpStatus: number | null;
+  reason: string | null;
+};
+
+export type CatalogCheckChannelResult = {
+  channelId: string;
+  name: string;
+  status: CatalogCheckStatus;
+  sources: CatalogCheckSourceResult[];
+};
+
+export type CatalogCheckSummary = {
+  totalChannels: number;
+  checkedChannels: number;
+  skippedChannels: number;
+  totalSources: number;
+  checkedSources: number;
+  skippedSources: number;
+  ok: number;
+  unreachable: number;
+  timeout: number;
+  unsupported: number;
+};
+
+export type CatalogCheckResponse = {
+  checkedAt: string;
+  durationMs: number;
+  channels: CatalogCheckChannelResult[];
+  summary: CatalogCheckSummary;
 };
