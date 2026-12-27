@@ -139,7 +139,7 @@ class PlayerHudStateMachineTest {
     }
 
     @Test
-    fun backStateMachineClosesSourcePickerThenHudThenExits() {
+    fun backStateMachineClosesSourcePickerThenHudThenMinimizesWhenPlayingWithAudio() {
         val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
         val pickerOpen = PlayerHudStateMachine.onToggleSourcePicker(playing)
 
@@ -153,6 +153,99 @@ class PlayerHudStateMachineTest {
         assertFalse(afterSecondBack.hudVisible)
 
         val (_, thirdAction) = PlayerHudStateMachine.onBackPressed(afterSecondBack)
-        assertEquals(PlayerBackAction.ExitPlayer, thirdAction)
+        assertEquals(PlayerBackAction.MinimizeToHome, thirdAction)
+    }
+
+    @Test
+    fun backWhenPausedStopsAndExitsSoNoSilentStreamRemainsActive() {
+        val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
+        val paused = PlayerHudStateMachine.onPlayWhenReadyChanged(playing, playWhenReady = false)
+
+        // En pausa el HUD permanece visible para mostrar "Reanudar" y "Detener"
+        assertFalse(PlayerHudStateMachine.shouldAutoHide(paused))
+        assertTrue(PlayerHudStateMachine.onAutoHideTimeout(paused).hudVisible)
+
+        // Primer Atrás oculta el HUD; segundo Atrás detiene y sale (nunca minimiza en silencio)
+        val (hudHidden, firstAction) = PlayerHudStateMachine.onBackPressed(paused)
+        assertEquals(PlayerBackAction.Consume, firstAction)
+        assertFalse(hudHidden.hudVisible)
+
+        val (_, secondAction) = PlayerHudStateMachine.onBackPressed(hudHidden)
+        assertEquals(PlayerBackAction.ExitPlayer, secondAction)
+    }
+
+    @Test
+    fun terminalErrorCannotMinimizeAndExitsImmediatelyOnBack() {
+        val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
+        val errored = PlayerHudStateMachine.onTerminalError(playing)
+
+        assertFalse(PlayerHudStateMachine.canMinimize(errored))
+        assertFalse(PlayerHudStateMachine.shouldAutoHide(errored))
+        assertFalse(PlayerHudStateMachine.shouldShowRebufferPill(errored))
+
+        val (_, action) = PlayerHudStateMachine.onBackPressed(errored)
+        assertEquals(PlayerBackAction.ExitPlayer, action)
+    }
+
+    @Test
+    fun fromPlaybackStateRestoresFirstFrameAndRebufferingWhenExpandingFromMiniPlayer() {
+        val livePlayback = PlaybackUiState(
+            phase = PlaybackPhase.Playing,
+            hasRenderedFirstFrame = true,
+            isBuffering = false,
+            isPlaying = true,
+            playWhenReady = true,
+            hasTerminalError = false,
+        )
+        val fromLive = PlayerHudStateMachine.fromPlaybackState(livePlayback, nowMs = 5_000L)
+        assertTrue(fromLive.hasRenderedFirstFrame)
+        assertTrue(fromLive.hudVisible)
+        assertTrue(PlayerHudStateMachine.canMinimize(fromLive))
+        assertTrue(PlayerHudStateMachine.shouldAutoHide(fromLive))
+        assertNull(fromLive.rebufferStartedAtMs)
+        assertFalse(PlayerHudStateMachine.onAutoHideTimeout(fromLive).hudVisible)
+
+        val rebufferingPlayback = PlaybackUiState(
+            phase = PlaybackPhase.Buffering,
+            hasRenderedFirstFrame = true,
+            isBuffering = true,
+            isPlaying = false,
+            playWhenReady = true,
+            hasTerminalError = false,
+        )
+        val fromRebuffer = PlayerHudStateMachine.fromPlaybackState(rebufferingPlayback, nowMs = 8_000L)
+        assertTrue(fromRebuffer.hasRenderedFirstFrame)
+        assertTrue(fromRebuffer.isBuffering)
+        assertEquals(8_000L, fromRebuffer.rebufferStartedAtMs)
+        assertTrue(PlayerHudStateMachine.shouldShowRebufferPill(fromRebuffer))
+        val stalled = PlayerHudStateMachine.onRebufferElapsed(
+            fromRebuffer,
+            nowMs = 8_000L + PlayerHudStateMachine.NEXT_SOURCE_AFTER_MS,
+            hasAlternativeSource = true,
+        )
+        assertTrue(stalled.showNextSourceAction)
+
+        val pausedPlayback = PlaybackUiState(
+            phase = PlaybackPhase.Paused,
+            hasRenderedFirstFrame = true,
+            isBuffering = false,
+            isPlaying = false,
+            playWhenReady = false,
+            hasTerminalError = false,
+        )
+        val fromPaused = PlayerHudStateMachine.fromPlaybackState(pausedPlayback, nowMs = 9_000L)
+        assertFalse(fromPaused.playWhenReady)
+        assertFalse(PlayerHudStateMachine.shouldAutoHide(fromPaused))
+    }
+
+    @Test
+    fun resumingFromPauseReenablesAutoHide() {
+        val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
+        val paused = PlayerHudStateMachine.onPlayWhenReadyChanged(playing, playWhenReady = false)
+        assertFalse(PlayerHudStateMachine.shouldAutoHide(paused))
+
+        val resumed = PlayerHudStateMachine.onPlayWhenReadyChanged(paused, playWhenReady = true)
+        assertTrue(PlayerHudStateMachine.shouldAutoHide(resumed))
+        assertFalse(PlayerHudStateMachine.onAutoHideTimeout(resumed).hudVisible)
     }
 }

@@ -857,4 +857,58 @@ class PlaybackControllerTest {
         mainScope.cancel()
         cleanupScope.cancel()
     }
+
+    @Test
+    fun playSameActiveChannelAfterFailover_reusesActiveSessionWithoutReopening() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val mainScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val cleanupScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val engine = FakePlaybackEngine()
+        val gateway = FakePlaybackGateway()
+        val controller = PlaybackController(
+            engine = engine,
+            mainScope = mainScope,
+            ioDispatcher = dispatcher,
+            cleanupScope = cleanupScope,
+            cleanupDispatcher = dispatcher,
+        )
+
+        val ch = testChannel("a", "DAZN LaLiga")
+        val s1 = aceSource("s1", "a", "ace-1", priority = 1)
+        val s2 = aceSource("s2", "a", "ace-2", priority = 2)
+
+        controller.playChannel(gateway, ch, listOf(s1, s2))
+        runCurrent()
+        engine.emitError(EngineErrorKind.Fatal, generation = 1L)
+        runCurrent()
+        engine.emitFirstFrame(2L)
+        assertEquals("s2", controller.uiState.value.source?.id)
+        assertEquals(PlaybackPhase.Playing, controller.uiState.value.phase)
+
+        val opensBeforeReturn = gateway.openedAceIds.size
+        val preparesBeforeReturn = engine.preparedCalls.size
+        val stopsBeforeReturn = engine.stopAndClearCount
+        val releasesBeforeReturn = gateway.releasedViewers.size
+
+        // Al volver desde Home pulsando el mismo canal, no debe reabrir s1 ni recrear la sesion.
+        controller.playChannel(gateway, ch, listOf(s1, s2))
+        runCurrent()
+
+        assertEquals("s2", controller.uiState.value.source?.id)
+        assertEquals(2L, controller.uiState.value.generation)
+        assertEquals(opensBeforeReturn, gateway.openedAceIds.size)
+        assertEquals(preparesBeforeReturn, engine.preparedCalls.size)
+        assertEquals(stopsBeforeReturn, engine.stopAndClearCount)
+        assertEquals(releasesBeforeReturn, gateway.releasedViewers.size)
+
+        // Detener desde el mini-reproductor libera s2 exactamente una vez.
+        controller.stop()
+        controller.stop()
+        runCurrent()
+        assertFalse(controller.uiState.value.isMiniPlayerVisible)
+        assertEquals(listOf("sid-ace-1" to "pid-ace-1", "sid-ace-2" to "pid-ace-2"), gateway.releasedViewers)
+
+        mainScope.cancel()
+        cleanupScope.cancel()
+    }
 }
