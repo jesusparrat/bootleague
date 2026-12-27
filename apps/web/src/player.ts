@@ -68,6 +68,7 @@ export type PlayerFailure = {
 export type PlayerCallbacks = {
   onFatal?: (failure: PlayerFailure) => void;
   onManualPause?: () => void;
+  onSourceSwitch?: () => void;
   loadHls?: () => Promise<{ default: typeof HlsJs }>;
 };
 
@@ -739,6 +740,7 @@ export function createPlayer(
     async destroy() {
       generation += 1;
       activeVideoGeneration = null;
+      callbacks.onSourceSwitch?.();
       clearMediaSessionHandlers(instanceOwner);
       snapshotListeners.clear();
       document.removeEventListener("visibilitychange", onVisibility);
@@ -761,6 +763,7 @@ export function createPlayer(
       hlsRecovery = createHlsRecoveryCounters();
       peersTracker.reset();
       lastStatError = undefined;
+      callbacks.onSourceSwitch?.();
       await releaseCurrent(true);
       if (mine !== generation) return;
       currentTitle = title;

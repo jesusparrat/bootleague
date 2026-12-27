@@ -65,4 +65,37 @@ class BootLeaguePaletteTest {
             assertTrue("${p.id}: primary/surface = $focusOnSurface < 3.0", focusOnSurface >= 3.0)
         }
     }
+
+    @Test
+    fun focusedSurfacesAndFilledFocusRingsMeetWcagAaInAllSixPalettes() {
+        BootLeaguePalettes.All.forEach { p ->
+            val focusedCardSurface = ContrastMath.compositeOver(p.ink.copy(alpha = 0.07f), p.surface)
+            val focusedControlSurface = ContrastMath.compositeOver(p.ink.copy(alpha = 0.08f), p.surface)
+
+            val inkOnFocusedCard = ContrastMath.contrastRatio(p.ink, focusedCardSurface)
+            val ink2OnFocusedCard = ContrastMath.contrastRatio(p.ink2, focusedCardSurface)
+            val primaryBorderOnFocusedCard = ContrastMath.contrastRatio(p.primary, focusedCardSurface)
+
+            val inkOnFocusedControl = ContrastMath.contrastRatio(p.ink, focusedControlSurface)
+            val primaryBorderOnFocusedControl = ContrastMath.contrastRatio(p.primary, focusedControlSurface)
+
+            // Anillo exterior de controles rellenos (palette.ink) separado por TvFocusOffset sobre bg/surface.
+            val filledRingOnBg = ContrastMath.contrastRatio(p.ink, p.bg)
+            val filledRingOnSurface = ContrastMath.contrastRatio(p.ink, p.surface)
+
+            assertTrue("${p.id}: ink/focusedCard = $inkOnFocusedCard < 4.5", inkOnFocusedCard >= 4.5)
+            assertTrue("${p.id}: ink2/focusedCard = $ink2OnFocusedCard < 4.5", ink2OnFocusedCard >= 4.5)
+            assertTrue(
+                "${p.id}: primary/focusedCard = $primaryBorderOnFocusedCard < 3.0",
+                primaryBorderOnFocusedCard >= 3.0,
+            )
+            assertTrue("${p.id}: ink/focusedControl = $inkOnFocusedControl < 4.5", inkOnFocusedControl >= 4.5)
+            assertTrue(
+                "${p.id}: primary/focusedControl = $primaryBorderOnFocusedControl < 3.0",
+                primaryBorderOnFocusedControl >= 3.0,
+            )
+            assertTrue("${p.id}: filledRing(ink)/bg = $filledRingOnBg < 3.0", filledRingOnBg >= 3.0)
+            assertTrue("${p.id}: filledRing(ink)/surface = $filledRingOnSurface < 3.0", filledRingOnSurface >= 3.0)
+        }
+    }
 }

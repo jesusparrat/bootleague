@@ -645,7 +645,11 @@ const fullscreen = createFullscreenAdapter({
       restoreAfterFullscreenExit({
         stage: dom.stage,
         frame: dom.stageFrame,
+        video: dom.video,
         focusTarget: dom.fullscreenButton,
+        activeElement: document.activeElement,
+        docBody: document.body,
+        docElement: document.documentElement,
         dialogOpen: anyDialogOpen(),
       });
     };
@@ -1016,6 +1020,7 @@ async function enter(token: string): Promise<EnterOutcome> {
   state.player = createPlayer(dom.video, state.api, token, onPlayerState, {
     onFatal: (failure) => void handlePlaybackFailure(state, ui, failure),
     onManualPause: () => fullscreen.markManualPause(),
+    onSourceSwitch: () => fullscreen.cancelPendingResume(),
   });
   unsubscribePlayerSnapshot = state.player.subscribe((snapshot) => {
     playerControls.update(snapshot);
