@@ -66,42 +66,17 @@ class ExoPlaybackEngine(
 
     private var listener: PlaybackEngineListener? = null
 
-    private val media3Listener = object : Player.Listener {
-        override fun onRenderedFirstFrame() {
-            val gen = currentMediaGeneration() ?: return
-            listener?.onRenderedFirstFrame(gen)
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            val gen = currentMediaGeneration() ?: return
-            listener?.onPlaybackStateChanged(gen, mapState(playbackState))
-        }
-
-        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            val gen = currentMediaGeneration() ?: return
-            listener?.onPlayWhenReadyChanged(gen, playWhenReady)
-        }
-
-        override fun onPlayerError(error: PlaybackException) {
-            val gen = currentMediaGeneration() ?: return
-            val kind = if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-                EngineErrorKind.BehindLiveWindow
-            } else {
-                EngineErrorKind.Fatal
-            }
-            listener?.onPlayerError(gen, kind, error.message)
-        }
-    }
-
-    init {
-        player.addListener(media3Listener)
-    }
+    private val listenerController = GenerationScopedPlayerListener(
+        addListener = { player.addListener(it) },
+        removeListener = { player.removeListener(it) },
+        delegate = { listener },
+    )
 
     override val playWhenReady: Boolean
         get() = player.playWhenReady
 
     override val playbackState: EnginePlaybackState
-        get() = mapState(player.playbackState)
+        get() = mapMedia3State(player.playbackState)
 
     override fun setListener(listener: PlaybackEngineListener?) {
         this.listener = listener
@@ -126,6 +101,7 @@ class ExoPlaybackEngine(
         val mediaSource = HlsMediaSource.Factory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(BootLeagueLoadErrorHandlingPolicy())
             .createMediaSource(mediaItem)
+        listenerController.attach(generation)
         player.setMediaSource(mediaSource)
         player.prepare()
         player.playWhenReady = true
@@ -142,6 +118,7 @@ class ExoPlaybackEngine(
     }
 
     override fun stopAndClear() {
+        listenerController.detach()
         player.playWhenReady = false
         player.stop()
         player.clearMediaItems()
@@ -149,22 +126,8 @@ class ExoPlaybackEngine(
 
     override fun release() {
         listener = null
-        player.removeListener(media3Listener)
         stopAndClear()
         player.release()
-    }
-
-    private fun currentMediaGeneration(): Long? {
-        return player.currentMediaItem?.localConfiguration?.tag as? Long
-    }
-
-    private fun mapState(state: Int): EnginePlaybackState {
-        return when (state) {
-            Player.STATE_BUFFERING -> EnginePlaybackState.Buffering
-            Player.STATE_READY -> EnginePlaybackState.Ready
-            Player.STATE_ENDED -> EnginePlaybackState.Ended
-            else -> EnginePlaybackState.Idle
-        }
     }
 
     companion object {
@@ -177,6 +140,78 @@ class ExoPlaybackEngine(
                 .setAudioAttributes(audioAttributes, true)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
+        }
+    }
+}
+
+internal fun mapMedia3State(state: Int): EnginePlaybackState {
+    return when (state) {
+        Player.STATE_BUFFERING -> EnginePlaybackState.Buffering
+        Player.STATE_READY -> EnginePlaybackState.Ready
+        Player.STATE_ENDED -> EnginePlaybackState.Ended
+        else -> EnginePlaybackState.Idle
+    }
+}
+
+/**
+ * Coordina listeners de Media3 [Player.Listener] acotados a una generacion concreta.
+ * Cada [attach] retira el listener previo de forma sincrona, actualiza [activeGeneration]
+ * y crea un listener nuevo que captura `listenerGeneration`. Asi cualquier evento
+ * retrasado de una preparacion o parada anterior se descarta aunque Media3 ya tenga
+ * otro [MediaItem] cargado.
+ */
+internal class GenerationScopedPlayerListener(
+    private val addListener: (Player.Listener) -> Unit,
+    private val removeListener: (Player.Listener) -> Unit,
+    private val delegate: () -> PlaybackEngineListener?,
+) {
+    var activeGeneration: Long = 0L
+        private set
+
+    var activeListener: Player.Listener? = null
+        private set
+
+    fun attach(generation: Long): Player.Listener {
+        detach()
+        activeGeneration = generation
+        val listenerGeneration = generation
+        val created = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (listenerGeneration != activeGeneration) return
+                delegate()?.onRenderedFirstFrame(listenerGeneration)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (listenerGeneration != activeGeneration) return
+                delegate()?.onPlaybackStateChanged(listenerGeneration, mapMedia3State(playbackState))
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (listenerGeneration != activeGeneration) return
+                delegate()?.onPlayWhenReadyChanged(listenerGeneration, playWhenReady)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (listenerGeneration != activeGeneration) return
+                val kind = if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    EngineErrorKind.BehindLiveWindow
+                } else {
+                    EngineErrorKind.Fatal
+                }
+                delegate()?.onPlayerError(listenerGeneration, kind, error.message)
+            }
+        }
+        activeListener = created
+        addListener(created)
+        return created
+    }
+
+    fun detach() {
+        val previous = activeListener
+        activeListener = null
+        activeGeneration += 1L
+        if (previous != null) {
+            removeListener(previous)
         }
     }
 }

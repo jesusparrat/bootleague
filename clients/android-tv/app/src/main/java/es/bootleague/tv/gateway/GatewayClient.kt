@@ -23,6 +23,7 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -59,16 +60,13 @@ class GatewayClient(
         val request = authorizedRequest("/v1/sessions")
             .post(payload.toRequestBody(JSON))
             .build()
-        val text = executeCancellable(
+        return executeCancellableParsed(
             request = request,
-            onCancelledSuccess = { lateBody ->
-                runCatching { decode(lateBody, SessionResponse.serializer()) }
-                    .onSuccess { session ->
-                        releaseViewerFireAndForget(session.sessionId, session.playbackId)
-                    }
+            parse = { text -> decode(text, SessionResponse.serializer()) },
+            onCancelledSuccess = { session ->
+                releaseViewerFireAndForget(session.sessionId, session.playbackId)
             },
         )
-        return decode(text, SessionResponse.serializer())
     }
 
     suspend fun sessionStat(sessionId: String): SessionStatResponse =
@@ -190,10 +188,24 @@ class GatewayClient(
 
     private suspend fun executeCancellable(
         request: Request,
-        onCancelledSuccess: ((String) -> Unit)? = null,
-    ): String =
+    ): String = executeCancellableParsed(
+        request = request,
+        parse = { it },
+    )
+
+    private suspend fun <T> executeCancellableParsed(
+        request: Request,
+        parse: (String) -> T,
+        onCancelledSuccess: ((T) -> Unit)? = null,
+    ): T =
         suspendCancellableCoroutine { continuation ->
             val call = http.newCall(request)
+            val cleanupInvoked = AtomicBoolean(false)
+            fun invokeCleanupOnce(value: T) {
+                if (onCancelledSuccess != null && cleanupInvoked.compareAndSet(false, true)) {
+                    onCancelledSuccess(value)
+                }
+            }
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
@@ -215,11 +227,21 @@ class GatewayClient(
                                 continuation.resumeWithException(GatewayException(message, it.code))
                                 return
                             }
-                            if (continuation.isCancelled) {
-                                onCancelledSuccess?.invoke(text)
+                            val parsed = try {
+                                parse(text)
+                            } catch (error: Exception) {
+                                if (!continuation.isCancelled) {
+                                    continuation.resumeWithException(error)
+                                }
                                 return
                             }
-                            continuation.resume(text)
+                            if (continuation.isCancelled) {
+                                invokeCleanupOnce(parsed)
+                                return
+                            }
+                            continuation.resume(parsed) { _, _, _ ->
+                                invokeCleanupOnce(parsed)
+                            }
                         }
                     }
                 },
