@@ -30,6 +30,7 @@ import {
   type AuthContext,
   type AuthStore,
 } from "./authStore.ts";
+import { createCatalogChecker, type CatalogChecker, type CatalogCheckerOptions } from "./catalogCheck.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
 import {
@@ -55,6 +56,7 @@ import { createPairingManager, type PairingManager, type PairingOptions } from "
 import {
   filterEvents,
   parseAddSource,
+  parseCatalogCheckRequest,
   parseDevicePatch,
   parseEventInput,
   parseImportEvents,
@@ -87,6 +89,8 @@ export type AppDeps = {
   m3uSourcesStore?: M3uSourcesStore;
   m3uSourcesManager?: M3uSourcesManager;
   m3uSourceFetcher?: M3uSourceFetcher;
+  catalogChecker?: CatalogChecker;
+  catalogCheckerOptions?: Omit<CatalogCheckerOptions, "readCatalog" | "clock" | "engineProbe">;
 };
 
 export type AppServer = Server & {
@@ -146,6 +150,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const sessionOpenHits = new Map<string, number[]>();
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
+  const catalogChecker = deps.catalogChecker ?? createCatalogChecker({
+    readCatalog: () => health.readCatalog(),
+    clock: config.clock,
+    engineProbe: () => engineStatus(),
+    ...deps.catalogCheckerOptions,
+  });
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((error: unknown) => {
@@ -433,6 +443,14 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (req.method === "GET" && url.pathname === "/v1/catalog") {
       sendJson(res, 200, await health.readCatalog());
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/catalog/check") {
+      if (!requireAdmin(ctx, res)) return true;
+      const body = await readJson(req);
+      const input = parseCatalogCheckRequest(body);
+      const result = await catalogChecker.check(input);
+      sendJson(res, 200, result);
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/channels") {

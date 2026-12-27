@@ -14,6 +14,7 @@ import { dom } from "./dom.ts";
 import { startEngineBadgeRefresh } from "./engine-badge.ts";
 import { bindFocusNavigation } from "./focus-nav.ts";
 import { createLogoLoader, type LogoLoader } from "./logo-loader.ts";
+import { initCatalogCheckPanel } from "./catalog-check-panel.ts";
 import { initM3uSourcesPanel, parseGroupFilterInput } from "./m3u-sources-panel.ts";
 import {
   handlePlaybackFailure,
@@ -152,6 +153,14 @@ const m3uSourcesPanel = initM3uSourcesPanel({
     ui.renderStage();
     agenda.render();
   },
+});
+
+const catalogCheckPanel = initCatalogCheckPanel({
+  button: dom.catalogCheckButton,
+  statusEl: dom.catalogCheckStatus,
+  summaryEl: dom.catalogCheckSummary,
+  listEl: dom.catalogCheckList,
+  getApi: () => state.api,
 });
 
 const listActions = {
@@ -302,6 +311,7 @@ function signOutWithMessage(message?: string) {
   disposeLogoLoader();
   destroyDevicesPanel();
   m3uSourcesPanel.clear();
+  catalogCheckPanel.clear();
   clearToken();
   clearLastChannelFromSession({ local: localStorage, session: sessionStorage });
   catalogLoadedOnce = false;

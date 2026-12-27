@@ -354,6 +354,14 @@
           <h3 id="manage-channels-title">Gestionar canales</h3>
           <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
           <ul id="manage-channels-list" class="manage-channels-list"></ul>
+          <div class="catalog-check-block">
+            <h4 id="catalog-check-title">Disponibilidad del catálogo</h4>
+            <p class="form-note">Comprueba tus canales y fuentes cargadas sin abrir sesiones de reproducción.</p>
+            <button type="button" id="catalog-check-run" class="btn-outline">Comprobar disponibilidad del catálogo</button>
+            <p id="catalog-check-status" class="form-note" role="status" aria-live="polite"></p>
+            <p id="catalog-check-summary" class="catalog-check-summary" hidden></p>
+            <ul id="catalog-check-list" class="catalog-check-list" aria-labelledby="catalog-check-title"></ul>
+          </div>
         </section>
 
         <section class="diagnostics-section" aria-labelledby="diagnostics-title">

@@ -2,6 +2,8 @@ import type {
   AddChannelSourceRequest,
   AddChannelSourceResponse,
   Catalog,
+  CatalogCheckRequest,
+  CatalogCheckResponse,
   CreateChannelResponse,
   CreateEventRequest,
   CreateEventResponse,
@@ -150,6 +152,11 @@ export function createApi(token: string) {
   return {
     me: () => send<MeResponse>("/v1/me"),
     catalog: () => send<Catalog>("/v1/catalog"),
+    checkCatalog: (input: CatalogCheckRequest = {}) =>
+      send<CatalogCheckResponse>("/v1/catalog/check", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
     addChannel: (input: { name: string; group: string; acestreamId: string; quality: string }) =>
       send<CreateChannelResponse>("/v1/channels", { method: "POST", body: JSON.stringify(input) }),
     updateChannel: (channelId: string, input: UpdateChannelRequest) =>
