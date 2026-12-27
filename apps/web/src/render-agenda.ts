@@ -44,12 +44,38 @@ export function initAgenda(
   const getNow = options.now ?? (() => Date.now());
   const tickIntervalMs = options.tickIntervalMs ?? AGENDA_CLOCK_REFRESH_MS;
   let clockTimer: ReturnType<typeof setInterval> | null = null;
+  let lastVisibleSignature: string | null = null;
+
+  function computeVisibleSignature(
+    visibleEvents: readonly AgendaEvent[],
+    nowMs: number,
+    showFinished: boolean,
+  ): string {
+    const items = visibleEvents
+      .map((event) => `${event.id}:${agendaEventTemporalStatus(event, nowMs)}`)
+      .join(",");
+    return `${showFinished ? "1" : "0"}|${items}`;
+  }
 
   function stopClockTicker(): void {
     if (clockTimer !== null) {
       clearInterval(clockTimer);
       clockTimer = null;
     }
+  }
+
+  function handleClockTick(): void {
+    if (state.activeDeskTab !== "agenda") {
+      stopClockTicker();
+      return;
+    }
+    const nowMs = getNow();
+    const visibleEvents = filterVisibleAgendaEvents(state.agendaEvents, nowMs, state.agendaShowFinished);
+    const nextSignature = computeVisibleSignature(visibleEvents, nowMs, state.agendaShowFinished);
+    if (lastVisibleSignature !== null && nextSignature === lastVisibleSignature) {
+      return;
+    }
+    render();
   }
 
   function setVisible(visible: boolean): void {
@@ -59,14 +85,8 @@ export function initAgenda(
     }
     if (clockTimer !== null) return;
     // Refresco local del reloj cada 60 s mientras la pestaña Agenda está visible,
-    // sin volver a pedir el catálogo ni los eventos al gateway.
-    clockTimer = setInterval(() => {
-      if (state.activeDeskTab !== "agenda") {
-        stopClockTicker();
-        return;
-      }
-      render();
-    }, tickIntervalMs);
+    // sin volver a pedir el catálogo ni los eventos al gateway ni repintar si nada cambió.
+    clockTimer = setInterval(handleClockTick, tickIntervalMs);
   }
 
   async function refresh(): Promise<void> {
@@ -89,11 +109,17 @@ export function initAgenda(
     }
   }
 
-  function renderEventRow(event: AgendaEvent, manage: boolean, nowMs: number): HTMLLIElement {
+  function renderEventRow(
+    event: AgendaEvent,
+    manage: boolean,
+    nowMs: number,
+    openMoreEventIds: ReadonlySet<string>,
+  ): HTMLLIElement {
     const status = agendaEventTemporalStatus(event, nowMs);
     const row = document.createElement("li");
     row.className = status === "finished" ? "agenda-item is-finished" : "agenda-item";
     row.dataset.status = status;
+    row.dataset.eventId = event.id;
 
     const meta = document.createElement("p");
     meta.className = "agenda-meta";
@@ -142,6 +168,7 @@ export function initAgenda(
         const playBtn = document.createElement("button");
         playBtn.type = "button";
         playBtn.className = "btn-solid agenda-play";
+        playBtn.dataset.agendaFocusKey = `play:${event.id}:${primaryMatch.channel.id}`;
         playBtn.textContent = `Ver en ${primaryMatch.channel.name}`;
         playBtn.addEventListener("click", () => {
           actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
@@ -152,6 +179,7 @@ export function initAgenda(
         const altBtn = document.createElement("button");
         altBtn.type = "button";
         altBtn.className = "btn-outline agenda-play-alt";
+        altBtn.dataset.agendaFocusKey = `alt:${event.id}:${altMatch.channel.id}`;
         altBtn.textContent = altMatch.channel.name;
         altBtn.setAttribute("aria-label", `Alternativa: ver en ${altMatch.channel.name}`);
         altBtn.addEventListener("click", () => {
@@ -162,7 +190,12 @@ export function initAgenda(
       if (restMatches.length > 0) {
         const more = document.createElement("details");
         more.className = "agenda-more-sources";
+        more.dataset.eventId = event.id;
+        if (openMoreEventIds.has(event.id)) {
+          more.open = true;
+        }
         const summary = document.createElement("summary");
+        summary.dataset.agendaFocusKey = `more-summary:${event.id}`;
         summary.textContent = `Más canales (${restMatches.length})`;
         more.append(summary);
         const moreList = document.createElement("div");
@@ -171,6 +204,7 @@ export function initAgenda(
           const extraBtn = document.createElement("button");
           extraBtn.type = "button";
           extraBtn.className = "btn-outline agenda-play-alt";
+          extraBtn.dataset.agendaFocusKey = `more:${event.id}:${item.channel.id}`;
           extraBtn.textContent = item.channel.name;
           extraBtn.addEventListener("click", () => {
             actions.onPlayChannel(item.channel.id, item.primary.id);
@@ -191,6 +225,7 @@ export function initAgenda(
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
       deleteBtn.className = "btn-outline agenda-delete";
+      deleteBtn.dataset.agendaFocusKey = `delete:${event.id}`;
       deleteBtn.textContent = "Borrar";
       deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
       deleteBtn.addEventListener("click", () => {
@@ -213,6 +248,19 @@ export function initAgenda(
   function render(): void {
     const nowMs = getNow();
     const visibleEvents = filterVisibleAgendaEvents(state.agendaEvents, nowMs, state.agendaShowFinished);
+    lastVisibleSignature = computeVisibleSignature(visibleEvents, nowMs, state.agendaShowFinished);
+
+    // Captura desplegables abiertos y foco activo antes de reconstruir la lista.
+    const openMoreEventIds = new Set<string>();
+    for (const details of dom.agendaList.querySelectorAll<HTMLDetailsElement>("details.agenda-more-sources")) {
+      if (details.open && details.dataset.eventId) {
+        openMoreEventIds.add(details.dataset.eventId);
+      }
+    }
+    const activeEl = document.activeElement;
+    const focusedKey = activeEl instanceof HTMLElement && dom.agendaList.contains(activeEl)
+      ? activeEl.dataset.agendaFocusKey ?? null
+      : null;
 
     dom.agendaFilterSport.value = state.agendaSport;
     dom.agendaFilterFrom.value = state.agendaFrom;
@@ -247,7 +295,7 @@ export function initAgenda(
       dom.agendaList.append(dayHeading);
 
       for (const event of group.daytime) {
-        dom.agendaList.append(renderEventRow(event, manage, nowMs));
+        dom.agendaList.append(renderEventRow(event, manage, nowMs, openMoreEventIds));
       }
 
       if (group.madrugada.length > 0) {
@@ -257,13 +305,19 @@ export function initAgenda(
         dom.agendaList.append(madrugadaHeading);
 
         for (const event of group.madrugada) {
-          dom.agendaList.append(renderEventRow(event, manage, nowMs));
+          dom.agendaList.append(renderEventRow(event, manage, nowMs, openMoreEventIds));
         }
       }
 
       for (const event of group.untimed) {
-        dom.agendaList.append(renderEventRow(event, manage, nowMs));
+        dom.agendaList.append(renderEventRow(event, manage, nowMs, openMoreEventIds));
       }
+    }
+
+    if (focusedKey) {
+      const target = Array.from(dom.agendaList.querySelectorAll<HTMLElement>("[data-agenda-focus-key]"))
+        .find((el) => el.dataset.agendaFocusKey === focusedKey);
+      target?.focus();
     }
   }
 

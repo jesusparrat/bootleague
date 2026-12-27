@@ -192,4 +192,101 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     agenda.setVisible(false);
     agenda.dispose();
   });
+
+  it("un tick sin cambios no repinta el DOM y conserva foco y <details> abierto; si caduca un evento, actualiza y restaura ambos", async () => {
+    let clockMs = Date.parse("2026-11-10T14:28:00.000Z"); // 15:28 Madrid
+    const state = createAppState();
+    state.activeDeskTab = "agenda";
+    state.sessionRole = "lector";
+
+    const channels = [
+      { id: "c1", name: "Canal Uno", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
+      { id: "c2", name: "Canal Dos", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
+      { id: "c3", name: "Canal Tres", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
+    ];
+    const sources = channels.map((ch) => ({
+      id: `src-${ch.id}`,
+      channelId: ch.id,
+      acestreamId: `sintetico-${ch.id}`,
+      quality: "FHD" as const,
+      label: null,
+      priority: 0,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    }));
+    const expiringEvent: AgendaEvent = {
+      ...makeEvent("11111111-1111-4111-8111-111111111111", "Partido 13:00", "2026-11-10T12:00:00.000Z", true),
+      broadcasters: ["DAZN"],
+    };
+    const survivingEvent: AgendaEvent = {
+      ...makeEvent("22222222-2222-4222-8222-222222222222", "Partido 16:00", "2026-11-10T15:00:00.000Z", true),
+      broadcasters: ["DAZN"],
+    };
+
+    state.catalog = { version: 1, channels, sources, events: [expiringEvent, survivingEvent] };
+    state.agendaEvents = [expiringEvent, survivingEvent];
+
+    let apiCalls = 0;
+    state.api = {
+      listEvents: async () => {
+        apiCalls += 1;
+        return { events: state.agendaEvents };
+      },
+      catalog: async () => {
+        apiCalls += 1;
+        return state.catalog;
+      },
+    } as unknown as Api;
+
+    const agenda = initAgenda(
+      state,
+      { onPlayChannel() {}, onCatalogUpdated() {} },
+      { now: () => clockMs, tickIntervalMs: 20 },
+    );
+
+    agenda.render();
+    const survivingRowBefore = dom.agendaList.querySelector<HTMLLIElement>(`li[data-event-id="${survivingEvent.id}"]`);
+    assert.ok(survivingRowBefore);
+    const playBtnBefore = survivingRowBefore.querySelector<HTMLButtonElement>(".agenda-play");
+    const detailsBefore = survivingRowBefore.querySelector<HTMLDetailsElement>("details.agenda-more-sources");
+    assert.ok(playBtnBefore);
+    assert.ok(detailsBefore);
+
+    detailsBefore.open = true;
+    playBtnBefore.focus();
+    assert.equal(document.activeElement, playBtnBefore);
+    assert.equal(detailsBefore.open, true);
+
+    // Tick sin cambios de firma (15:29 Madrid: 13:00 sigue live y 16:00 sigue upcoming): NO repinta el DOM.
+    agenda.setVisible(true);
+    clockMs = Date.parse("2026-11-10T14:29:00.000Z");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    assert.equal(dom.agendaList.querySelectorAll(".agenda-item").length, 2);
+    assert.equal(
+      dom.agendaList.querySelector(`li[data-event-id="${survivingEvent.id}"]`),
+      survivingRowBefore,
+      "Un tick sin cambios no debe destruir ni reconstruir el DOM",
+    );
+    assert.equal(document.activeElement, playBtnBefore);
+    assert.equal(detailsBefore.open, true);
+    assert.equal(apiCalls, 0);
+
+    // Tick donde caduca el partido de las 13:00 (15:30 Madrid): sí actualiza la lista y conserva foco y <details>.
+    clockMs = Date.parse("2026-11-10T14:30:00.000Z");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    assert.equal(dom.agendaList.querySelectorAll(".agenda-item").length, 1);
+    const survivingRowAfter = dom.agendaList.querySelector<HTMLLIElement>(`li[data-event-id="${survivingEvent.id}"]`);
+    assert.ok(survivingRowAfter);
+    const playBtnAfter = survivingRowAfter.querySelector<HTMLButtonElement>(".agenda-play");
+    const detailsAfter = survivingRowAfter.querySelector<HTMLDetailsElement>("details.agenda-more-sources");
+    assert.ok(playBtnAfter);
+    assert.ok(detailsAfter);
+    assert.equal(detailsAfter.open, true);
+    assert.equal(document.activeElement, playBtnAfter);
+    assert.equal(apiCalls, 0);
+
+    agenda.setVisible(false);
+    agenda.dispose();
+  });
 });

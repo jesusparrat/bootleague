@@ -26,21 +26,23 @@ object ChannelOrdering {
         val favB = favoriteIds.contains(b.id)
         if (favA != favB) return if (favA) -1 else 1
 
-        val orderA = a.order
-        val orderB = b.order
-        if (orderA != null && orderB != null) {
-            if (orderA != orderB) return orderA.compareTo(orderB)
-        } else if (orderA != null) {
-            return -1
-        } else if (orderB != null) {
-            return 1
-        }
+        val orderDiff = compareOrder(a.order, b.order)
+        if (orderDiff != 0) return orderDiff
 
         if (indexA != null && indexB != null && indexA != indexB) {
             return indexA.compareTo(indexB)
         }
 
         return collator.compare(a.name, b.name)
+    }
+
+    fun compareOrder(orderA: Long?, orderB: Long?): Int {
+        return when {
+            orderA != null && orderB != null -> orderA.compareTo(orderB)
+            orderA != null -> -1
+            orderB != null -> 1
+            else -> 0
+        }
     }
 
     fun sortChannelsForDisplay(

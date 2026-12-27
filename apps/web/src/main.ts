@@ -196,8 +196,8 @@ function setDeskTab(tab: DeskTab) {
     agenda.setVisible(false);
     ui.renderList();
   } else {
-    agenda.setVisible(true);
     agenda.render();
+    agenda.setVisible(true);
     void agenda.refresh();
   }
   syncAgendaTab();
@@ -986,6 +986,7 @@ async function enter(token: string): Promise<EnterOutcome> {
 }
 
 function showGate() {
+  agenda.setVisible(false);
   destroyDevicesPanel();
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");

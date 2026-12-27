@@ -340,9 +340,9 @@ class AppViewModelTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         val chZ = es.bootleague.tv.domain.Channel(id = "ch-z", name = "Zeta", group = "Deportes")
-        val chOrd2 = es.bootleague.tv.domain.Channel(id = "ch-ord2", name = "Canal 2", group = "Deportes", order = 2)
+        val chOrd2 = es.bootleague.tv.domain.Channel(id = "ch-ord2", name = "Canal 2", group = "Deportes", order = 2L)
         val chA = es.bootleague.tv.domain.Channel(id = "ch-a", name = "Alfa", group = "Deportes")
-        val chOrd1 = es.bootleague.tv.domain.Channel(id = "ch-ord1", name = "Canal 1", group = "Deportes", order = 1)
+        val chOrd1 = es.bootleague.tv.domain.Channel(id = "ch-ord1", name = "Canal 1", group = "Deportes", order = 1L)
         val sources = listOf(chZ, chOrd2, chA, chOrd1).map { ch ->
             es.bootleague.tv.domain.Source(
                 id = "src-${ch.id}",

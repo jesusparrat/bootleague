@@ -4,10 +4,11 @@ import type {
   UpdateChannelRequest,
   UpdateSourceRequest,
 } from "./api.ts";
-import { CatalogError } from "./catalog.ts";
+import { CatalogError, isValidCalendarDate } from "./catalog.ts";
 import { suggestGroup } from "./group.ts";
 import { normalizeAceId } from "./ids.ts";
 import { parseM3u } from "./m3u.ts";
+import { parseIsoTimestampMs } from "./playback.ts";
 import { channelKey } from "./text.ts";
 import {
   QUALITIES,
@@ -382,10 +383,10 @@ function buildEvent(input: EventInput): AgendaEvent {
   const timeKnown = input.timeKnown === true;
   const startsAt = typeof input.startsAt === "string" ? input.startsAt.trim() : "";
   if (timeKnown) {
-    if (!startsAt || Number.isNaN(new Date(startsAt).getTime())) {
+    if (parseIsoTimestampMs(startsAt) === null) {
       throw new CatalogError("startsAt tiene que ser un instante UTC.");
     }
-  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(startsAt)) {
+  } else if (!isValidCalendarDate(startsAt)) {
     throw new CatalogError("Sin hora, startsAt es una fecha YYYY-MM-DD.");
   }
   const confidence = input.confidence ?? "confirmed";
