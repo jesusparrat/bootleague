@@ -378,7 +378,7 @@ async function clearHlsAuth(baseUrl, token, timeoutMs, fetchImpl = fetch) {
   }
 }
 
-/** Comprueba mediante GET /v1/stats que la sesión liberada no mantiene espectadores residuales. */
+/** Comprueba mediante GET /v1/stats que la sesión liberada no mantiene espectadores residuales (fail-closed). */
 export async function checkResidualSession(
   { baseUrl, token, sessionId, timeoutMs },
   fetchImpl = fetch,
@@ -394,24 +394,26 @@ export async function checkResidualSession(
       fetchImpl,
     );
     if (!res.ok) {
-      return { status: "unavailable", residualViewers: null, ok: true };
+      return { status: "unavailable", residualViewers: null, ok: false };
     }
     const body = await res.json().catch(() => null);
     const list = Array.isArray(body?.sessions) ? body.sessions : null;
     if (!list) {
-      return { status: "unavailable", residualViewers: null, ok: true };
+      return { status: "invalid_stats", residualViewers: null, ok: false };
     }
     const match = list.find((item) => item?.sessionId === sessionId);
     if (!match) {
       return { status: "absent", residualViewers: 0, ok: true };
     }
-    const viewers = typeof match.viewers === "number" ? match.viewers : 0;
-    if (viewers > 0) {
-      return { status: "residual_viewers", residualViewers: viewers, ok: false };
+    if (typeof match.viewers !== "number" || !Number.isFinite(match.viewers) || match.viewers < 0) {
+      return { status: "invalid_stats", residualViewers: null, ok: false };
+    }
+    if (match.viewers > 0) {
+      return { status: "residual_viewers", residualViewers: match.viewers, ok: false };
     }
     return { status: "grace_0_viewers", residualViewers: 0, ok: true };
   } catch {
-    return { status: "unavailable", residualViewers: null, ok: true };
+    return { status: "unavailable", residualViewers: null, ok: false };
   }
 }
 
@@ -719,7 +721,9 @@ async function runSingleTarget({ args, channel, source, cycle }) {
         if (row.phase === "ok") row.phase = "cleanup";
         row.reason = residual.status === "residual_session"
           ? "sesión residual tras parada forzada"
-          : `espectadores residuales: ${residual.residualViewers}`;
+          : residual.status === "residual_viewers"
+            ? `espectadores residuales: ${residual.residualViewers}`
+            : `no se pudo verificar /v1/stats (${residual.status})`;
       }
     }
 

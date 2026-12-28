@@ -354,6 +354,11 @@ segment/000.ts
         res.end(JSON.stringify({ stat: { status: "prebuffering", peers: 1, progress: 10, speedDown: 50 } }));
         return;
       }
+      if (url === "/v1/stats" && req.method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ activeSessions: 0, sessions: [] }));
+        return;
+      }
       if (req.method === "DELETE" && url.includes(`/viewers/${pid}`)) {
         deleteCalls.push(url);
         res.writeHead(200, { "content-type": "application/json" });
@@ -470,7 +475,7 @@ segment/000.ts
     assert.equal(hasValidTsSync(badThird), false);
   });
 
-  it("checkResidualSession detecta espectadores residuales y tolera gracia con 0 espectadores o 404", async () => {
+  it("checkResidualSession falla en cerrado ante 404, errores de red, JSON inválido o viewers ausente/inválido", async () => {
     const sid = "11111111-1111-4111-8111-111111111111";
     const mkFetch = (status, body) => async () => ({
       status,
@@ -500,12 +505,50 @@ segment/000.ts
     assert.equal(leaked.status, "residual_viewers");
     assert.equal(leaked.residualViewers, 1);
 
-    const unavailable = await checkResidualSession(
+    const notFound = await checkResidualSession(
       { baseUrl: "http://127.0.0.1:8080", token: "t", sessionId: sid, timeoutMs: 1000 },
       mkFetch(404, {}),
     );
-    assert.equal(unavailable.ok, true);
-    assert.equal(unavailable.status, "unavailable");
+    assert.equal(notFound.ok, false);
+    assert.equal(notFound.status, "unavailable");
+
+    const netErr = await checkResidualSession(
+      { baseUrl: "http://127.0.0.1:8080", token: "t", sessionId: sid, timeoutMs: 1000 },
+      async () => {
+        throw new Error("network down");
+      },
+    );
+    assert.equal(netErr.ok, false);
+    assert.equal(netErr.status, "unavailable");
+
+    const badJson = await checkResidualSession(
+      { baseUrl: "http://127.0.0.1:8080", token: "t", sessionId: sid, timeoutMs: 1000 },
+      async () => ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("bad json");
+        },
+      }),
+    );
+    assert.equal(badJson.ok, false);
+    assert.equal(badJson.status, "invalid_stats");
+
+    const missingSessions = await checkResidualSession(
+      { baseUrl: "http://127.0.0.1:8080", token: "t", sessionId: sid, timeoutMs: 1000 },
+      mkFetch(200, { activeSessions: 0 }),
+    );
+    assert.equal(missingSessions.ok, false);
+    assert.equal(missingSessions.status, "invalid_stats");
+
+    for (const badViewers of [undefined, null, "0", -1, Number.NaN]) {
+      const invalid = await checkResidualSession(
+        { baseUrl: "http://127.0.0.1:8080", token: "t", sessionId: sid, timeoutMs: 1000 },
+        mkFetch(200, { sessions: [{ sessionId: sid, viewers: badViewers }] }),
+      );
+      assert.equal(invalid.ok, false);
+      assert.equal(invalid.status, "invalid_stats");
+    }
   });
 
   it("CLI --repeat ejecuta ciclos estrictamente secuenciales, libera en cada ciclo y falla con fase exacta ante errores", async () => {
@@ -552,6 +595,11 @@ segment/000.ts
         return;
       }
       if (url === "/v1/stats" && req.method === "GET") {
+        if (scenario === "fail_stats" && openCount === 2) {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "stats unavailable" }));
+          return;
+        }
         const leakViewers = scenario === "fail_cleanup" && openCount === 2 ? 1 : 0;
         const sessions = openCount > 0 && leakViewers > 0
           ? [{ sessionId: `11111111-1111-4111-8111-${String(openCount).padStart(12, "0")}`, viewers: leakViewers }]
@@ -672,6 +720,7 @@ segment/000.ts
         ["fail_segment", "segment"],
         ["fail_stop", "stop"],
         ["fail_cleanup", "cleanup"],
+        ["fail_stats", "cleanup"],
       ]) {
         const failedRun = await runRepeat(mode);
         assert.notEqual(failedRun.code, 0, `${mode} debe devolver código distinto de cero`);
