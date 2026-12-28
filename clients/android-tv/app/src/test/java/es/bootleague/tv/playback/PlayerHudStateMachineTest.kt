@@ -248,4 +248,46 @@ class PlayerHudStateMachineTest {
         assertTrue(PlayerHudStateMachine.shouldAutoHide(resumed))
         assertFalse(PlayerHudStateMachine.onAutoHideTimeout(resumed).hudVisible)
     }
+
+    @Test
+    fun pointerTapWakesHiddenHudAndTogglesOnlyWhenPlayingWithoutOverlay() {
+        val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
+        val hidden = PlayerHudStateMachine.onAutoHideTimeout(playing)
+        assertFalse(hidden.hudVisible)
+
+        // Toque con HUD oculto lo despierta y reinicia el token de auto-ocultado
+        val woken = PlayerHudStateMachine.onPointerTap(hidden)
+        assertTrue(woken.hudVisible)
+        assertEquals(hidden.autoHideToken + 1, woken.autoHideToken)
+
+        // Toque sobre el vídeo con HUD visible en directo (sin selector ni error) lo oculta sin cambiar token
+        val toggledOff = PlayerHudStateMachine.onPointerTap(woken)
+        assertFalse(toggledOff.hudVisible)
+        assertEquals(woken.autoHideToken, toggledOff.autoHideToken)
+
+        // Antes del primer fotograma (conectando) nunca se oculta por toque y reinicia el token
+        val connecting = PlayerHudState()
+        val connectingAfterTap = PlayerHudStateMachine.onPointerTap(connecting)
+        assertTrue(connectingAfterTap.hudVisible)
+        assertEquals(connecting.autoHideToken + 1, connectingAfterTap.autoHideToken)
+
+        // En pausa permanece visible y reinicia el token
+        val paused = PlayerHudStateMachine.onPlayWhenReadyChanged(playing, playWhenReady = false)
+        val pausedAfterTap = PlayerHudStateMachine.onPointerTap(paused)
+        assertTrue(pausedAfterTap.hudVisible)
+        assertEquals(paused.autoHideToken + 1, pausedAfterTap.autoHideToken)
+
+        // Con selector de fuentes abierto permanece visible y reinicia el token
+        val pickerOpen = PlayerHudStateMachine.onToggleSourcePicker(playing)
+        val pickerAfterTap = PlayerHudStateMachine.onPointerTap(pickerOpen)
+        assertTrue(pickerAfterTap.hudVisible)
+        assertTrue(pickerAfterTap.sourcePickerOpen)
+        assertEquals(pickerOpen.autoHideToken + 1, pickerAfterTap.autoHideToken)
+
+        // Con error terminal permanece visible y reinicia el token
+        val errored = PlayerHudStateMachine.onTerminalError(playing)
+        val erroredAfterTap = PlayerHudStateMachine.onPointerTap(errored)
+        assertTrue(erroredAfterTap.hudVisible)
+        assertEquals(errored.autoHideToken + 1, erroredAfterTap.autoHideToken)
+    }
 }

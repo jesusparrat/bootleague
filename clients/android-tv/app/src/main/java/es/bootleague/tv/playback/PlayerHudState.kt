@@ -170,6 +170,25 @@ object PlayerHudStateMachine {
         )
     }
 
+    /**
+     * Respuesta a toque o clic de puntero sobre la superficie de vídeo.
+     * - Con el HUD oculto, lo despierta y reinicia el temporizador de auto-ocultado.
+     * - Con el HUD visible en directo sin selector de fuentes abierto, lo oculta.
+     * - En pausa, conectando, error terminal o con el selector abierto, lo mantiene visible.
+     */
+    fun onPointerTap(state: PlayerHudState): PlayerHudState {
+        return if (!state.hudVisible) {
+            onDpadInteraction(state)
+        } else if (canMinimize(state) && state.playWhenReady && !state.sourcePickerOpen) {
+            state.copy(hudVisible = false)
+        } else {
+            state.copy(
+                hudVisible = true,
+                autoHideToken = state.autoHideToken + 1,
+            )
+        }
+    }
+
     fun onToggleSourcePicker(state: PlayerHudState): PlayerHudState {
         return state.copy(
             sourcePickerOpen = !state.sourcePickerOpen,

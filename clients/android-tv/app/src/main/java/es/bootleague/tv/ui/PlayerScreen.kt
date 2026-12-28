@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -350,6 +352,18 @@ fun PlayerScreen(
                 false
             },
     ) {
+        // Capa hermana bajo los controles: solo recibe toques sobre el área de vídeo,
+        // sin competir nunca con TvButton, TvChip ni la píldora de rebuffering.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        hudState = PlayerHudStateMachine.onPointerTap(hudState)
+                    }
+                },
+        )
+
         // Píldora discreta de rebuffering (mantiene último fotograma, visible con o sin HUD)
         AnimatedVisibility(
             visible = showRebufferPill,
@@ -402,20 +416,34 @@ fun PlayerScreen(
                 .fillMaxWidth(),
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.50f),
-                                Color.Black.copy(alpha = 0.84f),
-                            ),
-                        ),
-                    )
-                    .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Fondo y detector de toque hermanos del Column de controles: los toques en
+                // huecos del HUD refrescan el auto-ocultado sin interceptar botones ni chips.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.50f),
+                                    Color.Black.copy(alpha = 0.84f),
+                                ),
+                            ),
+                        )
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                            }
+                        },
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                 // Selector rápido de fuentes desplegable (sin clip en el contenedor para no recortar 1.015f)
                 if (hudState.sourcePickerOpen && sources.size > 1) {
                     Row(
