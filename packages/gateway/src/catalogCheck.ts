@@ -450,17 +450,23 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
 
     async check(request: CatalogCheckRequest = {}): Promise<CatalogCheckResponse> {
       const mode: CatalogCheckMode = request.mode ?? "metadata";
+      let normalizedChannelIds: string[] | undefined;
       if (request.channelIds !== undefined) {
         const seenChannels = new Set<string>();
+        normalizedChannelIds = [];
         for (const id of request.channelIds) {
           const trimmed = id.trim();
           if (!trimmed) {
             throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
           }
           if (seenChannels.has(trimmed)) {
-            throw new HttpError(400, "channelIds no puede contener duplicados.");
+            if (mode === "real") {
+              throw new HttpError(400, "channelIds no puede contener duplicados.");
+            }
+            continue;
           }
           seenChannels.add(trimmed);
+          normalizedChannelIds.push(trimmed);
         }
       }
 
@@ -498,7 +504,7 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
 
       try {
         const catalog = await options.readCatalog();
-        const selection = selectTargets(catalog, request.channelIds, maxChannels, effectiveMaxSources);
+        const selection = selectTargets(catalog, normalizedChannelIds, maxChannels, effectiveMaxSources);
 
         const flatSources: Source[] = [];
         for (const ch of selection.channels) {

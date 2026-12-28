@@ -230,6 +230,8 @@ export function parseCatalogCheckRequest(body: Record<string, unknown>): Catalog
     req.mode = body.mode as CatalogCheckMode;
   }
 
+  const mode: CatalogCheckMode = req.mode ?? "metadata";
+
   if ("channelIds" in body && body.channelIds !== undefined) {
     const items = requireStringArray(body.channelIds, "channelIds");
     const seen = new Set<string>();
@@ -240,7 +242,10 @@ export function parseCatalogCheckRequest(body: Record<string, unknown>): Catalog
         throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
       }
       if (seen.has(trimmed)) {
-        throw new HttpError(400, "channelIds no puede contener duplicados.");
+        if (mode === "real") {
+          throw new HttpError(400, "channelIds no puede contener duplicados.");
+        }
+        continue;
       }
       seen.add(trimmed);
       channelIds.push(trimmed);

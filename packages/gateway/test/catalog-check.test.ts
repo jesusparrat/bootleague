@@ -247,12 +247,57 @@ describe("POST /v1/catalog/check", () => {
       });
       assert.equal(badMode.status, 400);
 
-      const duplicateChannels = await fetch(`${stack.base}/v1/catalog/check`, {
+      const duplicateRealChannels = await fetch(`${stack.base}/v1/catalog/check`, {
         method: "POST",
         headers: headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ channelIds: [uuid(1), uuid(1)] }),
+        body: JSON.stringify({ mode: "real", channelIds: [uuid(1), uuid(1)] }),
       });
-      assert.equal(duplicateChannels.status, 400);
+      assert.equal(duplicateRealChannels.status, 400);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("deduplica silenciosamente channelIds repetidos en modo metadata (u omitido) y los rechaza con 400 en modo real", async () => {
+    const c1 = makeHlsChannel(uuid(9001), "Canal Dedup", uuid(9101), "https://example.test/ok.m3u8");
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel],
+      sources: [c1.source],
+      events: [],
+    };
+    const hlsProbe: HlsProbeFn = async () => ({ status: "ok", latencyMs: 5, httpStatus: 200, reason: null });
+    const stack = await startCheckStack({ catalog, hlsProbe });
+    try {
+      const omittedRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(omittedRes.status, 200);
+      const omittedBody = await omittedRes.json() as CatalogCheckResponse;
+      assert.equal(omittedBody.mode, "metadata");
+      assert.equal(omittedBody.summary.totalChannels, 1);
+      assert.equal(omittedBody.summary.checkedChannels, 1);
+      assert.equal(omittedBody.channels[0]?.channelId, uuid(9001));
+
+      const metadataRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "metadata", channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(metadataRes.status, 200);
+      const metadataBody = await metadataRes.json() as CatalogCheckResponse;
+      assert.equal(metadataBody.mode, "metadata");
+      assert.equal(metadataBody.summary.totalChannels, 1);
+      assert.equal(metadataBody.channels[0]?.channelId, uuid(9001));
+
+      const realRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real", channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(realRes.status, 400);
     } finally {
       await stack.close();
     }
