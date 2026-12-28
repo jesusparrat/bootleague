@@ -1,4 +1,9 @@
-import { isPlaylistPath, isSafeMediaPath } from "./paths.ts";
+import {
+  hasEncodedTraversalOrDoubleSlash,
+  isPlaylistPath,
+  isSafeMediaPath,
+  stripQueryAndHash,
+} from "./paths.ts";
 
 export type RewrittenPlaylist = {
   body: string;
@@ -62,9 +67,22 @@ export function rewritePlaylist(
 
 export function resolveEnginePath(ref: string, base: URL, engineOrigin?: string): string | null {
   const trimmed = ref.trim();
-  if (!trimmed) return null;
-  const rawPathPart = trimmed.split("?")[0] ?? "";
-  if (/%(?:2e|2f|5c)/i.test(rawPathPart)) return null;
+  if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\")) return null;
+  if (trimmed.startsWith("//")) return null;
+
+  let rawPathPart: string;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+    const httpMatch = /^https?:\/\/[^/?#]+(\/[^?#]*)?/i.exec(trimmed);
+    if (!httpMatch) return null;
+    rawPathPart = httpMatch[1] ?? "/";
+    if (rawPathPart.includes("..")) return null;
+  } else {
+    rawPathPart = stripQueryAndHash(trimmed);
+    if (rawPathPart.startsWith("/") && rawPathPart.includes("..")) return null;
+  }
+
+  if (hasEncodedTraversalOrDoubleSlash(rawPathPart)) return null;
+
   let url: URL;
   try {
     url = new URL(trimmed, base);

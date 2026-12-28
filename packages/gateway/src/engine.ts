@@ -253,8 +253,23 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
 }
 
 function toEnginePath(value: string): string {
-  const url = value.startsWith("/") ? new URL(value, "http://engine.internal") : new URL(value);
-  if (!isSafeEnginePath(url.pathname)) throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+  let rawPath: string;
+  if (value.startsWith("/")) {
+    rawPath = value;
+  } else {
+    const schemeMatch = /^(https?):\/\/[^/?#]+(\/[^#]*)?$/i.exec(value);
+    if (!schemeMatch) {
+      throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+    }
+    rawPath = schemeMatch[2] ?? "/";
+  }
+  if (!isSafeEnginePath(rawPath)) {
+    throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+  }
+  const url = new URL(rawPath, "http://engine.internal");
+  if (url.origin !== "http://engine.internal" || !isSafeEnginePath(url.pathname)) {
+    throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+  }
   return url.pathname + url.search;
 }
 
