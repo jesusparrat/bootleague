@@ -404,6 +404,7 @@ export function createSessions(opts: {
     await withAceLock(aceId, async () => {
       const session = bySession.get(sessionId);
       if (!session || session.state === "stopping") return;
+      session.startupTimer = null;
       if (session.manifestDeliveredAt !== null) return;
       if (session.manifestDelivering > 0) {
         session.startupExpired = true;

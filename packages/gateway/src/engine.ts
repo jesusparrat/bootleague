@@ -1,6 +1,6 @@
 import { HttpError } from "./errors.ts";
 import { log } from "./log.ts";
-import { isSafeEnginePath } from "./paths.ts";
+import { isSafeCommandPath, isSafeEnginePath } from "./paths.ts";
 
 export type PlaybackHandle = {
   aceId: string;
@@ -90,7 +90,7 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
       let commandPath: string | null = null;
       if (command) {
         try {
-          commandPath = toEnginePath(command);
+          commandPath = toCommandPath(command);
         } catch {
           commandPath = null;
         }
@@ -255,6 +255,24 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
 function toEnginePath(value: string): string {
   const url = value.startsWith("/") ? new URL(value, "http://engine.internal") : new URL(value);
   if (!isSafeEnginePath(url.pathname)) throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+  return url.pathname + url.search;
+}
+
+function toCommandPath(value: string): string {
+  let rawPath: string;
+  if (value.startsWith("/")) {
+    rawPath = value;
+  } else {
+    const schemeMatch = /^(https?):\/\/[^/?#]+(\/[^#]*)?$/i.exec(value);
+    if (!schemeMatch) {
+      throw new HttpError(502, "El motor ha devuelto una ruta de comando no permitida.");
+    }
+    rawPath = schemeMatch[2] ?? "/";
+  }
+  if (!isSafeCommandPath(rawPath)) {
+    throw new HttpError(502, "El motor ha devuelto una ruta de comando no permitida.");
+  }
+  const url = new URL(rawPath, "http://engine.internal");
   return url.pathname + url.search;
 }
 

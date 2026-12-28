@@ -220,6 +220,108 @@ describe("timeout de inicialización sin manifiesto", () => {
     }
   });
 
+  it("entregas concurrentes con resultados distintos mantienen viva la sesión si una tiene éxito", async () => {
+    const clock = manualClock(1_000_000);
+    const engine = makeFakeEngine();
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 2,
+      maxViewers: 5,
+      ttlMs: 120_000,
+      viewerGraceMs: 45_000,
+      startupTimeoutMs: 25_000,
+    });
+    try {
+      const id = ace("3");
+      const opened = await sessions.open(id);
+      assert.equal(sessions.beginManifestDelivery(opened.sessionId), true);
+      assert.equal(sessions.beginManifestDelivery(opened.sessionId), true);
+
+      await clock.advance(25_000);
+      await flush();
+      assert.equal(engine.stops.length, 0);
+
+      // Primera entrega falla sin marcar entrega; sigue habiendo otra en curso.
+      sessions.endManifestDelivery(opened.sessionId);
+      await flush();
+      assert.equal(engine.stops.length, 0);
+
+      // Segunda entrega termina con éxito y marca la sesión lista.
+      sessions.markManifestDelivered(opened.sessionId);
+      sessions.endManifestDelivery(opened.sessionId);
+      await flush();
+
+      const live = sessions.get(opened.sessionId);
+      assert.ok(live);
+      assert.equal(live.manifestDelivering, 0);
+      assert.ok(live.manifestDeliveredAt !== null);
+      assert.equal(engine.stops.length, 0);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("carrera entre release() con viewerGraceMs=0, entrega en curso y timeout no produce doble parada", async () => {
+    const clock = manualClock(1_000_000);
+    const engine = makeFakeEngine();
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 2,
+      maxViewers: 5,
+      ttlMs: 120_000,
+      viewerGraceMs: 0,
+      startupTimeoutMs: 25_000,
+    });
+    try {
+      const id = ace("4");
+      const opened = await sessions.open(id);
+      assert.equal(sessions.beginManifestDelivery(opened.sessionId), true);
+
+      // Se libera el último espectador mientras la entrega está en curso (halt inmediato).
+      await sessions.release(opened.sessionId, opened.playbackId);
+      assert.deepEqual(engine.stops, [id]);
+
+      // Vence el timeout y finaliza la entrega sin provocar una segunda parada.
+      await clock.advance(30_000);
+      sessions.endManifestDelivery(opened.sessionId);
+      await flush();
+      assert.deepEqual(engine.stops, [id]);
+      assert.equal(sessions.stats().activeSessions, 0);
+    } finally {
+      await sessions.dispose();
+    }
+  });
+
+  it("carrera con dispose() durante inicialización y entrega en curso detiene una sola vez sin timers pendientes", async () => {
+    const clock = manualClock(1_000_000);
+    const engine = makeFakeEngine();
+    const sessions = createSessions({
+      engine,
+      clock,
+      maxSessions: 2,
+      maxViewers: 5,
+      ttlMs: 120_000,
+      viewerGraceMs: 45_000,
+      startupTimeoutMs: 25_000,
+    });
+
+    const id = ace("5");
+    const opened = await sessions.open(id);
+    assert.equal(sessions.beginManifestDelivery(opened.sessionId), true);
+
+    await sessions.dispose();
+    assert.deepEqual(engine.stops, [id]);
+
+    // Finalizar entrega o avanzar reloj tras dispose no provoca nuevas paradas.
+    sessions.endManifestDelivery(opened.sessionId);
+    await clock.advance(60_000);
+    await flush();
+    assert.deepEqual(engine.stops, [id]);
+    assert.equal(sessions.stats().activeSessions, 0);
+  });
+
   it("reintentos fallidos de manifiesto por HTTP no renuevan el TTL ni impiden el timeout de inicialización", async () => {
     const clock = manualClock(1_000_000);
     let deliverValid = false;
@@ -304,38 +406,20 @@ describe("timeout de inicialización sin manifiesto", () => {
 });
 
 describe("limpieza de aperturas parciales en engine.open()", () => {
-  it("llama a method=stop cuando command_url existe pero falta playback_url o la ruta es inválida", async () => {
-    const stopCalls: string[] = [];
-    let mode: "missing_playback" | "bad_playback" | "missing_command" = "missing_playback";
+  it("llama a method=stop solo cuando command_url es una ruta válida bajo /ace/cmd/", async () => {
+    const requestedPaths: string[] = [];
+    let responsePayload: Record<string, unknown> = {};
 
     const mockServer = createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (url.pathname === "/ace/cmd/partial" && url.searchParams.get("method") === "stop") {
-        stopCalls.push(url.pathname + url.search);
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ response: "ok" }));
-        return;
-      }
       if (url.pathname === "/ace/manifest.m3u8") {
         res.writeHead(200, { "content-type": "application/json" });
-        if (mode === "missing_playback") {
-          res.end(JSON.stringify({ response: { command_url: "/ace/cmd/partial" } }));
-          return;
-        }
-        if (mode === "bad_playback") {
-          res.end(JSON.stringify({
-            response: {
-              command_url: "/ace/cmd/partial",
-              playback_url: "/etc/passwd",
-            },
-          }));
-          return;
-        }
-        res.end(JSON.stringify({ response: { playback_url: "/ace/m/only-playback.m3u8" } }));
+        res.end(JSON.stringify({ response: responsePayload }));
         return;
       }
-      res.writeHead(404);
-      res.end();
+      requestedPaths.push(url.pathname + url.search);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ response: "ok" }));
     });
 
     await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
@@ -343,26 +427,61 @@ describe("limpieza de aperturas parciales en engine.open()", () => {
     const engine = createEngine(`http://127.0.0.1:${port}`);
 
     try {
-      mode = "missing_playback";
+      // 1. Falta playback_url pero command_url es válido bajo /ace/cmd/: limpia con stop.
+      responsePayload = { command_url: "/ace/cmd/partial" };
       await assert.rejects(
         () => engine.open(ace("a")),
         (err: unknown) => err instanceof HttpError && err.status === 502,
       );
-      assert.equal(stopCalls.length, 1);
+      assert.deepEqual(requestedPaths, ["/ace/cmd/partial?method=stop"]);
 
-      mode = "bad_playback";
+      // 2. playback_url inválido pero command_url válido: limpia con stop.
+      responsePayload = { command_url: "/ace/cmd/partial2", playback_url: "/etc/passwd" };
       await assert.rejects(
         () => engine.open(ace("b")),
         (err: unknown) => err instanceof HttpError && err.status === 502,
       );
-      assert.equal(stopCalls.length, 2);
+      assert.deepEqual(requestedPaths, [
+        "/ace/cmd/partial?method=stop",
+        "/ace/cmd/partial2?method=stop",
+      ]);
 
-      mode = "missing_command";
+      // 3. URL absoluta con origen distinto pero ruta válida /ace/cmd/: se resuelve contra aceBase, nunca contra el host externo.
+      responsePayload = { command_url: "https://example.invalid/ace/cmd/partial3" };
       await assert.rejects(
         () => engine.open(ace("c")),
         (err: unknown) => err instanceof HttpError && err.status === 502,
       );
-      assert.equal(stopCalls.length, 2);
+      assert.deepEqual(requestedPaths, [
+        "/ace/cmd/partial?method=stop",
+        "/ace/cmd/partial2?method=stop",
+        "/ace/cmd/partial3?method=stop",
+      ]);
+
+      // 4. Casos negativos de command_url: nunca deben enviar peticiones a rutas fuera de /ace/cmd/.
+      const invalidCommands = [
+        undefined,
+        "/content/something",
+        "/ace/manifest.m3u8",
+        "/ace/stat/abc",
+        "/ace/cmd/",
+        "/ace/cmd/../stat/abc",
+        "/ace/cmd/%2e%2e/stat/abc",
+        "/ace/cmd/foo%2fbar",
+        "https://example.invalid/content/something",
+        "file:///ace/cmd/partial",
+      ];
+      const beforeCount = requestedPaths.length;
+      for (const badCmd of invalidCommands) {
+        responsePayload = badCmd === undefined
+          ? { playback_url: "/ace/m/only-playback.m3u8" }
+          : { command_url: badCmd, playback_url: "/ace/m/valid.m3u8" };
+        await assert.rejects(
+          () => engine.open(ace("d")),
+          (err: unknown) => err instanceof HttpError && err.status === 502,
+        );
+      }
+      assert.equal(requestedPaths.length, beforeCount);
     } finally {
       await new Promise<void>((resolve) => mockServer.close(() => resolve()));
     }

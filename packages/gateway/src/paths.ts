@@ -13,6 +13,25 @@ export function isSafeEnginePath(path: string): boolean {
   return true;
 }
 
+export function isSafeCommandPath(rawPath: string): boolean {
+  if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) return false;
+  const pathPart = rawPath.split("?")[0]?.split("#")[0] ?? "";
+  if (!pathPart.startsWith("/ace/cmd/")) return false;
+  if (pathPart.includes("..") || pathPart.startsWith("//")) return false;
+  if (ENCODED_TRAVERSAL.test(pathPart)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawPath, "http://engine.internal");
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== "http://engine.internal") return false;
+  const normalized = parsed.pathname;
+  if (!normalized.startsWith("/ace/cmd/") || normalized.length <= "/ace/cmd/".length) return false;
+  if (normalized.includes("..") || normalized.includes("\\")) return false;
+  return true;
+}
+
 export function isSafeMediaPath(rawPath: string): boolean {
   if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) return false;
   const pathPart = rawPath.split("?")[0] ?? "";
