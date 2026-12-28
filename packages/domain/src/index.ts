@@ -85,7 +85,11 @@ export {
 export { detectQuality } from "./quality.ts";
 export { channelKey, matchesQuery, normalize } from "./text.ts";
 export {
+  AGENDA_TIME_SLOT_LABELS,
+  AGENDA_TIME_SLOTS,
   agendaEventTemporalStatus,
+  agendaTimeSlot,
+  currentMadridServiceDay,
   EVENT_RETENTION_AFTER_START_MS,
   filterVisibleAgendaEvents,
   formatMadrid,
@@ -95,6 +99,7 @@ export {
   madridParts,
   madridServiceDayInfo,
   type AgendaEventTemporalStatus,
+  type AgendaTimeSlot,
   type MadridParts,
   type MadridServiceDayInfo,
   type ServiceDayGroup,

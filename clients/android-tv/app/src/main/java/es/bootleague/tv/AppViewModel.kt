@@ -21,6 +21,7 @@ import es.bootleague.tv.gateway.GatewayUrl
 import es.bootleague.tv.prefs.ConnectionPreferences
 import es.bootleague.tv.prefs.FavoriteChannelsPreferences
 import es.bootleague.tv.prefs.UiPreferences
+import es.bootleague.tv.ui.AgendaListModel
 import es.bootleague.tv.ui.components.ChannelLogoCache
 import es.bootleague.tv.ui.theme.BootLeaguePalette
 import kotlinx.coroutines.CoroutineDispatcher
@@ -59,6 +60,7 @@ data class HomeUi(
     val events: List<AgendaEvent> = emptyList(),
     val selectedTab: HomeTab = HomeTab.Channels,
     val selectedGroup: String = "Todos",
+    val selectedAgendaSport: String = AgendaListModel.ALL_SPORTS,
     val showFinishedEvents: Boolean = false,
     val favoriteChannelIds: Set<String> = emptySet(),
     val editingFavorites: Boolean = false,
@@ -463,6 +465,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _home.value = _home.value.copy(selectedGroup = group)
     }
 
+    fun selectAgendaSport(sport: String) {
+        val normalized = sport.trim().lowercase().ifEmpty { AgendaListModel.ALL_SPORTS }
+        _home.value = _home.value.copy(selectedAgendaSport = normalized)
+    }
+
     fun toggleShowFinishedEvents() {
         _home.value = _home.value.copy(showFinishedEvents = !_home.value.showFinishedEvents)
     }
@@ -516,12 +523,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         "Todos"
                     }
+                    val validSport = AgendaListModel.resolveSelectedSport(
+                        events = events,
+                        currentSport = _home.value.selectedAgendaSport,
+                    )
                     HomeUi(
                         loading = false,
                         catalog = catalog,
                         events = events,
                         selectedTab = _home.value.selectedTab,
                         selectedGroup = validGroup,
+                        selectedAgendaSport = validSport,
                         showFinishedEvents = _home.value.showFinishedEvents,
                         favoriteChannelIds = _home.value.favoriteChannelIds,
                         editingFavorites = _home.value.editingFavorites,

@@ -69,6 +69,10 @@ export type LiveSession = {
   expiresAt: number;
   order: number;
   timer: { cancel(): void } | null;
+  startupTimer: { cancel(): void } | null;
+  manifestDeliveredAt: number | null;
+  manifestDelivering: number;
+  startupExpired: boolean;
   controller: AbortController;
   allowedPlaylists: BoundedSet;
   allowedSegments: BoundedSet;
@@ -84,6 +88,9 @@ export type SessionManager = {
   forceStop(sessionId: string): Promise<void>;
   get(sessionId: string): LiveSession | null;
   touch(sessionId: string): LiveSession | null;
+  beginManifestDelivery(sessionId: string): boolean;
+  endManifestDelivery(sessionId: string): void;
+  markManifestDelivered(sessionId: string): void;
   hasActiveViewer(sessionId: string, deviceId: string): boolean;
   stats(): SessionStats;
   statsForDevice(deviceId: string): SessionStats;
@@ -91,6 +98,7 @@ export type SessionManager = {
 };
 
 export const DEFAULT_VIEWER_GRACE_MS = 45_000;
+export const DEFAULT_STARTUP_TIMEOUT_MS = 25_000;
 
 type Drain = {
   session: LiveSession;
@@ -115,10 +123,12 @@ export function createSessions(opts: {
   maxViewers: number;
   ttlMs: number;
   viewerGraceMs?: number;
+  startupTimeoutMs?: number;
   maxSessionsPerDevice?: number;
   onOpenResult?: (aceId: string, ok: boolean) => void;
 }): SessionManager {
   const viewerGraceMs = opts.viewerGraceMs ?? DEFAULT_VIEWER_GRACE_MS;
+  const startupTimeoutMs = opts.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const maxSessionsPerDevice = opts.maxSessionsPerDevice ?? DEFAULT_MAX_SESSIONS_PER_DEVICE;
   const byAce = new Map<string, LiveSession>();
   const bySession = new Map<string, LiveSession>();
@@ -250,6 +260,17 @@ export function createSessions(opts: {
     );
   }
 
+  function armStartupTimeout(session: LiveSession) {
+    if (startupTimeoutMs <= 0) return;
+    if (session.state === "stopping") return;
+    if (session.manifestDeliveredAt !== null) return;
+    session.startupTimer?.cancel();
+    session.startupTimer = opts.clock.schedule(
+      () => startupExpire(session.sessionId, session.aceId),
+      startupTimeoutMs,
+    );
+  }
+
   function cancelDrainTimer(drain: Drain) {
     drain.timer?.cancel();
     drain.timer = null;
@@ -332,6 +353,8 @@ export function createSessions(opts: {
     session.state = "stopping";
     session.timer?.cancel();
     session.timer = null;
+    session.startupTimer?.cancel();
+    session.startupTimer = null;
     session.controller.abort();
     byAce.delete(session.aceId);
     bySession.delete(session.sessionId);
@@ -374,6 +397,24 @@ export function createSessions(opts: {
       await halt(session);
       notifyEvictionWaiters();
       log("info", "gracia de fan-out cumplida", { ace: aceId.slice(0, 6) });
+    });
+  }
+
+  async function startupExpire(sessionId: string, aceId: string): Promise<void> {
+    await withAceLock(aceId, async () => {
+      const session = bySession.get(sessionId);
+      if (!session || session.state === "stopping") return;
+      session.startupTimer = null;
+      if (session.manifestDeliveredAt !== null) return;
+      if (session.manifestDelivering > 0) {
+        session.startupExpired = true;
+        return;
+      }
+      session.viewers.clear();
+      session.viewerOwners.clear();
+      await halt(session);
+      notifyEvictionWaiters();
+      log("info", "timeout de inicialización sin manifiesto", { ace: aceId.slice(0, 6) });
     });
   }
 
@@ -554,6 +595,10 @@ export function createSessions(opts: {
         expiresAt: 0,
         order: nextOrder,
         timer: null,
+        startupTimer: null,
+        manifestDeliveredAt: null,
+        manifestDelivering: 0,
+        startupExpired: false,
         controller: new AbortController(),
         allowedPlaylists,
         allowedSegments,
@@ -572,6 +617,7 @@ export function createSessions(opts: {
       bySession.set(session.sessionId, session);
       opening.delete(id);
       arm(session);
+      armStartupTimeout(session);
       log("info", "sesión abierta", { ace: id.slice(0, 6), viewers: 1 });
       return view(session, playbackId);
     });
@@ -732,6 +778,39 @@ export function createSessions(opts: {
       return session;
     },
 
+    beginManifestDelivery(sessionId) {
+      const session = bySession.get(sessionId);
+      if (!session || session.state === "stopping") return false;
+      session.manifestDelivering += 1;
+      return true;
+    },
+
+    endManifestDelivery(sessionId) {
+      const session = bySession.get(sessionId);
+      if (!session) return;
+      session.manifestDelivering = Math.max(0, session.manifestDelivering - 1);
+      if (
+        session.manifestDelivering === 0 &&
+        session.startupExpired &&
+        session.manifestDeliveredAt === null &&
+        session.state === "active"
+      ) {
+        void startupExpire(session.sessionId, session.aceId);
+      }
+    },
+
+    markManifestDelivered(sessionId) {
+      const session = bySession.get(sessionId);
+      if (!session || session.state === "stopping") return;
+      if (session.manifestDeliveredAt === null) {
+        session.manifestDeliveredAt = opts.clock.now();
+        session.startupExpired = false;
+        session.startupTimer?.cancel();
+        session.startupTimer = null;
+      }
+      arm(session);
+    },
+
     hasActiveViewer(sessionId, deviceId) {
       const session = bySession.get(sessionId);
       if (!session || session.state === "stopping") return false;
@@ -772,6 +851,8 @@ export function createSessions(opts: {
         session.state = "stopping";
         session.timer?.cancel();
         session.timer = null;
+        session.startupTimer?.cancel();
+        session.startupTimer = null;
         session.controller.abort();
       }
       await Promise.allSettled(

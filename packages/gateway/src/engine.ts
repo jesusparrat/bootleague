@@ -1,5 +1,6 @@
 import { HttpError } from "./errors.ts";
-import { isSafeEnginePath } from "./paths.ts";
+import { log } from "./log.ts";
+import { isSafeCommandPath, isSafeEnginePath } from "./paths.ts";
 
 export type PlaybackHandle = {
   aceId: string;
@@ -84,15 +85,64 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
       if (payload.error) throw new HttpError(503, "El motor ha rechazado el canal.");
       const body = payload.response;
       if (!body) throw new HttpError(502, "Respuesta del motor sin datos.");
-      const playback = asString(body.playback_url);
+
       const command = asString(body.command_url);
-      if (!playback || !command) throw new HttpError(502, "El motor no ha dado una sesión controlable.");
+      let commandPath: string | null = null;
+      if (command) {
+        try {
+          commandPath = toCommandPath(command);
+        } catch {
+          commandPath = null;
+        }
+      }
+
+      async function cleanupPartialOpen(reason: string): Promise<void> {
+        if (!commandPath) {
+          log("warn", "apertura parcial del motor sin command_url", {
+            ace: aceId.slice(0, 6),
+            reason,
+          });
+          return;
+        }
+        try {
+          const stopUrl = localUrl(commandPath);
+          stopUrl.searchParams.set("method", "stop");
+          await fetch(stopUrl, { signal: AbortSignal.timeout(5_000) });
+          log("info", "apertura parcial parada en el motor", {
+            ace: aceId.slice(0, 6),
+            reason,
+          });
+        } catch (error) {
+          log("warn", "no se pudo parar apertura parcial en el motor", {
+            ace: aceId.slice(0, 6),
+            reason,
+            message: error instanceof Error ? error.message : "error",
+          });
+        }
+      }
+
+      const playback = asString(body.playback_url);
+      if (!playback || !commandPath) {
+        await cleanupPartialOpen(!commandPath ? "missing_command_url" : "missing_playback_url");
+        throw new HttpError(502, "El motor no ha dado una sesión controlable.");
+      }
+
+      let playbackPath: string;
+      let statPath: string | null;
+      try {
+        playbackPath = toEnginePath(playback);
+        statPath = asString(body.stat_url) ? toEnginePath(String(body.stat_url)) : null;
+      } catch (error) {
+        await cleanupPartialOpen("invalid_engine_path");
+        throw error;
+      }
+
       return {
         aceId,
         infohash: asString(body.infohash) ?? aceId,
-        playbackPath: toEnginePath(playback),
-        commandPath: toEnginePath(command),
-        statPath: asString(body.stat_url) ? toEnginePath(String(body.stat_url)) : null,
+        playbackPath,
+        commandPath,
+        statPath,
       };
     },
 
@@ -205,6 +255,24 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
 function toEnginePath(value: string): string {
   const url = value.startsWith("/") ? new URL(value, "http://engine.internal") : new URL(value);
   if (!isSafeEnginePath(url.pathname)) throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+  return url.pathname + url.search;
+}
+
+function toCommandPath(value: string): string {
+  let rawPath: string;
+  if (value.startsWith("/")) {
+    rawPath = value;
+  } else {
+    const schemeMatch = /^(https?):\/\/[^/?#]+(\/[^#]*)?$/i.exec(value);
+    if (!schemeMatch) {
+      throw new HttpError(502, "El motor ha devuelto una ruta de comando no permitida.");
+    }
+    rawPath = schemeMatch[2] ?? "/";
+  }
+  if (!isSafeCommandPath(rawPath)) {
+    throw new HttpError(502, "El motor ha devuelto una ruta de comando no permitida.");
+  }
+  const url = new URL(rawPath, "http://engine.internal");
   return url.pathname + url.search;
 }
 

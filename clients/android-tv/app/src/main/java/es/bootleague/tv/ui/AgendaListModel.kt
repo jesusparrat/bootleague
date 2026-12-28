@@ -45,7 +45,137 @@ data class AgendaFocusPlan(
     val scrollIndex: Int,
 )
 
+data class AgendaChannelPickerState(
+    val eventId: String? = null,
+    val restoreFocusEventId: String? = null,
+) {
+    val isOpen: Boolean get() = eventId != null
+}
+
+object AgendaChannelPickerStateMachine {
+    fun open(eventId: String, matches: List<Channel>): AgendaChannelPickerState {
+        if (matches.size <= 1) return AgendaChannelPickerState()
+        return AgendaChannelPickerState(eventId = eventId, restoreFocusEventId = null)
+    }
+
+    fun dismiss(state: AgendaChannelPickerState): AgendaChannelPickerState {
+        val origin = state.eventId ?: return state
+        return AgendaChannelPickerState(eventId = null, restoreFocusEventId = origin)
+    }
+
+    fun onChannelSelected(): AgendaChannelPickerState {
+        return AgendaChannelPickerState(eventId = null, restoreFocusEventId = null)
+    }
+
+    fun consumeFocusRestore(state: AgendaChannelPickerState): AgendaChannelPickerState {
+        if (state.restoreFocusEventId == null) return state
+        return state.copy(restoreFocusEventId = null)
+    }
+
+    fun reconcile(
+        state: AgendaChannelPickerState,
+        rows: List<AgendaListRow>,
+    ): AgendaChannelPickerState {
+        val activeId = state.eventId ?: return state
+        val activeRow = rows
+            .filterIsInstance<AgendaListRow.EventRow>()
+            .firstOrNull { it.item.event.id == activeId }
+        if (activeRow == null || activeRow.matches.size <= 1) {
+            return AgendaChannelPickerState(eventId = null, restoreFocusEventId = null)
+        }
+        return state
+    }
+}
+
 object AgendaListModel {
+    const val ALL_SPORTS = "all"
+
+    private val CANONICAL_SPORTS = listOf(
+        "nfl",
+        "football",
+        "f1",
+        "motogp",
+        "nba",
+        "tennis",
+        "other",
+    )
+
+    fun sportLabel(sport: String): String {
+        return when (sport.trim().lowercase()) {
+            ALL_SPORTS -> "Todos"
+            "nfl" -> "NFL"
+            "football" -> "Fútbol"
+            "f1" -> "Fórmula 1"
+            "motogp" -> "MotoGP"
+            "nba" -> "NBA"
+            "tennis" -> "Tenis"
+            "other" -> "Otros"
+            else -> sport.trim().replaceFirstChar { ch ->
+                if (ch.isLowerCase()) ch.uppercaseChar().toString() else ch.toString()
+            }
+        }
+    }
+
+    fun availableSports(events: List<AgendaEvent>): List<String> {
+        val present = events
+            .map { it.sport.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val canonical = CANONICAL_SPORTS.filter { present.contains(it) }
+        val extras = present.filterNot { CANONICAL_SPORTS.contains(it) }.sorted()
+        return listOf(ALL_SPORTS) + canonical + extras
+    }
+
+    fun filterBySport(events: List<AgendaEvent>, selectedSport: String): List<AgendaEvent> {
+        val normalized = selectedSport.trim().lowercase()
+        if (normalized.isEmpty() || normalized == ALL_SPORTS) return events
+        return events.filter { it.sport.trim().lowercase() == normalized }
+    }
+
+    fun resolveSelectedSport(events: List<AgendaEvent>, currentSport: String): String {
+        val normalized = currentSport.trim().lowercase()
+        if (normalized.isEmpty() || normalized == ALL_SPORTS) return ALL_SPORTS
+        val hasMatch = events.any { it.sport.trim().lowercase() == normalized }
+        return if (hasMatch) normalized else ALL_SPORTS
+    }
+
+    fun isProvisional(event: AgendaEvent): Boolean {
+        return event.confidence.equals("tentative", ignoreCase = true)
+    }
+
+    fun hasAlternativeChannels(matches: List<Channel>): Boolean = matches.size > 1
+
+    fun formatSportCompetition(event: AgendaEvent): String {
+        val sport = sportLabel(event.sport)
+        val competition = event.competition.trim()
+        return when {
+            competition.isEmpty() -> sport
+            competition.equals(sport, ignoreCase = true) -> sport
+            else -> "$sport · $competition"
+        }
+    }
+
+    fun formatSecondaryMeta(
+        event: AgendaEvent,
+        matches: List<Channel>,
+        emptyChannelLabel: String = "Sin canal asignado",
+    ): String {
+        val channelsPart = if (matches.isEmpty()) {
+            emptyChannelLabel
+        } else {
+            matches.joinToString(" · ") { it.name }
+        }
+        val broadcasters = event.broadcasters
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return if (broadcasters.isEmpty()) {
+            channelsPart
+        } else {
+            "$channelsPart · Emisoras: ${broadcasters.joinToString(", ")}"
+        }
+    }
+
     fun slotFor(item: ServiceDayItem): AgendaTimeSlot? {
         if (!item.event.timeKnown || item.info.sortMinutes < 0) return null
         if (item.info.isMadrugada) return AgendaTimeSlot.Madrugada

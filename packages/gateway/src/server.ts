@@ -130,6 +130,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     maxSessionsPerDevice: config.maxSessionsPerDevice,
     ttlMs: config.ttlMs,
     viewerGraceMs: config.viewerGraceMs,
+    startupTimeoutMs: config.startupTimeoutMs,
     onOpenResult: (aceId, ok) => {
       if (!ok) health.recordOpenOutcome(aceId, false);
     },
@@ -827,7 +828,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     ctx: AuthContext,
   ) {
     requireSessionAccess(sessionId, ctx);
-    const session = sessions.touch(sessionId);
+    const session = sessions.get(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
     maybeRenewHlsCookie(req, res, ctx.deviceId);
     const gone = clientGone(req, res);
@@ -855,14 +856,22 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendRetryLater(res, manifestRetryReason(upstream.status, text));
       return;
     }
-    const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
-    session.allowPlaylists(rewritten.playlists);
-    session.allowSegments(rewritten.segments);
-    res.writeHead(200, {
-      "content-type": "application/vnd.apple.mpegurl",
-      "cache-control": "no-store",
-    });
-    res.end(rewritten.body);
+    if (!sessions.beginManifestDelivery(session.sessionId)) {
+      throw new HttpError(404, "No hay esa sesión.");
+    }
+    try {
+      const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
+      session.allowPlaylists(rewritten.playlists);
+      session.allowSegments(rewritten.segments);
+      sessions.markManifestDelivered(session.sessionId);
+      res.writeHead(200, {
+        "content-type": "application/vnd.apple.mpegurl",
+        "cache-control": "no-store",
+      });
+      res.end(rewritten.body);
+    } finally {
+      sessions.endManifestDelivery(session.sessionId);
+    }
   }
 
   async function proxyMedia(

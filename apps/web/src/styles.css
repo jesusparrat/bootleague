@@ -2079,6 +2079,7 @@ label.check {
   border-bottom: 1px solid var(--line-strong);
 }
 
+.agenda-slot-heading,
 .agenda-madrugada-heading {
   padding: 10px 0 4px;
   font-family: "IBM Plex Mono", ui-monospace, monospace;

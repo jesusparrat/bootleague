@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
                             onStopMiniPlayer = playbackViewModel::stop,
                             onTab = viewModel::selectHomeTab,
                             onGroup = viewModel::selectGroup,
+                            onSelectAgendaSport = viewModel::selectAgendaSport,
                             onToggleShowFinished = viewModel::toggleShowFinishedEvents,
                             onToggleFavorite = viewModel::toggleFavoriteChannel,
                             onToggleEditingFavorites = viewModel::toggleEditingFavorites,
