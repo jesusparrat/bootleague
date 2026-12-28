@@ -350,13 +350,20 @@ fun PlayerScreen(
                     }
                 }
                 false
-            }
-            .pointerInput(Unit) {
-                detectTapGestures {
-                    hudState = PlayerHudStateMachine.onPointerTap(hudState)
-                }
             },
     ) {
+        // Capa hermana bajo los controles: solo recibe toques sobre el área de vídeo,
+        // sin competir nunca con TvButton, TvChip ni la píldora de rebuffering.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        hudState = PlayerHudStateMachine.onPointerTap(hudState)
+                    }
+                },
+        )
+
         // Píldora discreta de rebuffering (mantiene último fotograma, visible con o sin HUD)
         AnimatedVisibility(
             visible = showRebufferPill,
@@ -409,25 +416,34 @@ fun PlayerScreen(
                 .fillMaxWidth(),
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.50f),
-                                Color.Black.copy(alpha = 0.84f),
-                            ),
-                        ),
-                    )
-                    .pointerInput(Unit) {
-                        detectTapGestures {
-                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
-                        }
-                    }
-                    .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Fondo y detector de toque hermanos del Column de controles: los toques en
+                // huecos del HUD refrescan el auto-ocultado sin interceptar botones ni chips.
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.50f),
+                                    Color.Black.copy(alpha = 0.84f),
+                                ),
+                            ),
+                        )
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                            }
+                        },
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                 // Selector rápido de fuentes desplegable (sin clip en el contenedor para no recortar 1.015f)
                 if (hudState.sourcePickerOpen && sources.size > 1) {
                     Row(
