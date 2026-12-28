@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -92,6 +93,7 @@ fun HomeScreen(
     onStopMiniPlayer: () -> Unit = {},
     onTab: (HomeTab) -> Unit,
     onGroup: (String) -> Unit,
+    onSelectAgendaSport: (String) -> Unit = {},
     onToggleShowFinished: () -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onToggleEditingFavorites: () -> Unit = {},
@@ -315,6 +317,8 @@ fun HomeScreen(
             ui.selectedTab == HomeTab.Agenda -> {
                 AgendaTab(
                     events = ui.events,
+                    selectedSport = ui.selectedAgendaSport,
+                    onSelectSport = onSelectAgendaSport,
                     showFinished = ui.showFinishedEvents,
                     onToggleShowFinished = onToggleShowFinished,
                     lastFocusTarget = lastFocusTarget,
@@ -636,6 +640,8 @@ private fun SignalBarIndicator(health: SourceHealth) {
 @Composable
 private fun AgendaTab(
     events: List<AgendaEvent>,
+    selectedSport: String,
+    onSelectSport: (String) -> Unit,
     showFinished: Boolean,
     onToggleShowFinished: () -> Unit,
     lastFocusTarget: HomeFocusTarget?,
@@ -675,9 +681,15 @@ private fun AgendaTab(
         return
     }
 
-    val visibleEvents = remember(events, now, showFinished) {
+    val availableSports = remember(events) {
+        AgendaListModel.availableSports(events)
+    }
+    val sportFilteredEvents = remember(events, selectedSport) {
+        AgendaListModel.filterBySport(events, selectedSport)
+    }
+    val visibleEvents = remember(sportFilteredEvents, now, showFinished) {
         MadridServiceDay.filterVisibleAgendaEvents(
-            events = events,
+            events = sportFilteredEvents,
             now = now,
             showFinished = showFinished,
         )
@@ -690,7 +702,11 @@ private fun AgendaTab(
     }
     val currentAgendaRows by rememberUpdatedState(agendaRows)
     val agendaListState = rememberLazyListState()
+    val sportChipListState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val targetAgendaFocus = remember { FocusRequester() }
+    val eventFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val pickerPrimaryFocus = remember { FocusRequester() }
     val targetEventId = remember(agendaRows, lastFocusTarget) {
         AgendaListModel.resolveTargetEventId(agendaRows, lastFocusTarget)
     }
@@ -699,6 +715,42 @@ private fun AgendaTab(
     }
     var restoredTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
     var didInitialFocus by remember { mutableStateOf(false) }
+    var pickerState by remember { mutableStateOf(AgendaChannelPickerState()) }
+
+    val activePickerRow = remember(pickerState.eventId, agendaRows) {
+        val activeId = pickerState.eventId ?: return@remember null
+        agendaRows
+            .filterIsInstance<AgendaListRow.EventRow>()
+            .firstOrNull { it.item.event.id == activeId && it.matches.size > 1 }
+    }
+
+    LaunchedEffect(agendaRows) {
+        val reconciled = AgendaChannelPickerStateMachine.reconcile(pickerState, agendaRows)
+        if (reconciled != pickerState) {
+            pickerState = reconciled
+        }
+    }
+
+    LaunchedEffect(activePickerRow?.item?.event?.id) {
+        if (activePickerRow != null) {
+            withFrameNanos { }
+            runCatching { pickerPrimaryFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(pickerState.restoreFocusEventId) {
+        val restoreId = pickerState.restoreFocusEventId ?: return@LaunchedEffect
+        val requester = if (restoreId == targetEventId) targetAgendaFocus else eventFocusRequesters[restoreId]
+        withFrameNanos { }
+        if (requester != null) {
+            runCatching { requester.requestFocus() }
+        }
+        pickerState = AgendaChannelPickerStateMachine.consumeFocusRestore(pickerState)
+    }
+
+    BackHandler(enabled = activePickerRow != null) {
+        pickerState = AgendaChannelPickerStateMachine.dismiss(pickerState)
+    }
 
     // Restauración de foco al volver del reproductor o al entrar en Agenda desde otro tab.
     // Reacciona si cambia `lastFocusTarget` o si la disponibilidad de un objetivo accionable
@@ -719,211 +771,363 @@ private fun AgendaTab(
         didInitialFocus = true
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 16.dp),
-    ) {
-        Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .padding(top = 16.dp),
         ) {
-            val countLabel = if (visibleEvents.size == 1) {
-                "1 evento visible"
-            } else {
-                "${visibleEvents.size} eventos visibles"
-            }
-            Text(
-                text = countLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink2,
-            )
-            TvChip(
-                text = "Ver terminados",
-                selected = showFinished,
-                onClick = onToggleShowFinished,
-            )
-        }
-
-        if (visibleEvents.isEmpty()) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "No hay eventos próximos ni en directo.",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.ink,
-                )
-                Text(
-                    text = "Activa «Ver terminados» para consultar los eventos anteriores.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                )
-            }
-            return
-        }
-
-        LazyColumn(
-            state = agendaListState,
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
-        ) {
-            items(agendaRows, key = { it.key }) { row ->
-                when (row) {
-                    is AgendaListRow.DayHeader -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = row.label,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = palette.ink,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(1.dp)
-                                    .background(palette.line),
-                            )
-                        }
-                    }
-
-                    is AgendaListRow.SlotHeader -> {
-                        Text(
-                            text = row.slot.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = palette.ink3,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
+                LazyRow(
+                    state = sportChipListState,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    itemsIndexed(availableSports, key = { _, sport -> sport }) { index, sport ->
+                        TvChip(
+                            text = AgendaListModel.sportLabel(sport),
+                            selected = sport == selectedSport,
+                            onClick = { onSelectSport(sport) },
+                            onFocusChanged = { isFocused ->
+                                if (isFocused) {
+                                    scope.launch {
+                                        sportChipListState.animateScrollToItem(index)
+                                    }
+                                }
+                            },
                         )
                     }
+                }
+                val countLabel = if (visibleEvents.size == 1) {
+                    "1 evento"
+                } else {
+                    "${visibleEvents.size} eventos"
+                }
+                Text(
+                    text = countLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink2,
+                    maxLines = 1,
+                )
+                TvChip(
+                    text = "Ver terminados",
+                    selected = showFinished,
+                    onClick = onToggleShowFinished,
+                )
+            }
 
-                    is AgendaListRow.EventRow -> {
-                        val event = row.item.event
-                        val matches = row.matches
-                        val primaryChannel = row.primaryChannel
-                        val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
-                        val timeLabel = if (event.timeKnown) {
-                            EventAgendaFormat.formatWhenLabel(event)
-                        } else {
-                            "Hora por confirmar"
-                        }
-                        val channelsSummary = if (matches.isEmpty()) {
-                            "Sin canal asignado"
-                        } else {
-                            matches.joinToString(" · ") { it.name }
-                        }
-                        val rowContent: @Composable () -> Unit = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = timeLabel,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (primaryChannel != null) palette.primary else palette.ink3,
-                                    maxLines = 1,
-                                )
-                                if (temporalStatus == AgendaEventTemporalStatus.Live) {
-                                    Text(
-                                        text = "En directo",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.onPrimary,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .clip(TvShape)
-                                            .background(palette.primary)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
-                                    Text(
-                                        text = "Terminado",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = palette.ink2,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .clip(TvShape)
-                                            .border(1.dp, palette.lineStrong, TvShape)
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                    )
-                                }
-                                Text(
-                                    text = event.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (primaryChannel != null) palette.ink else palette.ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = event.competition,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = channelsSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (primaryChannel != null) palette.ink2 else palette.ink3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        if (primaryChannel != null) {
-                            val rowModifier = if (event.id == targetEventId) {
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 68.dp)
-                                    .focusRequester(targetAgendaFocus)
-                            } else {
-                                Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 68.dp)
-                            }
-                            TvCard(
-                                onClick = { onPlayEventChannel(event, primaryChannel) },
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                                focusScale = TvFullWidthFocusScale,
-                                modifier = rowModifier,
-                            ) {
-                                rowContent()
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 68.dp)
-                                    .padding(TvFocusOffset),
-                            ) {
-                                Column(
+            if (visibleEvents.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val emptyTitle = if (sportFilteredEvents.isEmpty()) {
+                        "No hay eventos para este deporte."
+                    } else {
+                        "No hay eventos próximos ni en directo."
+                    }
+                    val emptySubtitle = if (sportFilteredEvents.isEmpty()) {
+                        "Elige otro deporte o pulsa «Todos» para ver la agenda completa."
+                    } else {
+                        "Activa «Ver terminados» para consultar los eventos anteriores."
+                    }
+                    Text(
+                        text = emptyTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.ink,
+                    )
+                    Text(
+                        text = emptySubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.ink2,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = agendaListState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+                ) {
+                    items(agendaRows, key = { it.key }) { row ->
+                        when (row) {
+                            is AgendaListRow.DayHeader -> {
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(TvShape)
-                                        .background(palette.surface.copy(alpha = 0.6f))
-                                        .border(width = 1.dp, color = palette.line, shape = TvShape)
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        .padding(top = 6.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    rowContent()
+                                    Text(
+                                        text = row.label,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = palette.ink,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(1.dp)
+                                            .background(palette.line),
+                                    )
+                                }
+                            }
+
+                            is AgendaListRow.SlotHeader -> {
+                                Text(
+                                    text = row.slot.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.ink3,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
+                                )
+                            }
+
+                            is AgendaListRow.EventRow -> {
+                                val event = row.item.event
+                                val matches = row.matches
+                                val primaryChannel = row.primaryChannel
+                                val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
+                                val timeLabel = if (event.timeKnown) {
+                                    EventAgendaFormat.formatWhenLabel(event)
+                                } else {
+                                    "Hora por confirmar"
+                                }
+                                val sportCompetition = AgendaListModel.formatSportCompetition(event)
+                                val isProvisional = AgendaListModel.isProvisional(event)
+                                val hasAlternatives = AgendaListModel.hasAlternativeChannels(matches)
+                                val secondaryMeta = AgendaListModel.formatSecondaryMeta(
+                                    event = event,
+                                    matches = matches,
+                                    emptyChannelLabel = "Sin canal asignado",
+                                )
+                                val rowContent: @Composable () -> Unit = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = timeLabel,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (primaryChannel != null) palette.primary else palette.ink3,
+                                            maxLines = 1,
+                                        )
+                                        if (temporalStatus == AgendaEventTemporalStatus.Live) {
+                                            Text(
+                                                text = "En directo",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.onPrimary,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .clip(TvShape)
+                                                    .background(palette.primary)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
+                                            Text(
+                                                text = "Terminado",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.ink2,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .clip(TvShape)
+                                                    .border(1.dp, palette.lineStrong, TvShape)
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        if (isProvisional) {
+                                            Text(
+                                                text = "provisional",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.ink2,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .clip(TvShape)
+                                                    .border(1.dp, palette.lineStrong, TvShape)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                        Text(
+                                            text = event.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = if (primaryChannel != null) palette.ink else palette.ink2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = sportCompetition,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.ink2,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = secondaryMeta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (primaryChannel != null) palette.ink2 else palette.ink3,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                if (primaryChannel != null) {
+                                    val rowFocusRequester = if (event.id == targetEventId) {
+                                        targetAgendaFocus
+                                    } else {
+                                        eventFocusRequesters.getOrPut(event.id) { FocusRequester() }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        TvCard(
+                                            onClick = { onPlayEventChannel(event, primaryChannel) },
+                                            onLongClick = if (hasAlternatives) {
+                                                {
+                                                    pickerState = AgendaChannelPickerStateMachine.open(
+                                                        eventId = event.id,
+                                                        matches = matches,
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                            focusScale = TvFullWidthFocusScale,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 68.dp)
+                                                .focusRequester(rowFocusRequester),
+                                        ) {
+                                            rowContent()
+                                        }
+                                        if (hasAlternatives) {
+                                            TvButton(
+                                                text = "Canales (${matches.size})",
+                                                variant = TvButtonVariant.Secondary,
+                                                onClick = {
+                                                    pickerState = AgendaChannelPickerStateMachine.open(
+                                                        eventId = event.id,
+                                                        matches = matches,
+                                                    )
+                                                },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 68.dp)
+                                            .padding(TvFocusOffset),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(TvShape)
+                                                .background(palette.surface.copy(alpha = 0.6f))
+                                                .border(width = 1.dp, color = palette.line, shape = TvShape)
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                        ) {
+                                            rowContent()
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (activePickerRow != null) {
+            val pickerEvent = activePickerRow.item.event
+            val pickerTime = if (pickerEvent.timeKnown) {
+                EventAgendaFormat.formatWhenLabel(pickerEvent)
+            } else {
+                "Hora por confirmar"
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.bg.copy(alpha = 0.86f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 380.dp, max = 560.dp)
+                        .clip(TvShape)
+                        .background(palette.surface)
+                        .border(width = 1.dp, color = palette.lineStrong, shape = TvShape)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Elegir canal",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.ink,
+                    )
+                    Text(
+                        text = "${pickerEvent.title} · $pickerTime",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.ink2,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        activePickerRow.matches.forEachIndexed { index, channel ->
+                            val label = if (index == 0) {
+                                "${channel.name} (Principal)"
+                            } else {
+                                channel.name
+                            }
+                            TvButton(
+                                text = label,
+                                variant = if (index == 0) {
+                                    TvButtonVariant.Primary
+                                } else {
+                                    TvButtonVariant.Secondary
+                                },
+                                onClick = {
+                                    pickerState = AgendaChannelPickerStateMachine.onChannelSelected()
+                                    onPlayEventChannel(pickerEvent, channel)
+                                },
+                                modifier = if (index == 0) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(pickerPrimaryFocus)
+                                } else {
+                                    Modifier.fillMaxWidth()
+                                },
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TvButton(
+                            text = "Cerrar",
+                            variant = TvButtonVariant.Secondary,
+                            onClick = {
+                                pickerState = AgendaChannelPickerStateMachine.dismiss(pickerState)
+                            },
+                        )
                     }
                 }
             }

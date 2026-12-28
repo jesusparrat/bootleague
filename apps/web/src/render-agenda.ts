@@ -1,5 +1,8 @@
 import {
+  AGENDA_TIME_SLOT_LABELS,
+  AGENDA_TIME_SLOTS,
   agendaEventTemporalStatus,
+  currentMadridServiceDay,
   filterVisibleAgendaEvents,
   formatMadrid,
   groupEventsByMadridServiceDay,
@@ -54,7 +57,7 @@ export function initAgenda(
     const items = visibleEvents
       .map((event) => `${event.id}:${agendaEventTemporalStatus(event, nowMs)}`)
       .join(",");
-    return `${showFinished ? "1" : "0"}|${items}`;
+    return `${currentMadridServiceDay(nowMs)}|${showFinished ? "1" : "0"}|${items}`;
   }
 
   function stopClockTicker(): void {
@@ -286,7 +289,7 @@ export function initAgenda(
     }
     const manage = canManageCatalog(state.sessionRole);
 
-    const groups = groupEventsByMadridServiceDay(visibleEvents);
+    const groups = groupEventsByMadridServiceDay(visibleEvents, nowMs);
     for (const group of groups) {
       const dayHeading = document.createElement("li");
       dayHeading.className = "agenda-day-heading";
@@ -294,17 +297,18 @@ export function initAgenda(
       dayHeading.textContent = group.label;
       dom.agendaList.append(dayHeading);
 
-      for (const event of group.daytime) {
-        dom.agendaList.append(renderEventRow(event, manage, nowMs, openMoreEventIds));
-      }
+      for (const slot of AGENDA_TIME_SLOTS) {
+        const slotEvents = group[slot];
+        if (slotEvents.length === 0) continue;
+        const slotHeading = document.createElement("li");
+        slotHeading.className = slot === "madrugada"
+          ? "agenda-slot-heading agenda-madrugada-heading"
+          : "agenda-slot-heading";
+        slotHeading.dataset.slot = slot;
+        slotHeading.textContent = AGENDA_TIME_SLOT_LABELS[slot];
+        dom.agendaList.append(slotHeading);
 
-      if (group.madrugada.length > 0) {
-        const madrugadaHeading = document.createElement("li");
-        madrugadaHeading.className = "agenda-madrugada-heading";
-        madrugadaHeading.textContent = "Madrugada";
-        dom.agendaList.append(madrugadaHeading);
-
-        for (const event of group.madrugada) {
+        for (const event of slotEvents) {
           dom.agendaList.append(renderEventRow(event, manage, nowMs, openMoreEventIds));
         }
       }
