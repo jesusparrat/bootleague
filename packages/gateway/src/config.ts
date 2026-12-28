@@ -22,6 +22,7 @@ export type Config = {
   sessionOpenRateWindowMs: number;
   ttlMs: number;
   viewerGraceMs: number;
+  startupTimeoutMs: number;
   hlsCookieTtlSec: number;
   secureCookie: SecureCookieMode;
   corsOrigins: string[];
@@ -71,6 +72,11 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     viewerGraceMs: nonNegativeInt(
       env.SESSION_VIEWER_GRACE_MS,
       env.NODE_ENV === "test" ? 0 : 45_000,
+      MAX_TIMER_MS,
+    ),
+    startupTimeoutMs: nonNegativeInt(
+      env.SESSION_STARTUP_TIMEOUT_MS,
+      25_000,
       MAX_TIMER_MS,
     ),
     // Cookie Max-Age y exp en ms (ttlSec * 1000); no alimenta setTimeout.
