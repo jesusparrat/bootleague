@@ -14,11 +14,16 @@ import {
 import { startMock } from "../../mock-engine/src/server.ts";
 import {
   createCatalogChecker,
+  createRealAceStreamProbe,
   createSafeHlsProbe,
+  MAX_REAL_CATALOG_CHECK_SOURCES,
+  type AceStreamProbeFn,
   type HlsProbeFn,
 } from "../src/catalogCheck.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
+import type { Engine, PlaybackHandle } from "../src/engine.ts";
+import { HttpError } from "../src/errors.ts";
 import { createApp } from "../src/server.ts";
 import { ace, headers, TOKEN } from "./stack.ts";
 
@@ -87,10 +92,17 @@ function uuid(n: number): string {
 async function startCheckStack(opts: {
   catalog: Catalog;
   inMemoryCatalog?: boolean;
+  engine?: Engine;
   hlsProbe?: HlsProbeFn;
+  realAcestreamProbe?: AceStreamProbeFn;
   concurrency?: number;
   maxChannels?: number;
   maxSources?: number;
+  realMaxSources?: number;
+  realSourceTimeoutMs?: number;
+  realTotalTimeoutMs?: number;
+  realCatalogCheckRateLimit?: number;
+  realCatalogCheckRateWindowMs?: number;
   engineProbe?: () => Promise<{ ok: boolean; version: string | null }>;
 }) {
   const clock = manualClock(Date.UTC(2026, 11, 27, 13, 0, 0));
@@ -111,11 +123,18 @@ async function startCheckStack(opts: {
   }, clock);
 
   const server = createApp(config, {
+    engine: opts.engine,
+    realCatalogCheckRateLimit: opts.realCatalogCheckRateLimit,
+    realCatalogCheckRateWindowMs: opts.realCatalogCheckRateWindowMs,
     catalogCheckerOptions: {
       hlsProbe: opts.hlsProbe,
+      realAcestreamProbe: opts.realAcestreamProbe,
       concurrency: opts.concurrency,
       maxChannels: opts.maxChannels,
       maxSources: opts.maxSources,
+      realMaxSources: opts.realMaxSources,
+      realSourceTimeoutMs: opts.realSourceTimeoutMs,
+      realTotalTimeoutMs: opts.realTotalTimeoutMs,
     },
     ...(opts.engineProbe || opts.inMemoryCatalog
       ? {
@@ -123,10 +142,15 @@ async function startCheckStack(opts: {
             readCatalog: async () => opts.catalog,
             clock,
             engineProbe: opts.engineProbe ?? (async () => ({ ok: true, version: "test" })),
+            engine: opts.engine,
             hlsProbe: opts.hlsProbe,
+            realAcestreamProbe: opts.realAcestreamProbe,
             concurrency: opts.concurrency,
             maxChannels: opts.maxChannels,
             maxSources: opts.maxSources,
+            realMaxSources: opts.realMaxSources,
+            realSourceTimeoutMs: opts.realSourceTimeoutMs,
+            realTotalTimeoutMs: opts.realTotalTimeoutMs,
           }),
         }
       : {}),
@@ -215,6 +239,65 @@ describe("POST /v1/catalog/check", () => {
         body: JSON.stringify({ channelIds: [123] }),
       });
       assert.equal(numberItem.status, 400);
+
+      const badMode = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "deep" }),
+      });
+      assert.equal(badMode.status, 400);
+
+      const duplicateRealChannels = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real", channelIds: [uuid(1), uuid(1)] }),
+      });
+      assert.equal(duplicateRealChannels.status, 400);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("deduplica silenciosamente channelIds repetidos en modo metadata (u omitido) y los rechaza con 400 en modo real", async () => {
+    const c1 = makeHlsChannel(uuid(9001), "Canal Dedup", uuid(9101), "https://example.test/ok.m3u8");
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel],
+      sources: [c1.source],
+      events: [],
+    };
+    const hlsProbe: HlsProbeFn = async () => ({ status: "ok", latencyMs: 5, httpStatus: 200, reason: null });
+    const stack = await startCheckStack({ catalog, hlsProbe });
+    try {
+      const omittedRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(omittedRes.status, 200);
+      const omittedBody = await omittedRes.json() as CatalogCheckResponse;
+      assert.equal(omittedBody.mode, "metadata");
+      assert.equal(omittedBody.summary.totalChannels, 1);
+      assert.equal(omittedBody.summary.checkedChannels, 1);
+      assert.equal(omittedBody.channels[0]?.channelId, uuid(9001));
+
+      const metadataRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "metadata", channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(metadataRes.status, 200);
+      const metadataBody = await metadataRes.json() as CatalogCheckResponse;
+      assert.equal(metadataBody.mode, "metadata");
+      assert.equal(metadataBody.summary.totalChannels, 1);
+      assert.equal(metadataBody.channels[0]?.channelId, uuid(9001));
+
+      const realRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real", channelIds: [uuid(9001), uuid(9001)] }),
+      });
+      assert.equal(realRes.status, 400);
     } finally {
       await stack.close();
     }
@@ -449,6 +532,424 @@ describe("POST /v1/catalog/check", () => {
       gate.resolve();
       const firstRes = await first;
       assert.equal(firstRes.status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("mode real abre, comprueba #EXTM3U y para siempre en el motor sin filtrar URLs internas ni mutar el catálogo", async () => {
+    const c1 = makeAceChannel(uuid(7001), "Ace Real 1", uuid(7101), ace("a"));
+    const c2 = makeAceChannel(uuid(7002), "Ace Real 2", uuid(7102), ace("b"));
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel, c2.channel],
+      sources: [c1.source, c2.source],
+      events: [],
+    };
+
+    const stack = await startCheckStack({ catalog });
+    try {
+      const beforeCatalogRes = await fetch(`${stack.base}/v1/catalog`, { headers: headers() });
+      const beforeCatalog = await beforeCatalogRes.json() as Catalog;
+
+      const res = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json() as CatalogCheckResponse;
+      assert.equal(body.mode, "real");
+      assert.equal(body.summary.ok, 2);
+      assert.equal(body.channels[0]?.status, "ok");
+      assert.equal(body.channels[0]?.sources[0]?.httpStatus, 200);
+      assert.equal(body.channels[1]?.status, "ok");
+
+      const snap = stack.mock.snapshot();
+      assert.equal(snap.opens.length, 2);
+      assert.ok(snap.opens.every((o) => o.useApiStop));
+      assert.equal(snap.stops.length, 2);
+      assert.equal(snap.active.length, 0);
+
+      const serialized = JSON.stringify(body);
+      assert.ok(!serialized.includes(stack.mock.url), "no debe filtrar URL del motor");
+      assert.ok(!serialized.includes("/ace/"), "no debe filtrar rutas /ace/");
+      assert.ok(!serialized.includes("127.0.0.1"), "no debe filtrar loopback del motor");
+
+      const afterCatalogRes = await fetch(`${stack.base}/v1/catalog`, { headers: headers() });
+      const afterCatalog = await afterCatalogRes.json() as Catalog;
+      assert.deepEqual(afterCatalog, beforeCatalog);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("mode real ejecuta AceStream en serie (concurrencia 1) aunque el cliente pida concurrencia mayor", async () => {
+    const c1 = makeAceChannel(uuid(7201), "Serie 1", uuid(7301), ace("1"));
+    const c2 = makeAceChannel(uuid(7202), "Serie 2", uuid(7302), ace("2"));
+    const c3 = makeAceChannel(uuid(7203), "Serie 3", uuid(7303), ace("3"));
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel, c2.channel, c3.channel],
+      sources: [c1.source, c2.source, c3.source],
+      events: [],
+    };
+
+    let activeOpens = 0;
+    let maxActiveOpens = 0;
+    const stopped: string[] = [];
+    const fakeEngine: Engine = {
+      async open(aceId) {
+        activeOpens += 1;
+        maxActiveOpens = Math.max(maxActiveOpens, activeOpens);
+        await new Promise((r) => setTimeout(r, 10));
+        return {
+          aceId,
+          infohash: aceId,
+          playbackPath: `/ace/m/${aceId}/tok.m3u8`,
+          commandPath: `/ace/cmd/${aceId}/tok`,
+          statPath: null,
+        };
+      },
+      async fetch() {
+        await new Promise((r) => setTimeout(r, 10));
+        return {
+          status: 200,
+          contentType: "application/vnd.apple.mpegurl",
+          contentLength: null,
+          contentRange: null,
+          acceptRanges: null,
+          text: async () => "#EXTM3U\n#EXT-X-VERSION:3\n",
+          stream: null,
+        };
+      },
+      async stop(handle) {
+        stopped.push(handle.aceId);
+        activeOpens -= 1;
+      },
+      async stat() {
+        return { ok: false, reason: "no_stat_url" };
+      },
+      async probe() {
+        return { ok: true, version: "fake-1" };
+      },
+    };
+
+    const stack = await startCheckStack({
+      catalog,
+      engine: fakeEngine,
+      concurrency: 4,
+    });
+    try {
+      const res = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real", concurrency: 8 }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json() as CatalogCheckResponse;
+      assert.equal(body.summary.ok, 3);
+      assert.equal(maxActiveOpens, 1, `concurrencia real observada ${maxActiveOpens} !== 1`);
+      assert.equal(stopped.length, 3);
+      assert.equal(activeOpens, 0);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("createRealAceStreamProbe garantiza engine.stop en finally en 503, manifiesto invalido, timeout y error de stop sin filtrar URLs", async () => {
+    const engineState = { ok: true, version: "test" };
+
+    // 1) HTTP 503 on fetch + stop throws (cleanup failure logged, does not mask 503)
+    const stopped503: string[] = [];
+    const engine503: Engine = {
+      async open(aceId): Promise<PlaybackHandle> {
+        return {
+          aceId,
+          infohash: aceId,
+          playbackPath: `/ace/m/${aceId}/tok.m3u8`,
+          commandPath: `/ace/cmd/${aceId}/tok`,
+          statPath: null,
+        };
+      },
+      async fetch() {
+        return {
+          status: 503,
+          contentType: "text/plain",
+          contentLength: null,
+          contentRange: null,
+          acceptRanges: null,
+          text: async () => "unavailable",
+          stream: null,
+        };
+      },
+      async stop(handle) {
+        stopped503.push(handle.aceId);
+        throw new HttpError(502, "fallo al parar");
+      },
+      async stat() {
+        return { ok: false, reason: "no_stat_url" };
+      },
+      async probe() {
+        return engineState;
+      },
+    };
+    const probe503 = createRealAceStreamProbe(engine503);
+    const res503 = await probe503(ace("c"), { timeoutMs: 2_000, engineState });
+    assert.equal(res503.status, "unreachable");
+    assert.equal(res503.httpStatus, 503);
+    assert.deepEqual(stopped503, [ace("c")]);
+
+    // 2) HTTP 200 without #EXTM3U
+    const stoppedBadM3u: string[] = [];
+    const engineBadM3u: Engine = {
+      ...engine503,
+      async fetch() {
+        return {
+          status: 200,
+          contentType: "text/plain",
+          contentLength: null,
+          contentRange: null,
+          acceptRanges: null,
+          text: async () => "buscando peers",
+          stream: null,
+        };
+      },
+      async stop(handle) {
+        stoppedBadM3u.push(handle.aceId);
+      },
+    };
+    const resBadM3u = await createRealAceStreamProbe(engineBadM3u)(ace("d"), { timeoutMs: 2_000, engineState });
+    assert.equal(resBadM3u.status, "unreachable");
+    assert.equal(resBadM3u.httpStatus, 200);
+    assert.deepEqual(stoppedBadM3u, [ace("d")]);
+
+    // 3) Timeout during fetch guarantees stop in finally
+    const stoppedTimeout: string[] = [];
+    const engineTimeout: Engine = {
+      ...engine503,
+      async fetch(_path, { signal }) {
+        return await new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(new HttpError(499, "cancelada")), { once: true });
+        });
+      },
+      async stop(handle) {
+        stoppedTimeout.push(handle.aceId);
+      },
+    };
+    const resTimeout = await createRealAceStreamProbe(engineTimeout)(ace("e"), { timeoutMs: 30, engineState });
+    assert.equal(resTimeout.status, "timeout");
+    assert.equal(resTimeout.httpStatus, null);
+    assert.deepEqual(stoppedTimeout, [ace("e")]);
+
+    // 4) Error message containing internal URL is sanitized and never leaked
+    const engineLeak: Engine = {
+      ...engine503,
+      async open() {
+        throw new HttpError(502, "Error conectando a http://127.0.0.1:6878/ace/manifest.m3u8");
+      },
+    };
+    const resLeak = await createRealAceStreamProbe(engineLeak)(ace("f"), { timeoutMs: 2_000, engineState });
+    assert.equal(resLeak.status, "unreachable");
+    assert.ok(!resLeak.reason?.includes("127.0.0.1"));
+    assert.ok(!resLeak.reason?.includes("/ace/"));
+    assert.ok(!resLeak.reason?.includes("http://"));
+  });
+
+  it("rechaza mode real con 409 catalog_check_playback_active si hay sesiones activas y permite metadata", async () => {
+    const c1 = makeAceChannel(uuid(7401), "Canal Activo", uuid(7501), ace("a"));
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel],
+      sources: [c1.source],
+      events: [],
+    };
+    const stack = await startCheckStack({ catalog });
+    try {
+      const openRes = await fetch(`${stack.base}/v1/sessions`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ aceId: ace("a") }),
+      });
+      assert.equal(openRes.status, 201);
+      const session = await openRes.json() as { sessionId: string; playbackId: string };
+
+      const realRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(realRes.status, 409);
+      const realErr = await realRes.json() as { code?: string };
+      assert.equal(realErr.code, "catalog_check_playback_active");
+
+      // Metadata mode still works while playback is active
+      const metaRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "metadata" }),
+      });
+      assert.equal(metaRes.status, 200);
+
+      // Releasing the playback session allows real mode (409 did not consume rate limit)
+      const releaseRes = await fetch(
+        `${stack.base}/v1/sessions/${session.sessionId}/viewers/${session.playbackId}`,
+        { method: "DELETE", headers: headers() },
+      );
+      assert.equal(releaseRes.status, 200);
+
+      const realAfterRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(realAfterRes.status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("aplica rate limit por dispositivo en mode real y permite volver tras la ventana", async () => {
+    const c1 = makeAceChannel(uuid(7601), "Rate Canal", uuid(7701), ace("a"));
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel],
+      sources: [c1.source],
+      events: [],
+    };
+    const stack = await startCheckStack({
+      catalog,
+      realCatalogCheckRateLimit: 1,
+      realCatalogCheckRateWindowMs: 30_000,
+    });
+    try {
+      const first = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(first.status, 200);
+
+      const second = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(second.status, 429);
+      assert.ok(Number(second.headers.get("retry-after")) >= 1);
+      const rateErr = await second.json() as { code?: string };
+      assert.equal(rateErr.code, "catalog_check_real_rate_limit");
+
+      // Metadata mode is unaffected by real rate limit
+      const meta = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "metadata" }),
+      });
+      assert.equal(meta.status, 200);
+
+      // Advance clock past rate limit window
+      stack.clock.advance(30_000);
+      const third = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(third.status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("aplica tope de 20 fuentes en mode real y deduplica hashes repetidos", async () => {
+    const channels: Channel[] = [];
+    const sources: Source[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      const hex = (0x20 + i).toString(16).padStart(2, "0");
+      const hash = hex.repeat(20);
+      const entry = makeAceChannel(uuid(8000 + i), `Real ${i}`, uuid(8100 + i), hash);
+      channels.push(entry.channel);
+      sources.push(entry.source);
+    }
+    const catalog: Catalog = { version: 1, channels, sources, events: [] };
+
+    const stack = await startCheckStack({ catalog });
+    try {
+      const res = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json() as CatalogCheckResponse;
+      assert.equal(body.summary.totalSources, 25);
+      assert.equal(body.summary.checkedSources, MAX_REAL_CATALOG_CHECK_SOURCES);
+      assert.equal(body.summary.skippedSources, 5);
+      assert.equal(body.summary.ok, MAX_REAL_CATALOG_CHECK_SOURCES);
+      assert.equal(stack.mock.snapshot().active.length, 0);
+    } finally {
+      await stack.close();
+    }
+
+    // Duplicate AceStream hash across two sources only opens once
+    const dup1 = makeAceChannel(uuid(8201), "Dup 1", uuid(8301), ace("7"));
+    const dup2 = makeAceChannel(uuid(8202), "Dup 2", uuid(8302), ace("7"));
+    const dupStack = await startCheckStack({
+      catalog: {
+        version: 1,
+        channels: [dup1.channel, dup2.channel],
+        sources: [dup1.source, dup2.source],
+        events: [],
+      },
+    });
+    try {
+      const res = await fetch(`${dupStack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json() as CatalogCheckResponse;
+      assert.equal(body.summary.ok, 2);
+      assert.equal(dupStack.mock.snapshot().opens.length, 1);
+      assert.equal(dupStack.mock.snapshot().stops.length, 1);
+      assert.equal(dupStack.mock.snapshot().active.length, 0);
+    } finally {
+      await dupStack.close();
+    }
+  });
+
+  it("respeta el timeout total de operación en mode real", async () => {
+    const c1 = makeAceChannel(uuid(8401), "T1", uuid(8501), ace("1"));
+    const c2 = makeAceChannel(uuid(8402), "T2", uuid(8502), ace("2"));
+    const catalog: Catalog = {
+      version: 1,
+      channels: [c1.channel, c2.channel],
+      sources: [c1.source, c2.source],
+      events: [],
+    };
+    let probeCalls = 0;
+    const stack = await startCheckStack({
+      catalog,
+      realTotalTimeoutMs: 40,
+      realSourceTimeoutMs: 1_000,
+      realAcestreamProbe: async () => {
+        probeCalls += 1;
+        await new Promise((r) => setTimeout(r, 50));
+        return { status: "ok", latencyMs: 50, httpStatus: 200, reason: null };
+      },
+    });
+    try {
+      const res = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json() as CatalogCheckResponse;
+      assert.equal(probeCalls, 1);
+      assert.equal(body.channels[0]?.status, "ok");
+      assert.equal(body.channels[1]?.status, "timeout");
     } finally {
       await stack.close();
     }

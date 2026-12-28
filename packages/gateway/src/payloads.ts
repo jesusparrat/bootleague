@@ -3,6 +3,7 @@ import {
   SPORTS,
   type AddChannelSourceRequest,
   type AgendaEvent,
+  type CatalogCheckMode,
   type CatalogCheckRequest,
   type EventInput,
   type ImportEventsRequest,
@@ -220,23 +221,39 @@ export function parseOptionalGroups(value: unknown): string[] | undefined {
 }
 
 export function parseCatalogCheckRequest(body: Record<string, unknown>): CatalogCheckRequest {
-  if (!("channelIds" in body) || body.channelIds === undefined) {
-    return {};
-  }
-  const items = requireStringArray(body.channelIds, "channelIds");
-  const seen = new Set<string>();
-  const channelIds: string[] = [];
-  for (const item of items) {
-    const trimmed = item.trim();
-    if (!trimmed) {
-      throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
+  const req: CatalogCheckRequest = {};
+
+  if ("mode" in body && body.mode !== undefined) {
+    if (body.mode !== "metadata" && body.mode !== "real") {
+      throw new HttpError(400, "mode tiene que ser metadata o real.");
     }
-    if (!seen.has(trimmed)) {
+    req.mode = body.mode as CatalogCheckMode;
+  }
+
+  const mode: CatalogCheckMode = req.mode ?? "metadata";
+
+  if ("channelIds" in body && body.channelIds !== undefined) {
+    const items = requireStringArray(body.channelIds, "channelIds");
+    const seen = new Set<string>();
+    const channelIds: string[] = [];
+    for (const item of items) {
+      const trimmed = item.trim();
+      if (!trimmed) {
+        throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
+      }
+      if (seen.has(trimmed)) {
+        if (mode === "real") {
+          throw new HttpError(400, "channelIds no puede contener duplicados.");
+        }
+        continue;
+      }
       seen.add(trimmed);
       channelIds.push(trimmed);
     }
+    req.channelIds = channelIds;
   }
-  return { channelIds };
+
+  return req;
 }
 
 export function parseImportEvents(body: Record<string, unknown>): ImportEventsRequest {

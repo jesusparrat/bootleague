@@ -2,6 +2,7 @@ import {
   normalizeAceId,
   type Catalog,
   type CatalogCheckChannelResult,
+  type CatalogCheckMode,
   type CatalogCheckRequest,
   type CatalogCheckResponse,
   type CatalogCheckSourceResult,
@@ -11,7 +12,9 @@ import {
   type SourceKind,
 } from "@bootleague/domain";
 import type { Clock } from "./clock.ts";
+import type { Engine, PlaybackHandle } from "./engine.ts";
 import { HttpError } from "./errors.ts";
+import { log } from "./log.ts";
 import {
   SafeFetchError,
   safeFetchBytes,
@@ -21,8 +24,14 @@ import {
 
 export const MAX_CATALOG_CHECK_CHANNELS = 50;
 export const MAX_CATALOG_CHECK_SOURCES = 100;
+export const MAX_REAL_CATALOG_CHECK_SOURCES = 20;
 export const DEFAULT_CATALOG_CHECK_CONCURRENCY = 4;
+export const REAL_CATALOG_CHECK_CONCURRENCY = 1;
 export const DEFAULT_CATALOG_CHECK_TIMEOUT_MS = 5_000;
+export const DEFAULT_REAL_CATALOG_CHECK_SOURCE_TIMEOUT_MS = 8_000;
+export const DEFAULT_REAL_CATALOG_CHECK_TOTAL_TIMEOUT_MS = 60_000;
+export const DEFAULT_REAL_CATALOG_CHECK_RATE_LIMIT = 1;
+export const DEFAULT_REAL_CATALOG_CHECK_RATE_WINDOW_MS = 60_000;
 export const DEFAULT_HLS_PROBE_MAX_BYTES = 16 * 1024;
 export const DEFAULT_HLS_PROBE_MAX_REDIRECTS = 3;
 
@@ -49,12 +58,18 @@ export type CatalogCheckerOptions = {
   readCatalog: () => Promise<Catalog>;
   clock: Clock;
   engineProbe: EngineProbeFn;
+  engine?: Engine;
   hlsProbe?: HlsProbeFn;
   acestreamProbe?: AceStreamProbeFn;
+  realAcestreamProbe?: AceStreamProbeFn;
+  hasActivePlaybackSessions?: () => boolean;
   concurrency?: number;
   timeoutMs?: number;
   maxChannels?: number;
   maxSources?: number;
+  realMaxSources?: number;
+  realSourceTimeoutMs?: number;
+  realTotalTimeoutMs?: number;
   resolver?: SafeFetchResolver;
   transport?: SafeFetchTransport;
 };
@@ -172,6 +187,142 @@ export function createDefaultAceStreamProbe(): AceStreamProbeFn {
   };
 }
 
+const INTERNAL_URL_PATTERN = /https?:\/\/|\/ace\/|127\.0\.0\.1|localhost|::1/i;
+
+function sanitizeProbeReason(message: string, fallback: string): string {
+  const trimmed = message.trim();
+  if (!trimmed || INTERNAL_URL_PATTERN.test(trimmed)) return fallback;
+  return trimmed;
+}
+
+function isTimeoutError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true;
+  if (error instanceof HttpError && (error.status === 504 || error.status === 499)) return true;
+  if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+    return true;
+  }
+  return false;
+}
+
+export function createRealAceStreamProbe(engine: Engine): AceStreamProbeFn {
+  async function stopHandleSafely(handle: PlaybackHandle): Promise<void> {
+    try {
+      await engine.stop(handle);
+    } catch (error) {
+      log("warn", "no se pudo parar sesión de comprobación real en el motor", {
+        ace: handle.aceId.slice(0, 6),
+        message: error instanceof Error ? error.message : "error",
+      });
+    }
+  }
+
+  return async (aceId, { timeoutMs, engineState }): Promise<SourceProbeResult> => {
+    const startedAt = Date.now();
+    const normalized = normalizeAceId(aceId);
+    if (!normalized) {
+      return {
+        status: "unsupported",
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        httpStatus: null,
+        reason: "Identificador AceStream no válido (40 caracteres hexadecimales).",
+      };
+    }
+    if (!engineState.ok) {
+      return {
+        status: "unreachable",
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        httpStatus: null,
+        reason: "El motor AceStream no responde.",
+      };
+    }
+
+    const effectiveTimeoutMs = Math.max(1, timeoutMs);
+    const controller = new AbortController();
+    let timedOut = false;
+    let handle: PlaybackHandle | null = null;
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+        reject(new HttpError(504, "Tiempo de espera agotado."));
+      }, effectiveTimeoutMs);
+    });
+
+    try {
+      const openPromise = engine.open(normalized);
+      void openPromise.then((lateHandle) => {
+        if (timedOut) {
+          void stopHandleSafely(lateHandle);
+        }
+      }, () => undefined);
+
+      handle = await Promise.race([openPromise, timeoutPromise]);
+
+      const upstream = await Promise.race([
+        engine.fetch(handle.playbackPath, { signal: controller.signal }),
+        timeoutPromise,
+      ]);
+
+      if (upstream.status !== 200) {
+        return {
+          status: "unreachable",
+          latencyMs: Math.max(0, Date.now() - startedAt),
+          httpStatus: upstream.status,
+          reason: `HTTP ${upstream.status}.`,
+        };
+      }
+
+      const text = await Promise.race([upstream.text(), timeoutPromise]);
+      if (!text.includes("#EXTM3U")) {
+        return {
+          status: "unreachable",
+          latencyMs: Math.max(0, Date.now() - startedAt),
+          httpStatus: upstream.status,
+          reason: "El manifiesto HLS no es válido (#EXTM3U ausente).",
+        };
+      }
+
+      return {
+        status: "ok",
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        httpStatus: upstream.status,
+        reason: null,
+      };
+    } catch (error) {
+      const latencyMs = Math.max(0, Date.now() - startedAt);
+      if (timedOut || isTimeoutError(error, controller.signal)) {
+        return {
+          status: "timeout",
+          latencyMs,
+          httpStatus: null,
+          reason: "Tiempo de espera agotado.",
+        };
+      }
+      if (error instanceof HttpError) {
+        return {
+          status: "unreachable",
+          latencyMs,
+          httpStatus: error.status,
+          reason: sanitizeProbeReason(error.message, "Error al comprobar la fuente AceStream."),
+        };
+      }
+      return {
+        status: "unreachable",
+        latencyMs,
+        httpStatus: null,
+        reason: "Error al comprobar la fuente AceStream.",
+      };
+    } finally {
+      if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+      if (handle) {
+        await stopHandleSafely(handle);
+      }
+    }
+  };
+}
+
 function sourceKindOf(source: Source): SourceKind {
   return source.kind === "hls" ? "hls" : "acestream";
 }
@@ -210,9 +361,16 @@ function selectTargets(
   const skippedChannels = Math.max(0, totalChannels - selectedChannels.length);
 
   const rawSourcesByChannel = new Map<string, Source[]>();
+  const seenSourceIds = new Set<string>();
   let totalSources = 0;
   for (const ch of selectedChannels) {
-    const chSources = catalog.sources.filter((s) => s.channelId === ch.id);
+    const chSources: Source[] = [];
+    for (const s of catalog.sources) {
+      if (s.channelId !== ch.id) continue;
+      if (seenSourceIds.has(s.id)) continue;
+      seenSourceIds.add(s.id);
+      chSources.push(s);
+    }
     rawSourcesByChannel.set(ch.id, chSources);
     totalSources += chSources.length;
   }
@@ -272,11 +430,16 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
   const timeoutMs = options.timeoutMs ?? DEFAULT_CATALOG_CHECK_TIMEOUT_MS;
   const maxChannels = options.maxChannels ?? MAX_CATALOG_CHECK_CHANNELS;
   const maxSources = options.maxSources ?? MAX_CATALOG_CHECK_SOURCES;
+  const realMaxSources = options.realMaxSources ?? MAX_REAL_CATALOG_CHECK_SOURCES;
+  const realSourceTimeoutMs = options.realSourceTimeoutMs ?? DEFAULT_REAL_CATALOG_CHECK_SOURCE_TIMEOUT_MS;
+  const realTotalTimeoutMs = options.realTotalTimeoutMs ?? DEFAULT_REAL_CATALOG_CHECK_TOTAL_TIMEOUT_MS;
   const hlsProbe = options.hlsProbe ?? createSafeHlsProbe({
     resolver: options.resolver,
     transport: options.transport,
   });
   const acestreamProbe = options.acestreamProbe ?? createDefaultAceStreamProbe();
+  const realAcestreamProbe = options.realAcestreamProbe
+    ?? (options.engine ? createRealAceStreamProbe(options.engine) : null);
 
   let running = false;
 
@@ -286,6 +449,44 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
     },
 
     async check(request: CatalogCheckRequest = {}): Promise<CatalogCheckResponse> {
+      const mode: CatalogCheckMode = request.mode ?? "metadata";
+      let normalizedChannelIds: string[] | undefined;
+      if (request.channelIds !== undefined) {
+        const seenChannels = new Set<string>();
+        normalizedChannelIds = [];
+        for (const id of request.channelIds) {
+          const trimmed = id.trim();
+          if (!trimmed) {
+            throw new HttpError(400, "channelIds no puede contener cadenas vacías.");
+          }
+          if (seenChannels.has(trimmed)) {
+            if (mode === "real") {
+              throw new HttpError(400, "channelIds no puede contener duplicados.");
+            }
+            continue;
+          }
+          seenChannels.add(trimmed);
+          normalizedChannelIds.push(trimmed);
+        }
+      }
+
+      if (mode === "real") {
+        if (options.hasActivePlaybackSessions?.()) {
+          throw new HttpError(
+            409,
+            "No se puede ejecutar la comprobación real mientras haya sesiones de reproducción activas.",
+            "catalog_check_playback_active",
+          );
+        }
+        if (!realAcestreamProbe) {
+          throw new HttpError(
+            503,
+            "La comprobación real de AceStream no está disponible.",
+            "catalog_check_real_unavailable",
+          );
+        }
+      }
+
       if (running) {
         throw new HttpError(
           409,
@@ -297,10 +498,13 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
       running = true;
       const startedAtMs = options.clock.now();
       const checkedAt = new Date(startedAtMs).toISOString();
+      const deadlineWallMs = Date.now() + realTotalTimeoutMs;
+      const effectiveMaxSources = mode === "real" ? Math.min(maxSources, realMaxSources) : maxSources;
+      const effectiveConcurrency = mode === "real" ? REAL_CATALOG_CHECK_CONCURRENCY : concurrency;
 
       try {
         const catalog = await options.readCatalog();
-        const selection = selectTargets(catalog, request.channelIds, maxChannels, maxSources);
+        const selection = selectTargets(catalog, normalizedChannelIds, maxChannels, effectiveMaxSources);
 
         const flatSources: Source[] = [];
         for (const ch of selection.channels) {
@@ -318,8 +522,30 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
           }
         }
 
+        const realAceCache = new Map<string, SourceProbeResult>();
+
         const tasks = flatSources.map((source) => async (): Promise<CatalogCheckSourceResult> => {
           const kind = sourceKindOf(source);
+          let sourceTimeoutMs = mode === "real" ? realSourceTimeoutMs : timeoutMs;
+
+          if (mode === "real") {
+            const remainingByWall = deadlineWallMs - Date.now();
+            const remainingByClock = realTotalTimeoutMs - Math.max(0, options.clock.now() - startedAtMs);
+            const remainingTotalMs = Math.min(remainingByWall, remainingByClock);
+            if (remainingTotalMs <= 0) {
+              return {
+                sourceId: source.id,
+                channelId: source.channelId,
+                kind,
+                status: "timeout",
+                latencyMs: 0,
+                httpStatus: null,
+                reason: "Tiempo máximo total de comprobación agotado.",
+              };
+            }
+            sourceTimeoutMs = Math.min(realSourceTimeoutMs, remainingTotalMs);
+          }
+
           if (kind === "hls") {
             const url = typeof source.hlsUrl === "string" ? source.hlsUrl.trim() : "";
             if (!url) {
@@ -333,7 +559,7 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
                 reason: "Fuente HLS sin URL.",
               };
             }
-            const probe = await hlsProbe(url, { timeoutMs });
+            const probe = await hlsProbe(url, { timeoutMs: sourceTimeoutMs });
             return {
               sourceId: source.id,
               channelId: source.channelId,
@@ -342,7 +568,38 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
             };
           }
 
-          const probe = await acestreamProbe(source.acestreamId, { timeoutMs, engineState });
+          if (mode === "real") {
+            const normalized = normalizeAceId(source.acestreamId);
+            if (normalized) {
+              const cached = realAceCache.get(normalized);
+              if (cached) {
+                return {
+                  sourceId: source.id,
+                  channelId: source.channelId,
+                  kind,
+                  ...cached,
+                };
+              }
+            }
+            const probe = await realAcestreamProbe!(source.acestreamId, {
+              timeoutMs: sourceTimeoutMs,
+              engineState,
+            });
+            if (normalized) {
+              realAceCache.set(normalized, probe);
+            }
+            return {
+              sourceId: source.id,
+              channelId: source.channelId,
+              kind,
+              ...probe,
+            };
+          }
+
+          const probe = await acestreamProbe(source.acestreamId, {
+            timeoutMs: sourceTimeoutMs,
+            engineState,
+          });
           return {
             sourceId: source.id,
             channelId: source.channelId,
@@ -351,7 +608,7 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
           };
         });
 
-        const probeResults = await runWithConcurrency(tasks, concurrency);
+        const probeResults = await runWithConcurrency(tasks, effectiveConcurrency);
         const bySourceId = new Map<string, CatalogCheckSourceResult>();
         for (const result of probeResults) {
           bySourceId.set(result.sourceId, result);
@@ -380,6 +637,7 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
         });
 
         return {
+          mode,
           checkedAt,
           durationMs: Math.max(0, options.clock.now() - startedAtMs),
           channels,

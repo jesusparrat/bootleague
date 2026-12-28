@@ -30,7 +30,13 @@ import {
   type AuthContext,
   type AuthStore,
 } from "./authStore.ts";
-import { createCatalogChecker, type CatalogChecker, type CatalogCheckerOptions } from "./catalogCheck.ts";
+import {
+  createCatalogChecker,
+  DEFAULT_REAL_CATALOG_CHECK_RATE_LIMIT,
+  DEFAULT_REAL_CATALOG_CHECK_RATE_WINDOW_MS,
+  type CatalogChecker,
+  type CatalogCheckerOptions,
+} from "./catalogCheck.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
 import type { Config } from "./config.ts";
 import {
@@ -91,6 +97,8 @@ export type AppDeps = {
   m3uSourceFetcher?: M3uSourceFetcher;
   catalogChecker?: CatalogChecker;
   catalogCheckerOptions?: Omit<CatalogCheckerOptions, "readCatalog" | "clock" | "engineProbe">;
+  realCatalogCheckRateLimit?: number;
+  realCatalogCheckRateWindowMs?: number;
 };
 
 export type AppServer = Server & {
@@ -149,12 +157,17 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
   const sessionOpenHits = new Map<string, number[]>();
+  const realCatalogCheckHits = new Map<string, number[]>();
+  const realCatalogCheckRateLimit = deps.realCatalogCheckRateLimit ?? DEFAULT_REAL_CATALOG_CHECK_RATE_LIMIT;
+  const realCatalogCheckRateWindowMs = deps.realCatalogCheckRateWindowMs ?? DEFAULT_REAL_CATALOG_CHECK_RATE_WINDOW_MS;
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
   const catalogChecker = deps.catalogChecker ?? createCatalogChecker({
     readCatalog: () => health.readCatalog(),
     clock: config.clock,
     engineProbe: () => engineStatus(),
+    engine,
+    hasActivePlaybackSessions: () => sessions.stats().activeSessions > 0,
     ...deps.catalogCheckerOptions,
   });
 
@@ -255,6 +268,29 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     hits.push(now);
     sessionOpenHits.set(deviceId, hits);
+    return { ok: true };
+  }
+
+  function consumeRealCatalogCheck(deviceId: string): { ok: true } | { ok: false; retryAfterSec: number } {
+    const now = config.clock.now();
+    const windowMs = realCatalogCheckRateWindowMs;
+    const limit = realCatalogCheckRateLimit;
+    for (const [id, timestamps] of realCatalogCheckHits) {
+      const fresh = timestamps.filter((at) => now - at < windowMs);
+      if (fresh.length === 0) {
+        realCatalogCheckHits.delete(id);
+      } else if (fresh.length !== timestamps.length) {
+        realCatalogCheckHits.set(id, fresh);
+      }
+    }
+    const hits = realCatalogCheckHits.get(deviceId) ?? [];
+    if (hits.length >= limit) {
+      const oldest = hits[0] ?? now;
+      realCatalogCheckHits.set(deviceId, hits);
+      return { ok: false, retryAfterSec: Math.max(1, Math.ceil((oldest + windowMs - now) / 1000)) };
+    }
+    hits.push(now);
+    realCatalogCheckHits.set(deviceId, hits);
     return { ok: true };
   }
 
@@ -450,6 +486,32 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!requireAdmin(ctx, res)) return true;
       const body = await readJson(req);
       const input = parseCatalogCheckRequest(body);
+      if (input.mode === "real") {
+        if (sessions.stats().activeSessions > 0) {
+          sendJson(res, 409, {
+            error: "No se puede ejecutar la comprobación real mientras haya sesiones de reproducción activas.",
+            code: "catalog_check_playback_active",
+          });
+          return true;
+        }
+        if (catalogChecker.isRunning()) {
+          sendJson(res, 409, {
+            error: "Ya hay una comprobación del catálogo en curso.",
+            code: "catalog_check_in_progress",
+          });
+          return true;
+        }
+        const rate = consumeRealCatalogCheck(ctx.deviceId);
+        if (!rate.ok) {
+          sendJson(res, 429, {
+            error: "Demasiadas comprobaciones reales del catálogo. Espera un momento.",
+            code: "catalog_check_real_rate_limit",
+          }, {
+            "retry-after": String(rate.retryAfterSec),
+          });
+          return true;
+        }
+      }
       const result = await catalogChecker.check(input);
       sendJson(res, 200, result);
       return true;
