@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -348,6 +350,11 @@ fun PlayerScreen(
                     }
                 }
                 false
+            }
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    hudState = PlayerHudStateMachine.onPointerTap(hudState)
+                }
             },
     ) {
         // Píldora discreta de rebuffering (mantiene último fotograma, visible con o sin HUD)
@@ -413,6 +420,11 @@ fun PlayerScreen(
                             ),
                         ),
                     )
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                        }
+                    }
                     .padding(start = 36.dp, end = 36.dp, top = 48.dp, bottom = 26.dp),
             ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
