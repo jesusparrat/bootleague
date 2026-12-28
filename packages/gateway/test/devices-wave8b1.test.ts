@@ -177,8 +177,6 @@ async function runAuthWorker(options: WorkerRunOptions): Promise<WorkerRunResult
       fault: options.fault,
     },
   });
-  options.onWorker?.(worker);
-
   const abortGate = () => {
     Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
     Atomics.notify(gate, 1);
@@ -186,6 +184,7 @@ async function runAuthWorker(options: WorkerRunOptions): Promise<WorkerRunResult
 
   let result: WorkerRunResult | undefined;
   try {
+    options.onWorker?.(worker);
     return await new Promise<WorkerRunResult>((resolve, reject) => {
       worker.on("message", (msg: WorkerMessage) => {
         if (msg.type === "ready") {
@@ -553,6 +552,50 @@ describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
       }
     } finally {
       await Promise.allSettled(workers.map((w) => w.terminate()));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("termina el worker en finally y aborta la barrera si onWorker lanza una excepción", async () => {
+    const { dir, dbPath, clock, nowIso, d1 } = setupTempAdmins();
+    let terminateCalls = 0;
+    let exited = false;
+    let capturedWorker: Worker | undefined;
+
+    try {
+      const sab = new SharedArrayBuffer(8);
+      const gate = new Int32Array(sab);
+      await assert.rejects(
+        runAuthWorker({
+          sab,
+          dbPath,
+          op: "demote",
+          deviceId: d1.deviceId,
+          nowIso,
+          nowMs: clock.now(),
+          barrierTimeoutMs: 10_000,
+          onWorker: (worker) => {
+            capturedWorker = worker;
+            const origTerminate = worker.terminate.bind(worker);
+            worker.terminate = () => {
+              terminateCalls += 1;
+              return origTerminate();
+            };
+            worker.once("exit", () => {
+              exited = true;
+            });
+            throw new Error("fallo simulado en onWorker");
+          },
+        }),
+        /fallo simulado en onWorker/,
+      );
+      assert.equal(terminateCalls, 1);
+      assert.equal(exited, true);
+      assert.equal(Atomics.load(gate, 1), BARRIER_ABORT);
+    } finally {
+      if (capturedWorker) {
+        await capturedWorker.terminate();
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   });
