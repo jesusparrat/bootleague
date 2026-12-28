@@ -53,6 +53,7 @@ export {
   addEvent,
   addSource,
   importM3u,
+  promoteVerifiedSources,
   recordSourceHealth,
   removeChannel,
   removeEvent,

@@ -80,6 +80,9 @@ export function createCatalogStore(filePath: string): CatalogStore {
       const run = tail.then(async () => {
         const current = await read();
         const result = await fn(current);
+        if (result.catalog === current) {
+          return result.value;
+        }
         await write(parseCatalog(result.catalog));
         return result.value;
       });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -94,6 +95,7 @@ async function startCheckStack(opts: {
   inMemoryCatalog?: boolean;
   engine?: Engine;
   hlsProbe?: HlsProbeFn;
+  realHlsProbe?: HlsProbeFn;
   realAcestreamProbe?: AceStreamProbeFn;
   concurrency?: number;
   maxChannels?: number;
@@ -128,6 +130,7 @@ async function startCheckStack(opts: {
     realCatalogCheckRateWindowMs: opts.realCatalogCheckRateWindowMs,
     catalogCheckerOptions: {
       hlsProbe: opts.hlsProbe,
+      realHlsProbe: opts.realHlsProbe,
       realAcestreamProbe: opts.realAcestreamProbe,
       concurrency: opts.concurrency,
       maxChannels: opts.maxChannels,
@@ -952,6 +955,308 @@ describe("POST /v1/catalog/check", () => {
       assert.equal(body.channels[1]?.status, "timeout");
     } finally {
       await stack.close();
+    }
+  });
+
+  it("D4: modo real reordena establemente B, D, F, A, C, E sin eliminar fuentes, respeta persistencia atómica y cambios concurrentes", async () => {
+    const chId = uuid(9000);
+    const channel: Channel = {
+      id: chId,
+      name: "Canal Mixto",
+      aliases: [],
+      group: "Deportes",
+      broadcaster: null,
+      sports: ["football"],
+    };
+    const mk = (idx: number, label: string, hexChar: string): Source => ({
+      id: uuid(9100 + idx),
+      channelId: chId,
+      acestreamId: ace(hexChar),
+      kind: "acestream",
+      quality: "FHD",
+      label,
+      priority: idx,
+      health: { checks: 1, ok: 0, lastOkAt: null },
+    });
+    const srcA = mk(0, "A", "a"); // HTTP 503
+    const srcB = mk(1, "B", "b"); // 200 + #EXTM3U
+    const srcC = mk(2, "C", "c"); // Timeout
+    const srcD = mk(3, "D", "d"); // 200 + #EXTM3U
+    const srcE = mk(4, "E", "e"); // 200 + invalid body
+    const srcF = mk(5, "F", "f"); // 200 + #EXTM3U
+
+    const catalog: Catalog = {
+      version: 1,
+      channels: [channel],
+      sources: [srcA, srcB, srcC, srcD, srcE, srcF],
+      events: [],
+    };
+
+    const probeGate = deferred<void>();
+    const probeStarted = deferred<void>();
+    let releaseOnFirstCall = false;
+
+    const outcomes = new Map<string, { status: "ok" | "unreachable" | "timeout"; httpStatus: number | null; reason: string | null }>([
+      [srcA.acestreamId, { status: "unreachable", httpStatus: 503, reason: "HTTP 503." }],
+      [srcB.acestreamId, { status: "ok", httpStatus: 200, reason: null }],
+      [srcC.acestreamId, { status: "timeout", httpStatus: null, reason: "Tiempo de espera agotado." }],
+      [srcD.acestreamId, { status: "ok", httpStatus: 200, reason: null }],
+      [srcE.acestreamId, { status: "unreachable", httpStatus: 200, reason: "El manifiesto HLS no es válido (#EXTM3U ausente)." }],
+      [srcF.acestreamId, { status: "ok", httpStatus: 200, reason: null }],
+    ]);
+
+    const stack = await startCheckStack({
+      catalog,
+      realCatalogCheckRateLimit: 10,
+      realAcestreamProbe: async (aceId) => {
+        if (releaseOnFirstCall && aceId === srcA.acestreamId) {
+          probeStarted.resolve();
+          await probeGate.promise;
+        }
+        const out = outcomes.get(aceId)!;
+        return { ...out, latencyMs: 5 };
+      },
+    });
+
+    try {
+      // 1. Modo metadata no altera el orden ni añade reordered
+      const metaRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "metadata" }),
+      });
+      assert.equal(metaRes.status, 200);
+      const metaBody = await metaRes.json() as CatalogCheckResponse;
+      assert.equal(metaBody.reordered, undefined);
+      assert.deepEqual(
+        metaBody.channels[0]?.sources.map((s) => s.sourceId),
+        [srcA.id, srcB.id, srcC.id, srcD.id, srcE.id, srcF.id],
+      );
+
+      // 2. Modo real con modificación concurrente durante el vuelo (añadir fuente G)
+      releaseOnFirstCall = true;
+      const realPromise = fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      await probeStarted.promise;
+
+      const addGRes = await fetch(`${stack.base}/v1/channels/${chId}/sources`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ acestreamId: ace("9"), label: "G", quality: "HD" }),
+      });
+      assert.equal(addGRes.status, 201);
+      const addedG = (await addGRes.json() as { source: Source }).source;
+
+      probeGate.resolve();
+      const realRes = await realPromise;
+      assert.equal(realRes.status, 200);
+      const realBody = await realRes.json() as CatalogCheckResponse;
+      assert.equal(realBody.mode, "real");
+      assert.equal(realBody.reordered, true);
+      // sources contiene solo las 6 fuentes efectivamente comprobadas (sin inventar resultado para G)
+      assert.deepEqual(
+        realBody.channels[0]?.sources.map((s) => s.sourceId),
+        [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id],
+      );
+      // finalSourceIds refleja el orden final completo incluyendo G, en paridad 1:1 con GET /v1/catalog
+      assert.deepEqual(
+        realBody.channels[0]?.finalSourceIds,
+        [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id, addedG.id],
+      );
+
+      const afterRes = await fetch(`${stack.base}/v1/catalog`, { headers: headers() });
+      const afterCatalog = await afterRes.json() as Catalog;
+      assert.equal(afterCatalog.sources.length, 7);
+      assert.deepEqual(
+        afterCatalog.sources.map((s) => s.id),
+        [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id, addedG.id],
+      );
+      assert.deepEqual(realBody.channels[0]?.finalSourceIds, afterCatalog.sources.map((s) => s.id));
+      // Todos los IDs y metadatos originales se conservan intactos
+      const byId = new Map(afterCatalog.sources.map((s) => [s.id, s]));
+      assert.equal(byId.get(srcB.id)?.label, "B");
+      assert.equal(byId.get(srcE.id)?.label, "E");
+      assert.equal(byId.get(addedG.id)?.label, "G");
+      assert.equal(byId.get(srcA.id)?.acestreamId, srcA.acestreamId);
+
+      // 3. Segunda ejecución real con G también fallando es estable y no marca reordered
+      outcomes.set(addedG.acestreamId, { status: "unreachable", httpStatus: 500, reason: "HTTP 500." });
+      releaseOnFirstCall = false;
+      const secondRes = await fetch(`${stack.base}/v1/catalog/check`, {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify({ mode: "real" }),
+      });
+      assert.equal(secondRes.status, 200);
+      const secondBody = await secondRes.json() as CatalogCheckResponse;
+      assert.equal(secondBody.reordered, false);
+      assert.deepEqual(
+        secondBody.channels[0]?.sources.map((s) => s.sourceId),
+        [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id, addedG.id],
+      );
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("D4: createSafeHlsProbe con requireManifest=true rechaza HTTP 200 sin #EXTM3U y HTTP 201", async () => {
+    const resolver = async () => [{ address: "93.184.216.34", family: 4 as const }];
+    const makeTransport = (status: number, body: string) => async () => ({
+      status,
+      headers: { "content-type": "text/plain" },
+      body: Readable.from([Buffer.from(body, "utf8")]),
+    });
+
+    const invalid200 = await createSafeHlsProbe({
+      requireManifest: true,
+      resolver,
+      transport: makeTransport(200, "<html>error page</html>"),
+    })("https://example.test/bad.m3u8", { timeoutMs: 2_000 });
+    assert.equal(invalid200.status, "unreachable");
+    assert.equal(invalid200.httpStatus, 200);
+    assert.ok(invalid200.reason?.includes("#EXTM3U"));
+
+    const status201 = await createSafeHlsProbe({
+      requireManifest: true,
+      resolver,
+      transport: makeTransport(201, "#EXTM3U\n"),
+    })("https://example.test/201.m3u8", { timeoutMs: 2_000 });
+    assert.equal(status201.status, "unreachable");
+    assert.equal(status201.httpStatus, 201);
+
+    const valid200 = await createSafeHlsProbe({
+      requireManifest: true,
+      resolver,
+      transport: makeTransport(200, "#EXTM3U\n#EXT-X-VERSION:3\n"),
+    })("https://example.test/ok.m3u8", { timeoutMs: 2_000 });
+    assert.equal(valid200.status, "ok");
+    assert.equal(valid200.httpStatus, 200);
+  });
+
+  it("D4: inyectar options.hlsProbe no omite la validación estricta de manifiesto en mode real", async () => {
+    const chId = uuid(9300);
+    const sBad = {
+      id: uuid(9301),
+      channelId: chId,
+      acestreamId: "",
+      kind: "hls" as const,
+      hlsUrl: "https://example.test/html-200.m3u8",
+      quality: "HD" as const,
+      label: "HTML 200",
+      priority: 0,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    const sGood = {
+      id: uuid(9302),
+      channelId: chId,
+      acestreamId: "",
+      kind: "hls" as const,
+      hlsUrl: "https://example.test/real-ok.m3u8",
+      quality: "HD" as const,
+      label: "Real OK",
+      priority: 1,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    let catalog: Catalog = {
+      version: 1,
+      channels: [{ id: chId, name: "Canal HLS", aliases: [], group: "G", broadcaster: null, sports: [] }],
+      sources: [sBad, sGood],
+      events: [],
+    };
+    let permissiveProbeCalled = 0;
+
+    const checker = createCatalogChecker({
+      readCatalog: async () => catalog,
+      mutateCatalog: async (fn) => {
+        const res = fn(catalog);
+        catalog = res.catalog;
+        return res.value;
+      },
+      clock: manualClock(Date.UTC(2026, 11, 27, 13, 0, 0)),
+      engineProbe: async () => ({ ok: true, version: "test" }),
+      realAcestreamProbe: async () => ({ status: "unsupported", latencyMs: 0, httpStatus: null, reason: "no usado" }),
+      // Un probe permisivo inyectado para metadata no debe afectar a mode real
+      hlsProbe: async () => {
+        permissiveProbeCalled += 1;
+        return { status: "ok", latencyMs: 1, httpStatus: 200, reason: null };
+      },
+      resolver: async () => [{ address: "93.184.216.34", family: 4 as const }],
+      transport: async ({ url }) => ({
+        status: 200,
+        headers: { "content-type": "application/vnd.apple.mpegurl" },
+        body: Readable.from([
+          Buffer.from(
+            url.pathname.includes("html-200") ? "<html>not a playlist</html>" : "#EXTM3U\n",
+            "utf8",
+          ),
+        ]),
+      }),
+    });
+
+    const result = await checker.check({ mode: "real" });
+    assert.equal(permissiveProbeCalled, 0);
+    assert.equal(result.reordered, true);
+    assert.deepEqual(result.channels[0]?.finalSourceIds, [sGood.id, sBad.id]);
+    assert.deepEqual(result.channels[0]?.sources.map((s) => s.status), ["ok", "unreachable"]);
+    assert.deepEqual(catalog.sources.map((s) => s.id), [sGood.id, sBad.id]);
+  });
+
+  it("D4: si falla la persistencia al reordenar, el error se propaga y el catálogo en disco queda intacto", async () => {
+    const chId = uuid(9200);
+    const sFail = {
+      id: uuid(9201),
+      channelId: chId,
+      acestreamId: ace("a"),
+      kind: "acestream" as const,
+      quality: "HD" as const,
+      label: "Fail",
+      priority: 0,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    const sOk = {
+      id: uuid(9202),
+      channelId: chId,
+      acestreamId: ace("b"),
+      kind: "acestream" as const,
+      quality: "HD" as const,
+      label: "Ok",
+      priority: 1,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    const catalog: Catalog = {
+      version: 1,
+      channels: [{ id: chId, name: "Canal Persist", aliases: [], group: "G", broadcaster: null, sports: [] }],
+      sources: [sFail, sOk],
+      events: [],
+    };
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-persist-fail-"));
+    const catalogPath = path.join(dir, "catalog.json");
+    const serialized = JSON.stringify(catalog);
+    await writeFile(catalogPath, serialized, "utf8");
+
+    const checker = createCatalogChecker({
+      readCatalog: async () => catalog,
+      mutateCatalog: async () => {
+        throw new Error("disk full");
+      },
+      clock: manualClock(Date.UTC(2026, 11, 27, 13, 0, 0)),
+      engineProbe: async () => ({ ok: true, version: "test" }),
+      realAcestreamProbe: async (aceId) => (
+        aceId === sOk.acestreamId
+          ? { status: "ok", latencyMs: 5, httpStatus: 200, reason: null }
+          : { status: "unreachable", latencyMs: 5, httpStatus: 503, reason: "HTTP 503." }
+      ),
+    });
+
+    try {
+      await assert.rejects(() => checker.check({ mode: "real" }), /disk full/);
+      assert.equal(checker.isRunning(), false);
+      assert.equal(await readFile(catalogPath, "utf8"), serialized);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

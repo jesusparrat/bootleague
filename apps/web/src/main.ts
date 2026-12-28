@@ -163,10 +163,18 @@ const m3uSourcesPanel = initM3uSourcesPanel({
 
 const catalogCheckPanel = initCatalogCheckPanel({
   button: dom.catalogCheckButton,
+  modeSelect: dom.catalogCheckMode,
   statusEl: dom.catalogCheckStatus,
   summaryEl: dom.catalogCheckSummary,
   listEl: dom.catalogCheckList,
   getApi: () => state.api,
+  onCatalogReordered: async () => {
+    if (!state.api) return;
+    state.catalog = await state.api.catalog();
+    ui.renderList();
+    ui.renderStage();
+    agenda.render();
+  },
 });
 
 const listActions = {
