@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  AGENDA_TIME_SLOT_LABELS,
   agendaEventTemporalStatus,
+  agendaTimeSlot,
+  currentMadridServiceDay,
   EVENT_RETENTION_AFTER_START_MS,
   filterVisibleAgendaEvents,
   formatMadrid,
+  formatMadridServiceDay,
   groupEventsByMadridServiceDay,
   madridServiceDayInfo,
 } from "../src/time.ts";
@@ -138,5 +142,73 @@ describe("caducidad temporal de Agenda (150 min)", () => {
     assert.equal(agendaEventTemporalStatus(autumnDst, new Date("2026-10-25T02:30:00.000Z")), "finished");
     assert.deepEqual(filterVisibleAgendaEvents([autumnDst], new Date("2026-10-25T02:29:00.000Z"), false).map((e) => e.id), ["dst-invierno"]);
     assert.deepEqual(filterVisibleAgendaEvents([autumnDst], new Date("2026-10-25T02:30:00.000Z"), false), []);
+  });
+});
+
+describe("paridad temporal Agenda: franjas (Tarde/Noche/Madrugada) y cabeceras relativas", () => {
+  it("clasifica límites de franja 08:00-19:59 Tarde, 20:00-23:59 Noche, 00:00-07:59 Madrugada y sin hora null", () => {
+    // Invierno CET (UTC+1):
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26T07:00:00.000Z", timeKnown: true }), "tarde"); // 08:00 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26T18:59:00.000Z", timeKnown: true }), "tarde"); // 19:59 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26T19:00:00.000Z", timeKnown: true }), "noche"); // 20:00 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26T22:59:00.000Z", timeKnown: true }), "noche"); // 23:59 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26T23:00:00.000Z", timeKnown: true }), "madrugada"); // 00:00 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-27T06:59:00.000Z", timeKnown: true }), "madrugada"); // 07:59 Madrid
+    assert.equal(agendaTimeSlot({ startsAt: "2026-12-26", timeKnown: false }), null);
+    assert.equal(agendaTimeSlot({ startsAt: "invalida", timeKnown: true }), null);
+
+    assert.deepEqual(AGENDA_TIME_SLOT_LABELS, {
+      tarde: "Tarde",
+      noche: "Noche",
+      madrugada: "Madrugada",
+    });
+  });
+
+  it("calcula currentMadridServiceDay en el límite 07:59 / 08:00 y formatea Hoy, Mañana, Ayer y fecha abreviada", () => {
+    // 2026-12-26 07:59 CET = 06:59Z -> día de servicio 2026-12-25
+    assert.equal(currentMadridServiceDay(Date.parse("2026-12-26T06:59:00.000Z")), "2026-12-25");
+    // 2026-12-26 08:00 CET = 07:00Z -> día de servicio 2026-12-26
+    assert.equal(currentMadridServiceDay(Date.parse("2026-12-26T07:00:00.000Z")), "2026-12-26");
+
+    assert.equal(formatMadridServiceDay("2026-12-26", "2026-12-26"), "Hoy");
+    assert.equal(formatMadridServiceDay("2026-12-27", "2026-12-26"), "Mañana");
+    assert.equal(formatMadridServiceDay("2026-12-25", "2026-12-26"), "Ayer");
+    assert.equal(formatMadridServiceDay("sin-fecha", "2026-12-26"), "Fecha por confirmar");
+
+    const other = formatMadridServiceDay("2026-12-30", "2026-12-26");
+    assert.match(other, /^Miércoles/i);
+    assert.ok(!other.endsWith("."), "La fecha abreviada no debe terminar en punto");
+  });
+
+  it("agrupa por Tarde, Noche, Madrugada, untimed al final y respeta DST de octubre en orden real", () => {
+    const now = Date.parse("2026-10-24T14:00:00.000Z"); // 16:00 CEST -> service day 2026-10-24
+    const events = [
+      { id: "ayer", startsAt: "2026-10-23T18:00:00.000Z", timeKnown: true }, // 20:00 CEST -> ayer noche
+      { id: "hoy-tarde", startsAt: "2026-10-24T15:00:00.000Z", timeKnown: true }, // 17:00 CEST
+      { id: "hoy-noche", startsAt: "2026-10-24T19:00:00.000Z", timeKnown: true }, // 21:00 CEST
+      // Cambio a invierno 25 oct: 02:30+02:00 (00:30Z) ocurre ANTES que 02:15+01:00 (01:15Z)
+      { id: "mad-cet", startsAt: "2026-10-25T02:15:00+01:00", timeKnown: true },
+      { id: "mad-cest", startsAt: "2026-10-25T02:30:00+02:00", timeKnown: true },
+      { id: "hoy-sin-hora", startsAt: "2026-10-24", timeKnown: false },
+      { id: "manana-tarde", startsAt: "2026-10-25T16:00:00.000Z", timeKnown: true }, // 17:00 CET
+      { id: "sin-fecha", startsAt: "fecha-rota", timeKnown: true },
+    ];
+
+    const groups = groupEventsByMadridServiceDay(events, now);
+    assert.deepEqual(
+      groups.map((g) => ({ day: g.serviceDay, label: g.label })),
+      [
+        { day: "2026-10-23", label: "Ayer" },
+        { day: "2026-10-24", label: "Hoy" },
+        { day: "2026-10-25", label: "Mañana" },
+        { day: "sin-fecha", label: "Fecha por confirmar" },
+      ],
+    );
+
+    const hoy = groups[1]!;
+    assert.deepEqual(hoy.tarde.map((e) => e.id), ["hoy-tarde"]);
+    assert.deepEqual(hoy.noche.map((e) => e.id), ["hoy-noche"]);
+    assert.deepEqual(hoy.madrugada.map((e) => e.id), ["mad-cest", "mad-cet"]);
+    assert.deepEqual(hoy.untimed.map((e) => e.id), ["hoy-sin-hora"]);
   });
 });

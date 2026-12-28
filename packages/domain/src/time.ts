@@ -74,8 +74,17 @@ const SERVICE_DAY_LABEL = new Intl.DateTimeFormat("es-ES", {
   timeZone: "UTC",
   weekday: "long",
   day: "numeric",
-  month: "long",
+  month: "short",
 });
+
+export const AGENDA_TIME_SLOTS = ["tarde", "noche", "madrugada"] as const;
+export type AgendaTimeSlot = (typeof AGENDA_TIME_SLOTS)[number];
+
+export const AGENDA_TIME_SLOT_LABELS: Record<AgendaTimeSlot, string> = {
+  tarde: "Tarde",
+  noche: "Noche",
+  madrugada: "Madrugada",
+};
 
 function dateOnly(value: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -87,33 +96,62 @@ function dateOnly(value: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function previousCalendarDay(isoDate: string): string {
+function shiftCalendarDay(isoDate: string, deltaDays: number): string {
   const date = dateOnly(isoDate);
   if (!date) return isoDate;
-  date.setUTCDate(date.getUTCDate() - 1);
+  date.setUTCDate(date.getUTCDate() + deltaDays);
   const y = String(date.getUTCFullYear()).padStart(4, "0");
   const m = String(date.getUTCMonth() + 1).padStart(2, "0");
   const d = String(date.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
 
-export function formatMadridServiceDay(isoDate: string): string {
+function previousCalendarDay(isoDate: string): string {
+  return shiftCalendarDay(isoDate, -1);
+}
+
+function nextCalendarDay(isoDate: string): string {
+  return shiftCalendarDay(isoDate, 1);
+}
+
+/**
+ * Calcula el día de servicio actual en Europe/Madrid (08:00 a 07:59 del día siguiente).
+ */
+export function currentMadridServiceDay(now: Date | number = Date.now()): string {
+  const date = typeof now === "number" ? new Date(now) : now;
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = MADRID_ISO_DATE_TIME.formatToParts(date);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  const localDate = `${get("year")}-${get("month")}-${get("day")}`;
+  const hour = Number(get("hour"));
+  return hour < 8 ? previousCalendarDay(localDate) : localDate;
+}
+
+export function formatMadridServiceDay(isoDate: string, todayServiceDay?: string | null): string {
+  if (isoDate === "sin-fecha") return "Fecha por confirmar";
   const day = dateOnly(isoDate);
   if (!day) return isoDate;
-  const formatted = SERVICE_DAY_LABEL.format(day);
+  if (todayServiceDay && dateOnly(todayServiceDay)) {
+    if (isoDate === todayServiceDay) return "Hoy";
+    if (isoDate === nextCalendarDay(todayServiceDay)) return "Mañana";
+    if (isoDate === previousCalendarDay(todayServiceDay)) return "Ayer";
+  }
+  const formatted = SERVICE_DAY_LABEL.format(day).replace(/\.$/, "");
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
 export type MadridServiceDayInfo = {
   serviceDay: string;
   isMadrugada: boolean;
+  slot: AgendaTimeSlot | null;
   sortMinutes: number;
+  epochMillis: number | null;
 };
 
 /**
  * Calcula el día de servicio en Europe/Madrid (08:00 a 07:59 del día siguiente).
  * Nunca resta 8h fijas en UTC para respetar cambios de horario (DST).
- * Los eventos sin hora conocida (timeKnown=false) nunca entran en Madrugada.
+ * Los eventos sin hora conocida (timeKnown=false) nunca entran en Madrugada ni en franjas horarias.
  */
 export function madridServiceDayInfo(event: { startsAt: string; timeKnown: boolean }): MadridServiceDayInfo {
   if (!event.timeKnown) {
@@ -121,12 +159,14 @@ export function madridServiceDayInfo(event: { startsAt: string; timeKnown: boole
     return {
       serviceDay: match ? match[1]! : "sin-fecha",
       isMadrugada: false,
+      slot: null,
       sortMinutes: -1,
+      epochMillis: null,
     };
   }
   const date = new Date(event.startsAt);
   if (Number.isNaN(date.getTime())) {
-    return { serviceDay: "sin-fecha", isMadrugada: false, sortMinutes: -1 };
+    return { serviceDay: "sin-fecha", isMadrugada: false, slot: null, sortMinutes: -1, epochMillis: null };
   }
   const parts = MADRID_ISO_DATE_TIME.formatToParts(date);
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
@@ -134,41 +174,55 @@ export function madridServiceDayInfo(event: { startsAt: string; timeKnown: boole
   const hour = Number(get("hour"));
   const minute = Number(get("minute"));
   const isMadrugada = hour < 8;
+  const slot: AgendaTimeSlot = isMadrugada ? "madrugada" : hour >= 20 ? "noche" : "tarde";
   const serviceDay = isMadrugada ? previousCalendarDay(localDate) : localDate;
   const sortMinutes = isMadrugada
     ? (hour + 16) * 60 + minute
     : (hour - 8) * 60 + minute;
-  return { serviceDay, isMadrugada, sortMinutes };
+  return { serviceDay, isMadrugada, slot, sortMinutes, epochMillis: date.getTime() };
+}
+
+export function agendaTimeSlot(event: { startsAt: string; timeKnown: boolean }): AgendaTimeSlot | null {
+  return madridServiceDayInfo(event).slot;
 }
 
 export type ServiceDayGroup<T extends { startsAt: string; timeKnown: boolean }> = {
   serviceDay: string;
   label: string;
+  tarde: T[];
+  noche: T[];
   untimed: T[];
   daytime: T[];
   madrugada: T[];
 };
 
+type TimedItem<T> = { event: T; epoch: number | null; sort: number };
+
+function compareTimedItems<T>(a: TimedItem<T>, b: TimedItem<T>): number {
+  if (a.epoch !== null && b.epoch !== null) return a.epoch - b.epoch;
+  return a.sort - b.sort;
+}
+
 export function groupEventsByMadridServiceDay<T extends { startsAt: string; timeKnown: boolean }>(
   events: readonly T[],
+  now: Date | number = Date.now(),
 ): ServiceDayGroup<T>[] {
+  const todayServiceDay = currentMadridServiceDay(now);
   const buckets = new Map<
     string,
-    { untimed: T[]; daytime: { event: T; sort: number }[]; madrugada: { event: T; sort: number }[] }
+    { untimed: T[]; tarde: TimedItem<T>[]; noche: TimedItem<T>[]; madrugada: TimedItem<T>[] }
   >();
   for (const event of events) {
     const info = madridServiceDayInfo(event);
     let bucket = buckets.get(info.serviceDay);
     if (!bucket) {
-      bucket = { untimed: [], daytime: [], madrugada: [] };
+      bucket = { untimed: [], tarde: [], noche: [], madrugada: [] };
       buckets.set(info.serviceDay, bucket);
     }
-    if (!event.timeKnown || info.sortMinutes < 0) {
+    if (!event.timeKnown || info.slot === null || info.sortMinutes < 0) {
       bucket.untimed.push(event);
-    } else if (info.isMadrugada) {
-      bucket.madrugada.push({ event, sort: info.sortMinutes });
     } else {
-      bucket.daytime.push({ event, sort: info.sortMinutes });
+      bucket[info.slot].push({ event, epoch: info.epochMillis, sort: info.sortMinutes });
     }
   }
   const keys = [...buckets.keys()].sort((a, b) => {
@@ -178,14 +232,20 @@ export function groupEventsByMadridServiceDay<T extends { startsAt: string; time
   });
   return keys.map((serviceDay) => {
     const bucket = buckets.get(serviceDay)!;
-    bucket.daytime.sort((a, b) => a.sort - b.sort);
-    bucket.madrugada.sort((a, b) => a.sort - b.sort);
+    bucket.tarde.sort(compareTimedItems);
+    bucket.noche.sort(compareTimedItems);
+    bucket.madrugada.sort(compareTimedItems);
+    const tarde = bucket.tarde.map((item) => item.event);
+    const noche = bucket.noche.map((item) => item.event);
+    const madrugada = bucket.madrugada.map((item) => item.event);
     return {
       serviceDay,
-      label: serviceDay === "sin-fecha" ? "Fecha por confirmar" : formatMadridServiceDay(serviceDay),
+      label: formatMadridServiceDay(serviceDay, todayServiceDay || undefined),
+      tarde,
+      noche,
       untimed: bucket.untimed,
-      daytime: bucket.daytime.map((item) => item.event),
-      madrugada: bucket.madrugada.map((item) => item.event),
+      daytime: [...tarde, ...noche],
+      madrugada,
     };
   });
 }
