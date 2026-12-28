@@ -1,10 +1,26 @@
 /**
  * Humo ligero contra un despliegue vivo de BootLeague (una sesión a la vez).
+ * Soporta ciclos secuenciales open -> stop -> repeat mediante --repeat <n>.
  * No persiste IDs Acestream ni tokens en disco.
  */
 import { pathToFileURL } from "node:url";
 
 const ACE_HEX = /[a-fA-F0-9]{40}/g;
+export const MAX_REPEAT = 20;
+export const DEFAULT_REPEAT_SETTLE_MS = 500;
+const TS_PACKET_SIZE = 188;
+const STRICT_POSITIVE_INT = /^[1-9]\d*$/;
+
+export function parseRepeat(raw) {
+  if (typeof raw !== "string" || !STRICT_POSITIVE_INT.test(raw)) {
+    throw new Error("repeat debe ser un entero positivo");
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1 || n > MAX_REPEAT) {
+    throw new Error(`repeat debe estar entre 1 y ${MAX_REPEAT}`);
+  }
+  return n;
+}
 
 export function parseArgs(argv) {
   const out = {
@@ -15,6 +31,7 @@ export function parseArgs(argv) {
     minOk: 1,
     timeoutMs: 12_000,
     attempts: 2,
+    repeat: 1,
     reportHealth: false,
     allSources: false,
     json: false,
@@ -51,6 +68,9 @@ export function parseArgs(argv) {
       case "--attempts":
         out.attempts = parsePositiveInt(next(), "attempts");
         break;
+      case "--repeat":
+        out.repeat = parseRepeat(next());
+        break;
       case "--report-health":
         out.reportHealth = true;
         break;
@@ -73,8 +93,13 @@ export function parseArgs(argv) {
 }
 
 function parsePositiveInt(raw, label) {
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isFinite(n) || n < 1) throw new Error(`${label} debe ser un entero positivo`);
+  if (typeof raw !== "string" || !STRICT_POSITIVE_INT.test(raw)) {
+    throw new Error(`${label} debe ser un entero positivo`);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error(`${label} debe ser un entero positivo`);
+  }
   return n;
 }
 
@@ -160,6 +185,20 @@ export function firstSegmentUrl(playlist, manifestUrl) {
 /** @param {Uint8Array} bytes */
 export function hasTsSyncByte(bytes) {
   return bytes.length > 0 && bytes[0] === 0x47;
+}
+
+/**
+ * Comprueba sincronización MPEG-TS básica: byte 0x47 al inicio y en las fronteras
+ * de paquete de 188 bytes presentes (hasta 3 paquetes consecutivos).
+ * @param {Uint8Array} bytes
+ */
+export function hasValidTsSync(bytes) {
+  if (!hasTsSyncByte(bytes)) return false;
+  const maxChecks = Math.min(3, Math.floor(bytes.length / TS_PACKET_SIZE));
+  for (let i = 1; i < maxChecks; i += 1) {
+    if (bytes[i * TS_PACKET_SIZE] !== 0x47) return false;
+  }
+  return true;
 }
 
 /** Contrato de `view()` en sessions.ts: manifestUrl derivado de sessionId. */
@@ -307,7 +346,7 @@ async function probeSegment(segmentUrl, hlsCookie, timeoutMs) {
   return {
     status: res.status,
     bytes: buf.byteLength,
-    tsOk: hasTsSyncByte(buf),
+    tsOk: hasValidTsSync(buf),
   };
 }
 
@@ -336,6 +375,68 @@ async function clearHlsAuth(baseUrl, token, timeoutMs, fetchImpl = fetch) {
     return res.status;
   } catch {
     return 0;
+  }
+}
+
+/** Comprueba mediante GET /v1/stats que la sesión liberada no mantiene espectadores residuales. */
+export async function checkResidualSession(
+  { baseUrl, token, sessionId, timeoutMs },
+  fetchImpl = fetch,
+) {
+  if (!sessionId) {
+    return { status: "skipped", residualViewers: 0, ok: true };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/stats`,
+      { headers: authHeaders(token) },
+      timeoutMs,
+      fetchImpl,
+    );
+    if (!res.ok) {
+      return { status: "unavailable", residualViewers: null, ok: true };
+    }
+    const body = await res.json().catch(() => null);
+    const list = Array.isArray(body?.sessions) ? body.sessions : null;
+    if (!list) {
+      return { status: "unavailable", residualViewers: null, ok: true };
+    }
+    const match = list.find((item) => item?.sessionId === sessionId);
+    if (!match) {
+      return { status: "absent", residualViewers: 0, ok: true };
+    }
+    const viewers = typeof match.viewers === "number" ? match.viewers : 0;
+    if (viewers > 0) {
+      return { status: "residual_viewers", residualViewers: viewers, ok: false };
+    }
+    return { status: "grace_0_viewers", residualViewers: 0, ok: true };
+  } catch {
+    return { status: "unavailable", residualViewers: null, ok: true };
+  }
+}
+
+/**
+ * En ciclos --repeat > 1, si la sesión quedó en gracia con 0 espectadores,
+ * pide DELETE /v1/sessions/:sessionId (admin) para forzar engine.stop() real antes del siguiente ciclo.
+ * Nunca fuerza la parada si hay otros espectadores conectados.
+ */
+export async function forceStopIfIdle(
+  { baseUrl, token, sessionId, timeoutMs },
+  fetchImpl = fetch,
+) {
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/sessions/${sessionId}`,
+      { method: "DELETE", headers: authHeaders(token) },
+      timeoutMs,
+      fetchImpl,
+    );
+    if (res.status === 403 || res.status === 404) {
+      return { attempted: true, ok: true, status: res.status };
+    }
+    return { attempted: true, ok: res.ok, status: res.status };
+  } catch {
+    return { attempted: true, ok: false, status: 0 };
   }
 }
 
@@ -412,9 +513,10 @@ function printHelp() {
   --token <token>      (BOOTLEAGUE_TOKEN)
   --limit <n>          fuentes a probar (3)
   --channels <a,b>     filtro parcial por nombre de canal
-  --min-ok <n>         mínimo de aciertos (1)
+  --min-ok <n>         mínimo de aciertos por ciclo (1)
   --timeout-ms <ms>    (12000)
   --attempts <n>       reintentos de manifiesto (2)
+  --repeat <n>         ciclos secuenciales open -> stop -> repeat (1, máx ${MAX_REPEAT})
   --report-health      reporta ok/fallo real a POST /v1/sources/:id/health
   --all-sources        incluye todas las fuentes de cada canal hasta --limit
   --json               imprime un único JSON estructurado por stdout`);
@@ -439,15 +541,227 @@ export function formatResultsTable(rows) {
   return [header, ...lines].join("\n");
 }
 
+function formatCycleSummary(cyclesRequested, cyclesCompleted, cyclesFailed, cycles) {
+  const parts = [
+    `cyclesRequested=${cyclesRequested}`,
+    `cyclesCompleted=${cyclesCompleted}`,
+    `cyclesFailed=${cyclesFailed}`,
+  ];
+  const failed = cycles.filter((c) => !c.ok);
+  if (failed.length > 0) {
+    const details = failed.map((c) => `ciclo ${c.cycle}:${c.failedPhase ?? "unknown"}`).join(", ");
+    parts.push(`failed=[${details}]`);
+  }
+  return parts.join(" ");
+}
+
+async function runSingleTarget({ args, channel, source, cycle }) {
+  const label = source.label ?? "-";
+  const row = {
+    cycle,
+    canal: channel.name,
+    sourceId: source.id,
+    label,
+    resultado: "FAIL",
+    ok: false,
+    phase: "ok",
+    manifest: "-",
+    manifestStatus: null,
+    reason: "",
+    ms: 0,
+    statError: "-",
+    seg: "-",
+    del: "-",
+    residualStatus: "skipped",
+    residualViewers: 0,
+    healthReportStatus: null,
+    deleteFailures: 0,
+    residualFailures: 0,
+    reportedOk: 0,
+    reportedFail: 0,
+    reportFailures: 0,
+  };
+  let sessionId = null;
+  let playbackId = null;
+  let hlsCookie = "";
+
+  try {
+    const opened = await fetchWithTimeout(
+      `${args.baseUrl}/v1/sessions`,
+      {
+        method: "POST",
+        headers: sessionPostHeaders(args.baseUrl, args.token),
+        body: JSON.stringify({ aceId: source.acestreamId }),
+      },
+      args.timeoutMs,
+    );
+    if (opened.status !== 201) {
+      const errText = await opened.text();
+      row.phase = "open";
+      row.reason = `session ${opened.status}`;
+      logErr(maskSecrets(errText));
+      return row;
+    }
+    const session = await opened.json();
+    sessionId = session.sessionId;
+    playbackId = session.playbackId;
+    const shaped = validatePublicSession(session);
+    if (!shaped.ok) {
+      row.phase = "open";
+      row.reason = shaped.reason;
+      return row;
+    }
+    const setCookie = opened.headers.get("set-cookie") ?? "";
+    const parsed = parseHlsCookie(setCookie, args.baseUrl);
+    hlsCookie = parsed.pair;
+    if (parsed.issues.length) {
+      row.phase = "open";
+      row.reason = parsed.issues.join(", ");
+      return row;
+    }
+    const manifestPath = shaped.manifestPath;
+
+    const probe = await tryManifestAndStat(
+      args.baseUrl,
+      args.token,
+      sessionId,
+      manifestPath,
+      hlsCookie,
+      args.timeoutMs,
+      args.attempts,
+    );
+    row.manifest = probe.manifestStatus ?? "-";
+    row.manifestStatus = probe.manifestStatus;
+    row.reason = probe.reason || "-";
+    row.ms = probe.ms;
+    row.statError = probe.statLine ?? "-";
+
+    if (!probe.ok) {
+      row.phase = "manifest";
+      return row;
+    }
+
+    const segUrl = firstSegmentUrl(probe.playlist, `${args.baseUrl}${manifestPath}`);
+    const absoluteSeg = segUrl.startsWith("http") ? segUrl : `${args.baseUrl}${segUrl}`;
+    const seg = await probeSegment(absoluteSeg, hlsCookie, args.timeoutMs);
+    row.seg = `${seg.status}/${seg.bytes}/${seg.tsOk ? "0x47" : "no"}`;
+    if (seg.status === 200 && seg.tsOk) {
+      row.resultado = "OK";
+      row.ok = true;
+    } else {
+      row.phase = "segment";
+      row.reason = row.reason === "-" ? "segmento inválido" : row.reason;
+    }
+    return row;
+  } catch (err) {
+    if (row.phase === "ok") {
+      row.phase = !sessionId ? "open" : (row.manifestStatus === 200 ? "segment" : "manifest");
+    }
+    row.reason = err instanceof Error ? err.message : String(err);
+    logErr(row.reason);
+    return row;
+  } finally {
+    const tear = await teardownSmokePlayback({
+      baseUrl: args.baseUrl,
+      token: args.token,
+      sessionId,
+      playbackId,
+      hlsCookie,
+      timeoutMs: args.timeoutMs,
+    });
+    if (tear.delLabel !== "-") row.del = tear.delLabel;
+    row.deleteFailures += tear.deleteFailures;
+    if (tear.deleteFailures > 0 && row.phase === "ok") {
+      row.phase = "stop";
+      row.ok = false;
+      row.resultado = "FAIL";
+      row.reason = row.reason === "-" ? "fallo al liberar espectador" : row.reason;
+    }
+
+    if (sessionId) {
+      let residual = await checkResidualSession({
+        baseUrl: args.baseUrl,
+        token: args.token,
+        sessionId,
+        timeoutMs: args.timeoutMs,
+      });
+      if (args.repeat > 1 && residual.ok && residual.status === "grace_0_viewers") {
+        const stopped = await forceStopIfIdle({
+          baseUrl: args.baseUrl,
+          token: args.token,
+          sessionId,
+          timeoutMs: args.timeoutMs,
+        });
+        if (!stopped.ok) {
+          row.deleteFailures += 1;
+          row.ok = false;
+          row.resultado = "FAIL";
+          if (row.phase === "ok") row.phase = "stop";
+          row.reason = `fallo al parar sesión en gracia (${stopped.status})`;
+        } else if (stopped.status === 200) {
+          residual = await checkResidualSession({
+            baseUrl: args.baseUrl,
+            token: args.token,
+            sessionId,
+            timeoutMs: args.timeoutMs,
+          });
+          if (residual.status === "grace_0_viewers") {
+            residual = { status: "residual_session", residualViewers: 0, ok: false };
+          }
+        }
+      }
+      row.residualStatus = residual.status;
+      row.residualViewers = residual.residualViewers;
+      if (!residual.ok) {
+        row.residualFailures += 1;
+        row.ok = false;
+        row.resultado = "FAIL";
+        if (row.phase === "ok") row.phase = "cleanup";
+        row.reason = residual.status === "residual_session"
+          ? "sesión residual tras parada forzada"
+          : `espectadores residuales: ${residual.residualViewers}`;
+      }
+    }
+
+    if (args.reportHealth) {
+      const report = await reportSourceHealth({
+        baseUrl: args.baseUrl,
+        token: args.token,
+        sourceId: source.id,
+        ok: row.ok,
+        at: new Date().toISOString(),
+        timeoutMs: args.timeoutMs,
+      });
+      row.healthReportStatus = report.status;
+      if (report.ok) {
+        if (row.ok) row.reportedOk += 1;
+        else row.reportedFail += 1;
+      } else {
+        row.reportFailures += 1;
+        logErr(report.error ?? `report_health ${report.status}`);
+      }
+    }
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv);
+  let interrupted = false;
+  const onSignal = () => {
+    interrupted = true;
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+
   let deleteFailures = 0;
+  let residualFailures = 0;
   let okCount = 0;
   let reportedOk = 0;
   let reportedFail = 0;
   let reportFailures = 0;
   let health = null;
-  const rows = [];
+  const allRows = [];
+  const cycles = [];
 
   try {
     health = await readHealth(args.baseUrl, args.timeoutMs, args.json);
@@ -461,169 +775,117 @@ async function main() {
       logErr("No hay fuentes en el catálogo para probar.");
       process.exit(1);
     }
-    if (!args.json) log(`Probando ${targets.length} fuente(s), secuencial…`);
+    if (!args.json) {
+      log(`Probando ${targets.length} fuente(s), secuencial (${args.repeat} ciclo(s))...`);
+    }
 
-    for (const { channel, source } of targets) {
-      const label = source.label ?? "-";
-      const row = {
-        canal: channel.name,
-        sourceId: source.id,
-        label,
-        resultado: "FAIL",
-        ok: false,
-        manifest: "-",
-        manifestStatus: null,
-        reason: "",
-        ms: 0,
-        statError: "-",
-        seg: "-",
-        del: "-",
-        healthReportStatus: null,
-      };
-      let sessionId = null;
-      let playbackId = null;
-      let hlsCookie = "";
+    for (let cycle = 1; cycle <= args.repeat; cycle += 1) {
+      if (interrupted) break;
+      const cycleRows = [];
+      let cycleOk = 0;
+      let cycleDeleteFailures = 0;
+      let cycleResidualFailures = 0;
+      let failedPhase = null;
 
-      try {
-        const opened = await fetchWithTimeout(
-          `${args.baseUrl}/v1/sessions`,
-          {
-            method: "POST",
-            headers: sessionPostHeaders(args.baseUrl, args.token),
-            body: JSON.stringify({ aceId: source.acestreamId }),
-          },
-          args.timeoutMs,
-        );
-        if (opened.status !== 201) {
-          const errText = await opened.text();
-          row.reason = `session ${opened.status}`;
-          logErr(maskSecrets(errText));
-          rows.push(row);
-          continue;
-        }
-        const session = await opened.json();
-        sessionId = session.sessionId;
-        playbackId = session.playbackId;
-        const shaped = validatePublicSession(session);
-        if (!shaped.ok) {
-          row.reason = shaped.reason;
-          rows.push(row);
-          continue;
-        }
-        const setCookie = opened.headers.get("set-cookie") ?? "";
-        const parsed = parseHlsCookie(setCookie, args.baseUrl);
-        hlsCookie = parsed.pair;
-        if (parsed.issues.length) {
-          row.reason = parsed.issues.join(", ");
-          rows.push(row);
-          continue;
-        }
-        const manifestPath = shaped.manifestPath;
-
-        const probe = await tryManifestAndStat(
-          args.baseUrl,
-          args.token,
-          sessionId,
-          manifestPath,
-          hlsCookie,
-          args.timeoutMs,
-          args.attempts,
-        );
-        row.manifest = probe.manifestStatus ?? "-";
-        row.manifestStatus = probe.manifestStatus;
-        row.reason = probe.reason || "-";
-        row.ms = probe.ms;
-        row.statError = probe.statLine ?? "-";
-
-        let segSummary = "-";
-        if (probe.ok) {
-          const segUrl = firstSegmentUrl(probe.playlist, `${args.baseUrl}${manifestPath}`);
-          const absoluteSeg = segUrl.startsWith("http") ? segUrl : `${args.baseUrl}${segUrl}`;
-          const seg = await probeSegment(absoluteSeg, hlsCookie, args.timeoutMs);
-          segSummary = `${seg.status}/${seg.bytes}/${seg.tsOk ? "0x47" : "no"}`;
-          if (seg.status === 200 && seg.tsOk) {
-            row.resultado = "OK";
-            row.ok = true;
-            okCount += 1;
-          } else {
-            row.reason = row.reason === "-" ? "segmento inválido" : row.reason;
-          }
-        }
-        row.seg = segSummary;
-      } catch (err) {
-        row.reason = err instanceof Error ? err.message : String(err);
-        logErr(row.reason);
-      } finally {
-        const tear = await teardownSmokePlayback({
-          baseUrl: args.baseUrl,
-          token: args.token,
-          sessionId,
-          playbackId,
-          hlsCookie,
-          timeoutMs: args.timeoutMs,
-        });
-        if (tear.delLabel !== "-") row.del = tear.delLabel;
-        deleteFailures += tear.deleteFailures;
-
-        if (args.reportHealth) {
-          const report = await reportSourceHealth({
-            baseUrl: args.baseUrl,
-            token: args.token,
-            sourceId: source.id,
-            ok: row.ok,
-            at: new Date().toISOString(),
-            timeoutMs: args.timeoutMs,
-          });
-          row.healthReportStatus = report.status;
-          if (report.ok) {
-            if (row.ok) reportedOk += 1;
-            else reportedFail += 1;
-          } else {
-            reportFailures += 1;
-            logErr(report.error ?? `report_health ${report.status}`);
-          }
-        }
+      for (const { channel, source } of targets) {
+        if (interrupted) break;
+        const row = await runSingleTarget({ args, channel, source, cycle });
+        cycleRows.push(row);
+        allRows.push(row);
+        if (row.ok) cycleOk += 1;
+        if (!row.ok && !failedPhase) failedPhase = row.phase;
+        cycleDeleteFailures += row.deleteFailures;
+        cycleResidualFailures += row.residualFailures;
+        reportedOk += row.reportedOk;
+        reportedFail += row.reportedFail;
+        reportFailures += row.reportFailures;
       }
-      rows.push(row);
+
+      okCount += cycleOk;
+      deleteFailures += cycleDeleteFailures;
+      residualFailures += cycleResidualFailures;
+
+      const cyclePassed =
+        !interrupted
+        && cycleOk >= args.minOk
+        && cycleDeleteFailures === 0
+        && cycleResidualFailures === 0
+        && failedPhase === null;
+
+      cycles.push({
+        cycle,
+        ok: cyclePassed,
+        failedPhase: cyclePassed ? null : (interrupted ? "interrupted" : (failedPhase ?? "min_ok")),
+        okCount: cycleOk,
+        deleteFailures: cycleDeleteFailures,
+        residualFailures: cycleResidualFailures,
+      });
+
+      if (!args.json && args.repeat > 1) {
+        const status = cyclePassed ? "OK" : `FAIL (${cycles[cycles.length - 1].failedPhase})`;
+        log(`ciclo ${cycle}/${args.repeat}: ${status} ok=${cycleOk} delFail=${cycleDeleteFailures} residualFail=${cycleResidualFailures}`);
+      }
+
+      if (cycle < args.repeat && !interrupted) {
+        await new Promise((r) => setTimeout(r, DEFAULT_REPEAT_SETTLE_MS));
+      }
     }
   } catch (err) {
     logErr(err instanceof Error ? err.message : String(err));
     process.exit(1);
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
   }
+
+  const cyclesRequested = args.repeat;
+  const cyclesCompleted = cycles.filter((c) => c.ok).length;
+  const cyclesFailed = cyclesRequested - cyclesCompleted;
 
   if (args.json) {
     console.log(
       formatJsonReport({
         health,
-        targets: rows.map((r) => ({
+        targets: allRows.map((r) => ({
+          cycle: r.cycle,
           channel: r.canal,
           sourceId: r.sourceId,
           label: r.label,
           ok: r.ok,
+          phase: r.phase,
           manifestStatus: r.manifestStatus,
           reason: r.reason,
           ms: r.ms,
           statLine: r.statError,
           seg: r.seg,
           del: r.del,
+          residualStatus: r.residualStatus,
+          residualViewers: r.residualViewers,
           healthReportStatus: r.healthReportStatus,
         })),
+        cyclesRequested,
+        cyclesCompleted,
+        cyclesFailed,
+        cycles,
         okCount,
         minOk: args.minOk,
         deleteFailures,
+        residualFailures,
         reportFailures,
       }),
     );
   } else {
     log("");
-    log(formatResultsTable(rows));
+    log(formatResultsTable(allRows));
     const reportSuffix = args.reportHealth
       ? ` reportedOk=${reportedOk} reportedFail=${reportedFail} reportFailures=${reportFailures}`
       : "";
-    log(`\nok=${okCount} minOk=${args.minOk} deleteFailures=${deleteFailures}${reportSuffix}`);
+    log(`\nok=${okCount} minOk=${args.minOk} deleteFailures=${deleteFailures} residualFailures=${residualFailures}${reportSuffix}`);
+    log(formatCycleSummary(cyclesRequested, cyclesCompleted, cyclesFailed, cycles));
   }
 
-  const success = okCount >= args.minOk && deleteFailures === 0;
+  if (interrupted) process.exit(130);
+  const success = cyclesFailed === 0 && deleteFailures === 0 && residualFailures === 0;
   process.exit(success ? 0 : 1);
 }
 
