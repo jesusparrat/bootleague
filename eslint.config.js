@@ -11,6 +11,7 @@ export default tseslint.config(
       "**/node_modules/**",
       "**/fixtures/**",
       "third_party/**",
+      "clients/android-tv/**/build/**",
       "eslint.config.js",
     ],
   },

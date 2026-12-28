@@ -13,8 +13,8 @@ android {
         applicationId = "es.bootleague.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -66,6 +66,13 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.systemProperty(
+                "robolectric.dependency.repo.url",
+                System.getProperty("robolectric.dependency.repo.url")
+                    ?: "https://maven-central.storage-download.googleapis.com/maven2",
+            )
+        }
     }
 }
 
