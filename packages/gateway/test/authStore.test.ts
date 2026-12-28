@@ -235,8 +235,21 @@ describe("inicialización WAL y busy_timeout", () => {
       eval: true,
       workerData: { dbPath, sab, holdMs: 250 },
     });
+    let workerError: unknown;
     const exited = new Promise<void>((resolve) => {
-      worker.once("exit", () => resolve());
+      worker.once("error", (err) => {
+        workerError = err;
+        Atomics.store(gate, 0, -1);
+        Atomics.notify(gate, 0);
+      });
+      worker.once("exit", (code) => {
+        if (code !== 0 && !workerError) {
+          workerError = new Error(`Worker salió con código ${code}`);
+        }
+        Atomics.store(gate, 0, -1);
+        Atomics.notify(gate, 0);
+        resolve();
+      });
     });
     let store: ReturnType<typeof createAuthStore> | undefined;
     try {
@@ -245,6 +258,9 @@ describe("inicialización WAL y busy_timeout", () => {
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw new Error("Timeout esperando al lock del worker");
         Atomics.wait(gate, 0, 0, remaining);
+      }
+      if (workerError) {
+        throw workerError;
       }
 
       store = createAuthStore({ dbPath, clock });
@@ -268,6 +284,9 @@ describe("inicialización WAL y busy_timeout", () => {
       await worker.terminate();
       store?.close();
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+    if (workerError) {
+      throw workerError;
     }
   });
 
@@ -319,10 +338,14 @@ describe("inicialización WAL y busy_timeout", () => {
       }
     `;
     try {
-      await Promise.all([
+      const settled = await Promise.allSettled([
         runBarrierWorker(initScript, { sab, dbPath, nowMs: clock.now(), barrierTimeoutMs: BARRIER_TIMEOUT_MS }, gate),
         runBarrierWorker(initScript, { sab, dbPath, nowMs: clock.now(), barrierTimeoutMs: BARRIER_TIMEOUT_MS }, gate),
       ]);
+      const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (rejected.length > 0) {
+        throw rejected[0]!.reason;
+      }
 
       const checkDb = new DatabaseSync(dbPath, { readOnly: true });
       try {
