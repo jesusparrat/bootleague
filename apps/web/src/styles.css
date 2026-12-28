@@ -1697,6 +1697,44 @@ textarea {
   border-top: 1px solid var(--line);
 }
 
+.catalog-check-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.catalog-check-mode {
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.catalog-check-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-badge);
+  border: 1px solid var(--line);
+}
+
+.catalog-check-mode-metadata {
+  color: var(--ink-2);
+}
+
+.catalog-check-mode-real {
+  color: var(--tier-ok);
+  border-color: currentColor;
+}
+
 .catalog-check-summary {
   margin: 0;
   font-size: 13px;

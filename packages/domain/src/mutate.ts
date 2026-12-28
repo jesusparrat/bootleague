@@ -212,6 +212,81 @@ export function reorderSources(catalog: Catalog, channelId: string, sourceIds: s
   };
 }
 
+/**
+ * Reordena de forma estable las fuentes de cada canal incluido en `passedSourceIdsByChannel`,
+ * colocando primero las que superaron la comprobación real (HTTP 200 + #EXTM3U) y después el resto.
+ * Nunca elimina, duplica ni modifica identificadores, hashes o metadatos; solo actualiza orden y priority
+ * cuando el orden lógico del canal cambia realmente.
+ */
+export function promoteVerifiedSources(
+  catalog: Catalog,
+  passedSourceIdsByChannel: ReadonlyMap<string, ReadonlySet<string>>,
+): { catalog: Catalog; changed: boolean } {
+  if (passedSourceIdsByChannel.size === 0 || catalog.sources.length === 0) {
+    return { catalog, changed: false };
+  }
+
+  let nextSources: Source[] | null = null;
+
+  for (const [channelId, passedIds] of passedSourceIdsByChannel) {
+    if (passedIds.size === 0) continue;
+
+    const slots: Array<{ slotIndex: number; source: Source }> = [];
+    for (let i = 0; i < catalog.sources.length; i += 1) {
+      const source = catalog.sources[i];
+      if (source && source.channelId === channelId) {
+        slots.push({ slotIndex: i, source });
+      }
+    }
+    if (slots.length <= 1) continue;
+
+    // Respetar el orden lógico vigente (priority ascendente, estable por posición original).
+    const logical = slots
+      .slice()
+      .sort((a, b) => (a.source.priority !== b.source.priority
+        ? a.source.priority - b.source.priority
+        : a.slotIndex - b.slotIndex));
+
+    const passed: Source[] = [];
+    const others: Source[] = [];
+    for (const entry of logical) {
+      if (passedIds.has(entry.source.id)) {
+        passed.push(entry.source);
+      } else {
+        others.push(entry.source);
+      }
+    }
+
+    if (passed.length === 0 || passed.length === logical.length) continue;
+
+    const ordered = [...passed, ...others];
+    const orderChanged = ordered.some((source, idx) => source.id !== logical[idx]?.source.id);
+    if (!orderChanged) continue;
+
+    if (!nextSources) {
+      nextSources = catalog.sources.slice();
+    }
+    for (let idx = 0; idx < slots.length; idx += 1) {
+      const slot = slots[idx]!;
+      const source = ordered[idx]!;
+      nextSources[slot.slotIndex] = source.priority === idx
+        ? source
+        : { ...source, priority: idx };
+    }
+  }
+
+  if (!nextSources) {
+    return { catalog, changed: false };
+  }
+  return {
+    catalog: {
+      ...catalog,
+      sources: nextSources,
+    },
+    changed: true,
+  };
+}
+
 export function removeSource(catalog: Catalog, id: string): Catalog {
   const target = catalog.sources.find((source) => source.id === id);
   if (!target) throw new CatalogError("No existe esa fuente.", "not_found");

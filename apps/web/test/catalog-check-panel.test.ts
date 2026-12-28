@@ -19,7 +19,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function setupDom() {
+function setupDom(withModeSelect = false) {
   activeWindow = new HappyWindow();
   globalThis.document = activeWindow.document as unknown as Document;
   globalThis.window = activeWindow as unknown as Window & typeof globalThis;
@@ -30,11 +30,25 @@ function setupDom() {
   const summaryEl = document.createElement("p");
   summaryEl.hidden = true;
   const listEl = document.createElement("ul");
+
+  let modeSelect: HTMLSelectElement | undefined;
+  if (withModeSelect) {
+    modeSelect = document.createElement("select");
+    const optMeta = document.createElement("option");
+    optMeta.value = "metadata";
+    optMeta.textContent = "Metadatos";
+    const optReal = document.createElement("option");
+    optReal.value = "real";
+    optReal.textContent = "Real";
+    modeSelect.append(optMeta, optReal);
+    document.body.append(modeSelect);
+  }
+
   document.body.append(button, statusEl, summaryEl, listEl);
-  return { button, statusEl, summaryEl, listEl };
+  return { button, modeSelect, statusEl, summaryEl, listEl };
 }
 
-function makeResponse(): CatalogCheckResponse {
+function makeResponse(overrides: Partial<CatalogCheckResponse> = {}): CatalogCheckResponse {
   return {
     checkedAt: "2026-12-27T13:00:00.000Z",
     durationMs: 42,
@@ -47,11 +61,11 @@ function makeResponse(): CatalogCheckResponse {
           {
             sourceId: "src-1",
             channelId: "ch-1",
-            kind: "hls",
+            kind: "acestream",
             status: "ok",
             latencyMs: 12,
-            httpStatus: 200,
-            reason: null,
+            httpStatus: null,
+            reason: "Motor alcanzable y hash válido (sin abrir sesión).",
           },
         ],
       },
@@ -84,6 +98,7 @@ function makeResponse(): CatalogCheckResponse {
       timeout: 0,
       unsupported: 0,
     },
+    ...overrides,
   };
 }
 
@@ -97,7 +112,7 @@ afterEach(() => {
 });
 
 describe("initCatalogCheckPanel", () => {
-  it("dispara la comprobación, deshabilita el botón durante el vuelo y renderiza resumen y lista con textContent", async () => {
+  it("muestra semántica explícita en modo metadata (incluidas respuestas legacy sin mode) y renderiza con textContent", async () => {
     const dom = setupDom();
     const pending = deferred<CatalogCheckResponse>();
     let calls = 0;
@@ -117,12 +132,12 @@ describe("initCatalogCheckPanel", () => {
       getApi: () => fakeApi,
     });
 
-    assert.equal(dom.button.textContent, "Comprobar disponibilidad del catálogo");
+    assert.equal(dom.button.textContent, "Comprobar catálogo");
     assert.equal(dom.button.disabled, false);
 
     dom.button.click();
     assert.equal(dom.button.disabled, true);
-    assert.equal(dom.statusEl.textContent, "Comprobando disponibilidad del catálogo...");
+    assert.equal(dom.statusEl.textContent, "Comprobando metadatos del catálogo...");
 
     // Doble clic mientras está en curso no debe disparar segunda llamada
     dom.button.click();
@@ -133,46 +148,144 @@ describe("initCatalogCheckPanel", () => {
 
     assert.equal(dom.button.disabled, false);
     assert.equal(dom.summaryEl.hidden, false);
-    assert.ok(dom.summaryEl.textContent?.includes("Disponibles: 1"));
+    assert.equal(dom.summaryEl.dataset.checkMode, "metadata");
+    assert.ok(dom.summaryEl.textContent?.includes("Motor accesible, hash válido: 1"));
     assert.ok(dom.summaryEl.textContent?.includes("No disponibles: 1"));
     assert.ok(dom.summaryEl.textContent?.includes("Omitidos: 1"));
+    assert.ok(dom.summaryEl.textContent?.includes("No confirma reproducción real, peers ni estabilidad."));
+    assert.equal(dom.summaryEl.textContent?.includes("Manifiesto OK"), false);
+    assert.equal(dom.summaryEl.textContent?.includes("Disponibles:"), false);
+
     assert.equal(dom.listEl.children.length, 2);
+    const firstRow = dom.listEl.children[0] as HTMLElement;
+    assert.equal(firstRow.dataset.checkMode, "metadata");
+    assert.equal(firstRow.querySelector(".catalog-check-badge")?.textContent, "Motor accesible, hash válido");
+    assert.equal(firstRow.querySelector(".catalog-check-mode-tag")?.textContent, "Metadatos (sin abrir sesión)");
+
     // El payload HTML debe renderizarse como texto plano, nunca como elemento <img>
     assert.equal(dom.listEl.querySelector("img"), null);
     assert.ok(dom.listEl.textContent?.includes("<img src=x onerror=alert(1)>"));
   });
 
-  it("maneja 403 limpiamente para usuarios no admin", async () => {
-    const dom = setupDom();
+  it("muestra 'Manifiesto OK' en modo real, mantiene el orden de la API y llama onCatalogReordered si reordered=true", async () => {
+    const dom = setupDom(true);
+    dom.modeSelect!.value = "real";
+    let receivedMode: string | undefined;
+    let reorderedNotified = 0;
+
     const fakeApi = {
-      checkCatalog: async () => {
-        throw new ApiError("Permiso denegado.", 403);
+      checkCatalog: async (input?: { mode?: string }) => {
+        receivedMode = input?.mode;
+        return makeResponse({
+          mode: "real",
+          reordered: true,
+          channels: [
+            {
+              channelId: "ch-1",
+              name: "Canal Mixto",
+              status: "ok",
+              sources: [
+                {
+                  sourceId: "src-B",
+                  channelId: "ch-1",
+                  kind: "acestream",
+                  status: "ok",
+                  latencyMs: 11,
+                  httpStatus: 200,
+                  reason: null,
+                },
+                {
+                  sourceId: "src-A",
+                  channelId: "ch-1",
+                  kind: "acestream",
+                  status: "unreachable",
+                  latencyMs: 22,
+                  httpStatus: 503,
+                  reason: "HTTP 503.",
+                },
+                {
+                  sourceId: "src-C",
+                  channelId: "ch-1",
+                  kind: "hls",
+                  status: "timeout",
+                  latencyMs: 8000,
+                  httpStatus: null,
+                  reason: "Tiempo de espera agotado.",
+                },
+              ],
+            },
+          ],
+          summary: {
+            totalChannels: 1,
+            checkedChannels: 1,
+            skippedChannels: 0,
+            totalSources: 3,
+            checkedSources: 3,
+            skippedSources: 0,
+            ok: 1,
+            unreachable: 1,
+            timeout: 1,
+            unsupported: 0,
+          },
+        });
       },
     } as unknown as Api;
 
     const panel = initCatalogCheckPanel({
       button: dom.button,
+      modeSelect: dom.modeSelect,
       statusEl: dom.statusEl,
       summaryEl: dom.summaryEl,
       listEl: dom.listEl,
       getApi: () => fakeApi,
+      onCatalogReordered: () => {
+        reorderedNotified += 1;
+      },
     });
 
     await panel.run();
-    assert.equal(dom.button.disabled, false);
-    assert.equal(dom.summaryEl.hidden, true);
-    assert.equal(
-      dom.statusEl.textContent,
-      "Solo un administrador puede comprobar la disponibilidad del catálogo.",
-    );
+
+    assert.equal(receivedMode, "real");
+    assert.equal(reorderedNotified, 1);
+    assert.equal(dom.summaryEl.dataset.checkMode, "real");
+    assert.ok(dom.summaryEl.textContent?.includes("Manifiesto OK: 1"));
+    assert.ok(dom.summaryEl.textContent?.includes("Solo confirma HTTP 200 y #EXTM3U; no confirma reproducción real, peers ni estabilidad."));
+    assert.ok(dom.summaryEl.textContent?.includes("Fuentes reordenadas: las verificadas primero."));
+    assert.equal(dom.summaryEl.textContent?.includes("Motor accesible, hash válido"), false);
+
+    const row = dom.listEl.children[0] as HTMLElement;
+    assert.equal(row.dataset.checkMode, "real");
+    assert.equal(row.querySelector(".catalog-check-badge")?.textContent, "Manifiesto OK");
+    assert.equal(row.querySelector(".catalog-check-mode-tag")?.textContent, "Real (HTTP 200 + #EXTM3U)");
+
+    const metaText = row.querySelector(".catalog-check-meta")?.textContent ?? "";
+    const okIdx = metaText.indexOf("Manifiesto OK");
+    const errIdx = metaText.indexOf("No disponible");
+    const timeoutIdx = metaText.indexOf("Tiempo agotado");
+    assert.ok(okIdx >= 0 && errIdx > okIdx && timeoutIdx > errIdx, `orden inesperado: ${metaText}`);
   });
 
-  it("maneja 409 y otros errores con mensajes legibles", async () => {
+  it("maneja 403, 409 (en curso vs reproducción activa), 429 y otros errores con mensajes legibles", async () => {
     const dom = setupDom();
-    let mode: "conflict" | "net" = "conflict";
+    let scenario: "403" | "conflict" | "playback" | "rate" | "net" = "403";
     const fakeApi = {
       checkCatalog: async () => {
-        if (mode === "conflict") throw new ApiError("En curso", 409);
+        if (scenario === "403") throw new ApiError("Permiso denegado.", 403);
+        if (scenario === "conflict") throw new ApiError("En curso", 409, "catalog_check_in_progress");
+        if (scenario === "playback") {
+          throw new ApiError(
+            "No se puede ejecutar la comprobación real mientras haya sesiones de reproducción activas.",
+            409,
+            "catalog_check_playback_active",
+          );
+        }
+        if (scenario === "rate") {
+          throw new ApiError(
+            "Demasiadas comprobaciones reales del catálogo. Espera un momento.",
+            429,
+            "catalog_check_real_rate_limit",
+          );
+        }
         throw new Error("Fallo de red");
       },
     } as unknown as Api;
@@ -186,13 +299,30 @@ describe("initCatalogCheckPanel", () => {
     });
 
     await panel.run();
-    assert.equal(dom.statusEl.textContent, "Ya hay una comprobación en curso. Espera a que termine.");
-    assert.equal(dom.button.disabled, false);
+    assert.equal(dom.statusEl.textContent, "Solo un administrador puede comprobar el catálogo.");
+    assert.equal(dom.summaryEl.hidden, true);
 
-    mode = "net";
+    scenario = "conflict";
+    await panel.run();
+    assert.equal(dom.statusEl.textContent, "Ya hay una comprobación en curso. Espera a que termine.");
+
+    scenario = "playback";
+    await panel.run();
+    assert.equal(
+      dom.statusEl.textContent,
+      "No se puede ejecutar la comprobación real mientras haya sesiones de reproducción activas.",
+    );
+
+    scenario = "rate";
+    await panel.run();
+    assert.equal(
+      dom.statusEl.textContent,
+      "Demasiadas comprobaciones reales del catálogo. Espera un momento.",
+    );
+
+    scenario = "net";
     await panel.run();
     assert.equal(dom.statusEl.textContent, "Fallo de red");
-    assert.equal(dom.button.disabled, false);
 
     panel.clear();
     assert.equal(dom.statusEl.textContent, "");

@@ -1,5 +1,6 @@
 import {
   normalizeAceId,
+  promoteVerifiedSources,
   type Catalog,
   type CatalogCheckChannelResult,
   type CatalogCheckMode,
@@ -56,6 +57,7 @@ export type EngineProbeFn = () => Promise<{ ok: boolean; version: string | null 
 
 export type CatalogCheckerOptions = {
   readCatalog: () => Promise<Catalog>;
+  mutateCatalog?: <T>(fn: (current: Catalog) => { catalog: Catalog; value: T }) => Promise<T>;
   clock: Clock;
   engineProbe: EngineProbeFn;
   engine?: Engine;
@@ -82,11 +84,13 @@ export type CatalogChecker = {
 export function createSafeHlsProbe(options: {
   maxBytes?: number;
   maxRedirects?: number;
+  requireManifest?: boolean;
   resolver?: SafeFetchResolver;
   transport?: SafeFetchTransport;
 } = {}): HlsProbeFn {
   const maxBytes = options.maxBytes ?? DEFAULT_HLS_PROBE_MAX_BYTES;
   const maxRedirects = options.maxRedirects ?? DEFAULT_HLS_PROBE_MAX_REDIRECTS;
+  const requireManifest = options.requireManifest ?? false;
 
   return async (url: string, { timeoutMs }): Promise<SourceProbeResult> => {
     const startedAt = Date.now();
@@ -99,6 +103,24 @@ export function createSafeHlsProbe(options: {
         resolver: options.resolver,
         transport: options.transport,
       });
+      if (requireManifest) {
+        if (result.status !== 200) {
+          return {
+            status: "unreachable",
+            latencyMs: Math.max(0, Date.now() - startedAt),
+            httpStatus: result.status,
+            reason: `HTTP ${result.status}.`,
+          };
+        }
+        if (!result.body.toString("utf8").includes("#EXTM3U")) {
+          return {
+            status: "unreachable",
+            latencyMs: Math.max(0, Date.now() - startedAt),
+            httpStatus: result.status,
+            reason: "El manifiesto HLS no es válido (#EXTM3U ausente).",
+          };
+        }
+      }
       return {
         status: "ok",
         latencyMs: Math.max(0, Date.now() - startedAt),
@@ -109,6 +131,14 @@ export function createSafeHlsProbe(options: {
       const latencyMs = Math.max(0, Date.now() - startedAt);
       if (error instanceof SafeFetchError) {
         if (error.code === "response_too_large") {
+          if (requireManifest) {
+            return {
+              status: "unreachable",
+              latencyMs,
+              httpStatus: error.status ?? null,
+              reason: "El manifiesto HLS supera el límite de comprobación.",
+            };
+          }
           return {
             status: "ok",
             latencyMs,
@@ -364,13 +394,18 @@ function selectTargets(
   const seenSourceIds = new Set<string>();
   let totalSources = 0;
   for (const ch of selectedChannels) {
-    const chSources: Source[] = [];
-    for (const s of catalog.sources) {
+    const chSourcesWithIndex: Array<{ source: Source; index: number }> = [];
+    for (let i = 0; i < catalog.sources.length; i += 1) {
+      const s = catalog.sources[i]!;
       if (s.channelId !== ch.id) continue;
       if (seenSourceIds.has(s.id)) continue;
       seenSourceIds.add(s.id);
-      chSources.push(s);
+      chSourcesWithIndex.push({ source: s, index: i });
     }
+    chSourcesWithIndex.sort((a, b) => (a.source.priority !== b.source.priority
+      ? a.source.priority - b.source.priority
+      : a.index - b.index));
+    const chSources = chSourcesWithIndex.map((entry) => entry.source);
     rawSourcesByChannel.set(ch.id, chSources);
     totalSources += chSources.length;
   }
@@ -425,6 +460,25 @@ async function runWithConcurrency<T>(
   return results;
 }
 
+function isVerifiedRealSource(result: CatalogCheckSourceResult): boolean {
+  return result.status === "ok" && result.httpStatus === 200;
+}
+
+function stablePartitionSources(
+  sources: readonly CatalogCheckSourceResult[],
+): CatalogCheckSourceResult[] {
+  const passed: CatalogCheckSourceResult[] = [];
+  const others: CatalogCheckSourceResult[] = [];
+  for (const source of sources) {
+    if (isVerifiedRealSource(source)) {
+      passed.push(source);
+    } else {
+      others.push(source);
+    }
+  }
+  return [...passed, ...others];
+}
+
 export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChecker {
   const concurrency = options.concurrency ?? DEFAULT_CATALOG_CHECK_CONCURRENCY;
   const timeoutMs = options.timeoutMs ?? DEFAULT_CATALOG_CHECK_TIMEOUT_MS;
@@ -434,6 +488,11 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
   const realSourceTimeoutMs = options.realSourceTimeoutMs ?? DEFAULT_REAL_CATALOG_CHECK_SOURCE_TIMEOUT_MS;
   const realTotalTimeoutMs = options.realTotalTimeoutMs ?? DEFAULT_REAL_CATALOG_CHECK_TOTAL_TIMEOUT_MS;
   const hlsProbe = options.hlsProbe ?? createSafeHlsProbe({
+    resolver: options.resolver,
+    transport: options.transport,
+  });
+  const realHlsProbe = options.hlsProbe ?? createSafeHlsProbe({
+    requireManifest: true,
     resolver: options.resolver,
     transport: options.transport,
   });
@@ -559,7 +618,8 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
                 reason: "Fuente HLS sin URL.",
               };
             }
-            const probe = await hlsProbe(url, { timeoutMs: sourceTimeoutMs });
+            const activeHlsProbe = mode === "real" ? realHlsProbe : hlsProbe;
+            const probe = await activeHlsProbe(url, { timeoutMs: sourceTimeoutMs });
             return {
               sourceId: source.id,
               channelId: source.channelId,
@@ -621,12 +681,22 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
           unsupported: 0,
         };
 
+        const passedSourceIdsByChannel = new Map<string, Set<string>>();
+
         const channels: CatalogCheckChannelResult[] = selection.channels.map((ch) => {
-          const chSources = (selection.sourcesByChannel.get(ch.id) ?? [])
+          const chSourcesRaw = (selection.sourcesByChannel.get(ch.id) ?? [])
             .map((s) => bySourceId.get(s.id))
             .filter((r): r is CatalogCheckSourceResult => r !== undefined);
-          for (const res of chSources) {
+          for (const res of chSourcesRaw) {
             counts[res.status] += 1;
+          }
+          const chSources = mode === "real" ? stablePartitionSources(chSourcesRaw) : chSourcesRaw;
+          if (mode === "real") {
+            const passedIds = new Set<string>();
+            for (const res of chSourcesRaw) {
+              if (isVerifiedRealSource(res)) passedIds.add(res.sourceId);
+            }
+            passedSourceIdsByChannel.set(ch.id, passedIds);
           }
           return {
             channelId: ch.id,
@@ -636,7 +706,19 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
           };
         });
 
-        return {
+        let reordered = false;
+        if (mode === "real" && options.mutateCatalog) {
+          const reorderResult = await options.mutateCatalog((current) => {
+            const promoted = promoteVerifiedSources(current, passedSourceIdsByChannel);
+            return {
+              catalog: promoted.catalog,
+              value: promoted,
+            };
+          });
+          reordered = reorderResult.changed;
+        }
+
+        const response: CatalogCheckResponse = {
           mode,
           checkedAt,
           durationMs: Math.max(0, options.clock.now() - startedAtMs),
@@ -650,7 +732,10 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
             skippedSources: selection.skippedSources,
             ...counts,
           },
+          ...(mode === "real" ? { reordered } : {}),
         };
+
+        return response;
       } finally {
         running = false;
       }

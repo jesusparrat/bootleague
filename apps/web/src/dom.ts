@@ -106,6 +106,7 @@ export const dom = {
   m3uSourcesStatus: must<HTMLElement>("#m3u-sources-status"),
   m3uSourcesEmpty: must<HTMLElement>("#m3u-sources-empty"),
   m3uSourcesList: must<HTMLElement>("#m3u-sources-list"),
+  catalogCheckMode: must<HTMLSelectElement>("#catalog-check-mode"),
   catalogCheckButton: must<HTMLButtonElement>("#catalog-check-run"),
   catalogCheckStatus: must<HTMLElement>("#catalog-check-status"),
   catalogCheckSummary: must<HTMLElement>("#catalog-check-summary"),

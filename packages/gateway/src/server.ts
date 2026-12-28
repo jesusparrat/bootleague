@@ -164,6 +164,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   let probeValue = { ok: false, version: null as string | null };
   const catalogChecker = deps.catalogChecker ?? createCatalogChecker({
     readCatalog: () => health.readCatalog(),
+    mutateCatalog,
     clock: config.clock,
     engineProbe: () => engineStatus(),
     engine,

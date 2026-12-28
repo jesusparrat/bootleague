@@ -264,4 +264,5 @@ export type CatalogCheckResponse = {
   durationMs: number;
   channels: CatalogCheckChannelResult[];
   summary: CatalogCheckSummary;
+  reordered?: boolean;
 };
