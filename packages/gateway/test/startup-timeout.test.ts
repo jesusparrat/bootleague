@@ -468,6 +468,11 @@ describe("limpieza de aperturas parciales en engine.open()", () => {
         "/ace/cmd/../stat/abc",
         "/ace/cmd/%2e%2e/stat/abc",
         "/ace/cmd/foo%2fbar",
+        "/ace/cmd/%252e/stat/abc",
+        "/ace/cmd/%252fbar",
+        "/ace/cmd/%252e%252e/stat/abc",
+        "/ace/cmd/foo//bar",
+        "//evil.invalid/ace/cmd/partial",
         "https://example.invalid/content/something",
         "file:///ace/cmd/partial",
       ];
