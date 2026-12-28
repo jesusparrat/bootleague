@@ -95,6 +95,7 @@ async function startCheckStack(opts: {
   inMemoryCatalog?: boolean;
   engine?: Engine;
   hlsProbe?: HlsProbeFn;
+  realHlsProbe?: HlsProbeFn;
   realAcestreamProbe?: AceStreamProbeFn;
   concurrency?: number;
   maxChannels?: number;
@@ -129,6 +130,7 @@ async function startCheckStack(opts: {
     realCatalogCheckRateWindowMs: opts.realCatalogCheckRateWindowMs,
     catalogCheckerOptions: {
       hlsProbe: opts.hlsProbe,
+      realHlsProbe: opts.realHlsProbe,
       realAcestreamProbe: opts.realAcestreamProbe,
       concurrency: opts.concurrency,
       maxChannels: opts.maxChannels,
@@ -1054,9 +1056,15 @@ describe("POST /v1/catalog/check", () => {
       const realBody = await realRes.json() as CatalogCheckResponse;
       assert.equal(realBody.mode, "real");
       assert.equal(realBody.reordered, true);
+      // sources contiene solo las 6 fuentes efectivamente comprobadas (sin inventar resultado para G)
       assert.deepEqual(
         realBody.channels[0]?.sources.map((s) => s.sourceId),
         [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id],
+      );
+      // finalSourceIds refleja el orden final completo incluyendo G, en paridad 1:1 con GET /v1/catalog
+      assert.deepEqual(
+        realBody.channels[0]?.finalSourceIds,
+        [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id, addedG.id],
       );
 
       const afterRes = await fetch(`${stack.base}/v1/catalog`, { headers: headers() });
@@ -1066,6 +1074,7 @@ describe("POST /v1/catalog/check", () => {
         afterCatalog.sources.map((s) => s.id),
         [srcB.id, srcD.id, srcF.id, srcA.id, srcC.id, srcE.id, addedG.id],
       );
+      assert.deepEqual(realBody.channels[0]?.finalSourceIds, afterCatalog.sources.map((s) => s.id));
       // Todos los IDs y metadatos originales se conservan intactos
       const byId = new Map(afterCatalog.sources.map((s) => [s.id, s]));
       assert.equal(byId.get(srcB.id)?.label, "B");
@@ -1125,6 +1134,74 @@ describe("POST /v1/catalog/check", () => {
     })("https://example.test/ok.m3u8", { timeoutMs: 2_000 });
     assert.equal(valid200.status, "ok");
     assert.equal(valid200.httpStatus, 200);
+  });
+
+  it("D4: inyectar options.hlsProbe no omite la validación estricta de manifiesto en mode real", async () => {
+    const chId = uuid(9300);
+    const sBad = {
+      id: uuid(9301),
+      channelId: chId,
+      acestreamId: "",
+      kind: "hls" as const,
+      hlsUrl: "https://example.test/html-200.m3u8",
+      quality: "HD" as const,
+      label: "HTML 200",
+      priority: 0,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    const sGood = {
+      id: uuid(9302),
+      channelId: chId,
+      acestreamId: "",
+      kind: "hls" as const,
+      hlsUrl: "https://example.test/real-ok.m3u8",
+      quality: "HD" as const,
+      label: "Real OK",
+      priority: 1,
+      health: { checks: 0, ok: 0, lastOkAt: null },
+    };
+    let catalog: Catalog = {
+      version: 1,
+      channels: [{ id: chId, name: "Canal HLS", aliases: [], group: "G", broadcaster: null, sports: [] }],
+      sources: [sBad, sGood],
+      events: [],
+    };
+    let permissiveProbeCalled = 0;
+
+    const checker = createCatalogChecker({
+      readCatalog: async () => catalog,
+      mutateCatalog: async (fn) => {
+        const res = fn(catalog);
+        catalog = res.catalog;
+        return res.value;
+      },
+      clock: manualClock(Date.UTC(2026, 11, 27, 13, 0, 0)),
+      engineProbe: async () => ({ ok: true, version: "test" }),
+      realAcestreamProbe: async () => ({ status: "unsupported", latencyMs: 0, httpStatus: null, reason: "no usado" }),
+      // Un probe permisivo inyectado para metadata no debe afectar a mode real
+      hlsProbe: async () => {
+        permissiveProbeCalled += 1;
+        return { status: "ok", latencyMs: 1, httpStatus: 200, reason: null };
+      },
+      resolver: async () => [{ address: "93.184.216.34", family: 4 as const }],
+      transport: async ({ url }) => ({
+        status: 200,
+        headers: { "content-type": "application/vnd.apple.mpegurl" },
+        body: Readable.from([
+          Buffer.from(
+            url.pathname.includes("html-200") ? "<html>not a playlist</html>" : "#EXTM3U\n",
+            "utf8",
+          ),
+        ]),
+      }),
+    });
+
+    const result = await checker.check({ mode: "real" });
+    assert.equal(permissiveProbeCalled, 0);
+    assert.equal(result.reordered, true);
+    assert.deepEqual(result.channels[0]?.finalSourceIds, [sGood.id, sBad.id]);
+    assert.deepEqual(result.channels[0]?.sources.map((s) => s.status), ["ok", "unreachable"]);
+    assert.deepEqual(catalog.sources.map((s) => s.id), [sGood.id, sBad.id]);
   });
 
   it("D4: si falla la persistencia al reordenar, el error se propaga y el catálogo en disco queda intacto", async () => {

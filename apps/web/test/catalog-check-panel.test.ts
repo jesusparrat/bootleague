@@ -184,6 +184,7 @@ describe("initCatalogCheckPanel", () => {
               channelId: "ch-1",
               name: "Canal Mixto",
               status: "ok",
+              finalSourceIds: ["src-B", "src-A", "src-C", "src-G"],
               sources: [
                 {
                   sourceId: "src-B",
@@ -262,7 +263,13 @@ describe("initCatalogCheckPanel", () => {
     const okIdx = metaText.indexOf("Manifiesto OK");
     const errIdx = metaText.indexOf("No disponible");
     const timeoutIdx = metaText.indexOf("Tiempo agotado");
-    assert.ok(okIdx >= 0 && errIdx > okIdx && timeoutIdx > errIdx, `orden inesperado: ${metaText}`);
+    const uncheckedIdx = metaText.indexOf("Sin comprobar en esta ejecución");
+    assert.ok(
+      okIdx >= 0 && errIdx > okIdx && timeoutIdx > errIdx && uncheckedIdx > timeoutIdx,
+      `orden inesperado: ${metaText}`,
+    );
+    // La fuente añadida durante el vuelo (G) no recibe un "Manifiesto OK" ficticio
+    assert.equal(metaText.split("Manifiesto OK").length - 1, 1);
   });
 
   it("maneja 403, 409 (en curso vs reproducción activa), 429 y otros errores con mensajes legibles", async () => {

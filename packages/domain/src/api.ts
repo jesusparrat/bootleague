@@ -243,6 +243,7 @@ export type CatalogCheckChannelResult = {
   name: string;
   status: CatalogCheckStatus;
   sources: CatalogCheckSourceResult[];
+  finalSourceIds?: string[];
 };
 
 export type CatalogCheckSummary = {

@@ -62,6 +62,7 @@ export type CatalogCheckerOptions = {
   engineProbe: EngineProbeFn;
   engine?: Engine;
   hlsProbe?: HlsProbeFn;
+  realHlsProbe?: HlsProbeFn;
   acestreamProbe?: AceStreamProbeFn;
   realAcestreamProbe?: AceStreamProbeFn;
   hasActivePlaybackSessions?: () => boolean;
@@ -491,7 +492,7 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
     resolver: options.resolver,
     transport: options.transport,
   });
-  const realHlsProbe = options.hlsProbe ?? createSafeHlsProbe({
+  const realHlsProbe = options.realHlsProbe ?? createSafeHlsProbe({
     requireManifest: true,
     resolver: options.resolver,
     transport: options.transport,
@@ -707,22 +708,61 @@ export function createCatalogChecker(options: CatalogCheckerOptions): CatalogChe
         });
 
         let reordered = false;
+        let finalSourceIdsByChannel: Map<string, string[]> | null = null;
         if (mode === "real" && options.mutateCatalog) {
           const reorderResult = await options.mutateCatalog((current) => {
             const promoted = promoteVerifiedSources(current, passedSourceIdsByChannel);
+            const finalIds = new Map<string, string[]>();
+            for (const ch of selection.channels) {
+              const entries: Array<{ id: string; priority: number; index: number }> = [];
+              for (let i = 0; i < promoted.catalog.sources.length; i += 1) {
+                const s = promoted.catalog.sources[i]!;
+                if (s.channelId === ch.id) {
+                  entries.push({ id: s.id, priority: s.priority, index: i });
+                }
+              }
+              entries.sort((a, b) => (a.priority !== b.priority ? a.priority - b.priority : a.index - b.index));
+              finalIds.set(ch.id, entries.map((e) => e.id));
+            }
             return {
               catalog: promoted.catalog,
-              value: promoted,
+              value: { changed: promoted.changed, finalIds },
             };
           });
           reordered = reorderResult.changed;
+          finalSourceIdsByChannel = reorderResult.finalIds;
         }
+
+        const finalChannels: CatalogCheckChannelResult[] = mode === "real" && finalSourceIdsByChannel
+          ? channels.map((ch) => {
+              const finalIds = finalSourceIdsByChannel.get(ch.channelId);
+              if (!finalIds) return ch;
+              const byId = new Map(ch.sources.map((s) => [s.sourceId, s]));
+              const orderedProbed: CatalogCheckSourceResult[] = [];
+              const seen = new Set<string>();
+              for (const id of finalIds) {
+                const hit = byId.get(id);
+                if (hit) {
+                  orderedProbed.push(hit);
+                  seen.add(id);
+                }
+              }
+              for (const s of ch.sources) {
+                if (!seen.has(s.sourceId)) orderedProbed.push(s);
+              }
+              return {
+                ...ch,
+                sources: orderedProbed,
+                finalSourceIds: finalIds,
+              };
+            })
+          : channels;
 
         const response: CatalogCheckResponse = {
           mode,
           checkedAt,
           durationMs: Math.max(0, options.clock.now() - startedAtMs),
-          channels,
+          channels: finalChannels,
           summary: {
             totalChannels: selection.totalChannels,
             checkedChannels: selection.channels.length,

@@ -70,22 +70,53 @@ function formatSummary(result: CatalogCheckResponse, mode: CatalogCheckMode): st
   return line;
 }
 
+function formatSourceResult(
+  src: {
+    kind: "hls" | "acestream";
+    status: CatalogCheckStatus;
+    httpStatus: number | null;
+    latencyMs: number;
+    reason: string | null;
+  },
+  mode: CatalogCheckMode,
+): string {
+  const pieces: string[] = [src.kind === "hls" ? "HLS" : "AceStream"];
+  pieces.push(statusLabel(src.status, mode));
+  if (src.httpStatus !== null) pieces.push(`HTTP ${src.httpStatus}`);
+  pieces.push(`${src.latencyMs} ms`);
+  if (src.reason) pieces.push(src.reason);
+  return pieces.join(" | ");
+}
+
 function formatChannelDetail(
   channel: CatalogCheckChannelResult,
   mode: CatalogCheckMode,
 ): string {
+  const finalIds = channel.finalSourceIds;
+  if (finalIds && finalIds.length > 0) {
+    const byId = new Map(channel.sources.map((src) => [src.sourceId, src]));
+    const parts: string[] = [];
+    const seen = new Set<string>();
+    for (const id of finalIds) {
+      const src = byId.get(id);
+      if (src) {
+        parts.push(formatSourceResult(src, mode));
+        seen.add(id);
+      } else {
+        parts.push("Sin comprobar en esta ejecución");
+      }
+    }
+    for (const src of channel.sources) {
+      if (!seen.has(src.sourceId)) {
+        parts.push(`${formatSourceResult(src, mode)} (eliminada durante la comprobación)`);
+      }
+    }
+    return parts.join(" / ");
+  }
   if (channel.sources.length === 0) {
     return "Sin fuentes comprobadas.";
   }
-  const sourceDetails = channel.sources.map((src) => {
-    const pieces: string[] = [src.kind === "hls" ? "HLS" : "AceStream"];
-    pieces.push(statusLabel(src.status, mode));
-    if (src.httpStatus !== null) pieces.push(`HTTP ${src.httpStatus}`);
-    pieces.push(`${src.latencyMs} ms`);
-    if (src.reason) pieces.push(src.reason);
-    return pieces.join(" | ");
-  });
-  return sourceDetails.join(" / ");
+  return channel.sources.map((src) => formatSourceResult(src, mode)).join(" / ");
 }
 
 function errorMessage(error: unknown): string {
