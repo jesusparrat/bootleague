@@ -1,6 +1,7 @@
 import { defaultAuthDbPath } from "./authStore.ts";
 import { systemClock, type Clock } from "./clock.ts";
 import { defaultM3uSourcesPath } from "./m3uSourcesStore.ts";
+import { parseTrustedProxyIps, type TrustedProxyMatcher } from "./trustedProxy.ts";
 
 const EXAMPLE_TOKENS = new Set([
   "cambia-esto-por-una-clave-larga",
@@ -13,6 +14,13 @@ export type SecureCookieMode = "auto" | "true" | "false";
 export type Config = {
   host: string;
   port: number;
+  publicHost: string;
+  publicPort: number | null;
+  trustedProxyIps: TrustedProxyMatcher;
+  publicUnauthRateLimit: number;
+  publicApiRateLimit: number;
+  publicHlsRateLimit: number;
+  publicRateWindowMs: number;
   token: string;
   aceBase: string;
   maxSessions: number;
@@ -57,10 +65,23 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     if (parsed.origin !== origin) throw new Error(`Origen CORS no válido: ${origin}`);
   }
   const port = Number(env.PORT ?? 8080);
-  if (!Number.isInteger(port) || port < 1) throw new Error("PORT no válido.");
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("PORT no válido.");
+  const publicPort = parseOptionalPort(env.PUBLIC_PORT);
+  if (publicPort !== null && publicPort === port) {
+    throw new Error("PUBLIC_PORT no puede coincidir con PORT.");
+  }
+  const publicHost = (env.PUBLIC_HOST ?? "127.0.0.1").trim() || "127.0.0.1";
+  const trustedProxyIps = parseTrustedProxyIps(env.TRUSTED_PROXY_IPS);
   return {
     host: env.HOST ?? "127.0.0.1",
     port,
+    publicHost,
+    publicPort,
+    trustedProxyIps,
+    publicUnauthRateLimit: positive(env.PUBLIC_UNAUTH_RATE_LIMIT, 30),
+    publicApiRateLimit: positive(env.PUBLIC_API_RATE_LIMIT, 300),
+    publicHlsRateLimit: positive(env.PUBLIC_HLS_RATE_LIMIT, 1_200),
+    publicRateWindowMs: positive(env.PUBLIC_RATE_WINDOW_MS, 60_000, MAX_TIMER_MS),
     token,
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
@@ -90,6 +111,17 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     nodeEnv,
     clock,
   };
+}
+
+function parseOptionalPort(value: string | undefined): number | null {
+  if (value == null || value.trim() === "") return null;
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) throw new Error("PUBLIC_PORT no válido.");
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+    throw new Error("PUBLIC_PORT no válido.");
+  }
+  return parsed;
 }
 
 function parseSecureCookie(value: string | undefined): SecureCookieMode {

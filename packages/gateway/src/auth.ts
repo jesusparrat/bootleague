@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { SecureCookieMode } from "./config.ts";
+import type { TrustedProxyMatcher } from "./trustedProxy.ts";
 
 const QUERY_KEYS = new Set(["token", "access_token", "api_key", "apikey"]);
 
@@ -7,16 +8,21 @@ export type SecureCookieRequest = {
   encrypted?: boolean;
   remoteAddress?: string | null;
   forwardedProto?: string | null;
+  trustedProxies?: TrustedProxyMatcher;
 };
 
-/** Solo proxies locales de confianza (p. ej. Tailscale Serve en el mismo host). */
-export function isTrustedProxyAddress(remoteAddress: string | null | undefined): boolean {
+/** Solo proxies locales de confianza (p. ej. Tailscale Serve) o listados en TRUSTED_PROXY_IPS. */
+export function isTrustedProxyAddress(
+  remoteAddress: string | null | undefined,
+  trustedProxies?: TrustedProxyMatcher,
+): boolean {
   if (!remoteAddress) return false;
   const host = remoteAddress.includes(":") && remoteAddress.includes(".")
     ? remoteAddress.slice(remoteAddress.lastIndexOf(":") + 1)
     : remoteAddress;
   if (host === "127.0.0.1" || host === "::1" || host === "localhost") return true;
   if (remoteAddress === "::ffff:127.0.0.1") return true;
+  if (trustedProxies?.isTrusted(remoteAddress)) return true;
   return false;
 }
 
@@ -24,7 +30,7 @@ export function resolveSecureCookie(mode: SecureCookieMode, req: SecureCookieReq
   if (mode === "true") return true;
   if (mode === "false") return false;
   if (req.encrypted) return true;
-  if (!isTrustedProxyAddress(req.remoteAddress ?? null)) return false;
+  if (!isTrustedProxyAddress(req.remoteAddress ?? null, req.trustedProxies)) return false;
   const forwarded = req.forwardedProto?.split(",")[0]?.trim().toLowerCase();
   return forwarded === "https";
 }
