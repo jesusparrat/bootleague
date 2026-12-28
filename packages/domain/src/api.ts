@@ -221,8 +221,11 @@ export type DeleteEventResponse = {
 
 export type CatalogCheckStatus = "ok" | "unreachable" | "timeout" | "unsupported";
 
+export type CatalogCheckMode = "metadata" | "real";
+
 export type CatalogCheckRequest = {
   channelIds?: string[];
+  mode?: CatalogCheckMode;
 };
 
 export type CatalogCheckSourceResult = {
@@ -256,6 +259,7 @@ export type CatalogCheckSummary = {
 };
 
 export type CatalogCheckResponse = {
+  mode?: CatalogCheckMode;
   checkedAt: string;
   durationMs: number;
   channels: CatalogCheckChannelResult[];
