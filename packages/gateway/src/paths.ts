@@ -7,19 +7,31 @@ const BLOCKED_MEDIA_PREFIXES = [
   "/webui",
 ];
 
+export function stripQueryAndHash(raw: string): string {
+  return raw.split("?")[0]?.split("#")[0] ?? "";
+}
+
+export function hasEncodedTraversalOrDoubleSlash(pathPart: string): boolean {
+  if (!pathPart || pathPart.includes("\0") || pathPart.includes("\\")) return true;
+  if (pathPart.includes("//")) return true;
+  if (ENCODED_TRAVERSAL.test(pathPart) || DOUBLE_ENCODED.test(pathPart)) return true;
+  return false;
+}
+
 export function isSafeEnginePath(path: string): boolean {
-  if (!path.startsWith("/ace/") && !path.startsWith("/content/")) return false;
-  if (path.includes("\\") || path.includes("..") || path.includes("\0")) return false;
-  if (path.startsWith("//")) return false;
+  if (!path || path.includes("\0") || path.includes("\\")) return false;
+  const pathPart = stripQueryAndHash(path);
+  if (!pathPart.startsWith("/ace/") && !pathPart.startsWith("/content/")) return false;
+  if (pathPart.includes("..")) return false;
+  if (hasEncodedTraversalOrDoubleSlash(pathPart)) return false;
   return true;
 }
 
 export function isSafeCommandPath(rawPath: string): boolean {
   if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) return false;
-  const pathPart = rawPath.split("?")[0]?.split("#")[0] ?? "";
+  const pathPart = stripQueryAndHash(rawPath);
   if (!pathPart.startsWith("/ace/cmd/")) return false;
-  if (pathPart.includes("..") || pathPart.includes("//")) return false;
-  if (ENCODED_TRAVERSAL.test(pathPart) || DOUBLE_ENCODED.test(pathPart)) return false;
+  if (pathPart.includes("..") || hasEncodedTraversalOrDoubleSlash(pathPart)) return false;
   let parsed: URL;
   try {
     parsed = new URL(rawPath, "http://engine.internal");
@@ -29,15 +41,13 @@ export function isSafeCommandPath(rawPath: string): boolean {
   if (parsed.origin !== "http://engine.internal") return false;
   const normalized = parsed.pathname;
   if (!normalized.startsWith("/ace/cmd/") || normalized.length <= "/ace/cmd/".length) return false;
-  if (normalized.includes("..") || normalized.includes("\\") || normalized.includes("//")) return false;
-  if (ENCODED_TRAVERSAL.test(normalized) || DOUBLE_ENCODED.test(normalized)) return false;
+  if (normalized.includes("..") || hasEncodedTraversalOrDoubleSlash(normalized)) return false;
   return true;
 }
 
 export function isSafeMediaPath(rawPath: string): boolean {
   if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) return false;
-  const pathPart = rawPath.split("?")[0] ?? "";
-  if (ENCODED_TRAVERSAL.test(pathPart)) return false;
+  const pathPart = stripQueryAndHash(rawPath);
   if (!isSafeEnginePath(pathPart)) return false;
   let parsed: URL;
   try {
