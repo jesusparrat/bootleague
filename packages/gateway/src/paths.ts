@@ -1,4 +1,5 @@
 const ENCODED_TRAVERSAL = /%(?:2e|2f|5c)/i;
+const DOUBLE_ENCODED = /%25/i;
 const BLOCKED_MEDIA_PREFIXES = [
   "/ace/manifest.m3u8",
   "/ace/cmd",
@@ -17,8 +18,8 @@ export function isSafeCommandPath(rawPath: string): boolean {
   if (!rawPath || rawPath.includes("\0") || rawPath.includes("\\")) return false;
   const pathPart = rawPath.split("?")[0]?.split("#")[0] ?? "";
   if (!pathPart.startsWith("/ace/cmd/")) return false;
-  if (pathPart.includes("..") || pathPart.startsWith("//")) return false;
-  if (ENCODED_TRAVERSAL.test(pathPart)) return false;
+  if (pathPart.includes("..") || pathPart.includes("//")) return false;
+  if (ENCODED_TRAVERSAL.test(pathPart) || DOUBLE_ENCODED.test(pathPart)) return false;
   let parsed: URL;
   try {
     parsed = new URL(rawPath, "http://engine.internal");
@@ -28,7 +29,8 @@ export function isSafeCommandPath(rawPath: string): boolean {
   if (parsed.origin !== "http://engine.internal") return false;
   const normalized = parsed.pathname;
   if (!normalized.startsWith("/ace/cmd/") || normalized.length <= "/ace/cmd/".length) return false;
-  if (normalized.includes("..") || normalized.includes("\\")) return false;
+  if (normalized.includes("..") || normalized.includes("\\") || normalized.includes("//")) return false;
+  if (ENCODED_TRAVERSAL.test(normalized) || DOUBLE_ENCODED.test(normalized)) return false;
   return true;
 }
 
