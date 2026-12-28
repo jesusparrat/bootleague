@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
 import { createEngine } from "../src/engine.ts";
+import { HttpError } from "../src/errors.ts";
 import { resolveEnginePath, rewritePlaylist } from "../src/hls.ts";
 import { isSafeCommandPath, isSafeEnginePath, isSafeMediaPath } from "../src/paths.ts";
 import { createApp } from "../src/server.ts";
@@ -321,6 +322,99 @@ describe("integración: playlist con URIs maliciosas no alcanza allowlist ni mot
       await app.shutdown();
       await new Promise<void>((resolve) => mockEngine.close(() => resolve()));
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("validación de origen en engine.open() (toEnginePath)", () => {
+  it("acepta origen configurado y rutas relativas válidas, y rechaza orígenes externos o esquemas no HTTP(S)", async () => {
+    const stopCalls: string[] = [];
+    let responsePayload: Record<string, unknown> = {};
+
+    const mockEngine = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/ace/manifest.m3u8") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ response: responsePayload }));
+        return;
+      }
+      if (url.pathname.startsWith("/ace/cmd/")) {
+        stopCalls.push(url.pathname + url.search);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ response: "ok" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => mockEngine.listen(0, "127.0.0.1", resolve));
+    const port = (mockEngine.address() as AddressInfo).port;
+    const engineBase = `http://127.0.0.1:${port}`;
+    const engine = createEngine(engineBase);
+
+    try {
+      // 1. URL absoluta con el origen exacto del motor configurado: aceptada
+      responsePayload = {
+        playback_url: `${engineBase}/ace/m/s1/master.m3u8?v=1`,
+        stat_url: `${engineBase}/ace/stat/s1/tok1`,
+        command_url: `${engineBase}/ace/cmd/s1/tok1`,
+      };
+      const okAbs = await engine.open(ace("1"));
+      assert.equal(okAbs.playbackPath, "/ace/m/s1/master.m3u8?v=1");
+      assert.equal(okAbs.statPath, "/ace/stat/s1/tok1");
+
+      // 2. Ruta relativa válida desde raíz: aceptada
+      responsePayload = {
+        playback_url: "/ace/m/s2/master.m3u8",
+        stat_url: "/ace/stat/s2/tok2",
+        command_url: "/ace/cmd/s2/tok2",
+      };
+      const okRel = await engine.open(ace("2"));
+      assert.equal(okRel.playbackPath, "/ace/m/s2/master.m3u8");
+      assert.equal(okRel.statPath, "/ace/stat/s2/tok2");
+
+      // 3. Origen externo en playback_url: rechazado con 502 y limpieza con stop
+      responsePayload = {
+        playback_url: "https://evil.example/ace/m/s3/master.m3u8",
+        command_url: "/ace/cmd/s3/tok3",
+      };
+      await assert.rejects(
+        () => engine.open(ace("3")),
+        (err: unknown) => err instanceof HttpError && err.status === 502,
+      );
+      assert.ok(stopCalls.includes("/ace/cmd/s3/tok3?method=stop"));
+
+      // 4. Origen externo en stat_url: rechazado con 502 y limpieza con stop
+      responsePayload = {
+        playback_url: `${engineBase}/ace/m/s4/master.m3u8`,
+        stat_url: "https://evil.example/ace/stat/s4/tok4",
+        command_url: "/ace/cmd/s4/tok4",
+      };
+      await assert.rejects(
+        () => engine.open(ace("4")),
+        (err: unknown) => err instanceof HttpError && err.status === 502,
+      );
+      assert.ok(stopCalls.includes("/ace/cmd/s4/tok4?method=stop"));
+
+      // 5. Esquema no HTTP(S) y protocol-relative en playback_url: rechazados con 502
+      for (const badPlayback of [
+        "file:///ace/m/s5/master.m3u8",
+        "//evil.example/ace/m/s5/master.m3u8",
+        `${engineBase}/ace/m/s5/%252e%252e/cmd/s5/tok5`,
+        `${engineBase}/ace/m/s5/foo//bar.m3u8`,
+      ]) {
+        responsePayload = {
+          playback_url: badPlayback,
+          command_url: "/ace/cmd/s5/tok5",
+        };
+        await assert.rejects(
+          () => engine.open(ace("5")),
+          (err: unknown) => err instanceof HttpError && err.status === 502,
+        );
+      }
+    } finally {
+      await new Promise<void>((resolve) => mockEngine.close(() => resolve()));
     }
   });
 });

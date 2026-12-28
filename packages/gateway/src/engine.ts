@@ -130,8 +130,8 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
       let playbackPath: string;
       let statPath: string | null;
       try {
-        playbackPath = toEnginePath(playback);
-        statPath = asString(body.stat_url) ? toEnginePath(String(body.stat_url)) : null;
+        playbackPath = toEnginePath(playback, origin);
+        statPath = asString(body.stat_url) ? toEnginePath(String(body.stat_url), origin) : null;
       } catch (error) {
         await cleanupPartialOpen("invalid_engine_path");
         throw error;
@@ -252,13 +252,25 @@ export function createEngine(aceBase: string, engineOpts: EngineOptions = {}): E
   };
 }
 
-function toEnginePath(value: string): string {
+function toEnginePath(value: string, expectedOrigin: string): string {
   let rawPath: string;
   if (value.startsWith("/")) {
+    if (value.startsWith("//")) {
+      throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+    }
     rawPath = value;
   } else {
     const schemeMatch = /^(https?):\/\/[^/?#]+(\/[^#]*)?$/i.exec(value);
     if (!schemeMatch) {
+      throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+    }
+    let parsedAbsolute: URL;
+    try {
+      parsedAbsolute = new URL(value);
+    } catch {
+      throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
+    }
+    if (parsedAbsolute.origin !== expectedOrigin) {
       throw new HttpError(502, "El motor ha devuelto una ruta no permitida.");
     }
     rawPath = schemeMatch[2] ?? "/";
