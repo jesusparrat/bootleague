@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import { Worker } from "node:worker_threads";
 import {
   createAuthStore,
   LAST_SEEN_THROTTLE_MS,
@@ -162,6 +163,211 @@ describe("updateDevice", () => {
     } finally {
       store.close();
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+const BARRIER_TIMEOUT_MS = 5_000;
+const BARRIER_OPEN = 1;
+const BARRIER_ABORT = -1;
+
+async function runBarrierWorker(script: string, workerData: Record<string, unknown>, gate: Int32Array): Promise<void> {
+  const worker = new Worker(script, {
+    eval: true,
+    execArgv: ["--import", "tsx"],
+    workerData,
+  });
+  const abortGate = () => {
+    Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+    Atomics.notify(gate, 1);
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      worker.once("error", (err) => {
+        abortGate();
+        reject(err);
+      });
+      worker.once("exit", (code) => {
+        if (code !== 0) {
+          abortGate();
+          reject(new Error(`Worker salió con código ${code}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+  } finally {
+    abortGate();
+    await worker.terminate();
+  }
+}
+
+describe("inicialización WAL y busy_timeout", () => {
+  it("espera al lock de SQLite durante PRAGMA journal_mode = WAL", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-auth-wal-lock-"));
+    const dbPath = path.join(dir, "auth.db");
+    const clock = manualClock(1_000_000);
+    // Preparar una base mínima en modo rollback (delete) para que journal_mode = WAL requiera lock exclusivo.
+    const seed = new DatabaseSync(dbPath);
+    seed.exec("CREATE TABLE seed (id INTEGER PRIMARY KEY);");
+    seed.close();
+
+    const sab = new SharedArrayBuffer(8);
+    const gate = new Int32Array(sab);
+    const holderScript = `
+      import { workerData } from "node:worker_threads";
+      import { DatabaseSync } from "node:sqlite";
+      const { dbPath, sab, holdMs } = workerData;
+      const gate = new Int32Array(sab);
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.exec("PRAGMA busy_timeout = 5000;");
+        db.exec("BEGIN IMMEDIATE;");
+        Atomics.store(gate, 0, 1);
+        Atomics.notify(gate, 0);
+        Atomics.wait(gate, 1, 0, holdMs);
+        db.exec("COMMIT;");
+      } finally {
+        db.close();
+      }
+    `;
+    const worker = new Worker(holderScript, {
+      eval: true,
+      workerData: { dbPath, sab, holdMs: 250 },
+    });
+    let workerError: unknown;
+    const exited = new Promise<void>((resolve) => {
+      worker.once("error", (err) => {
+        workerError = err;
+        Atomics.store(gate, 0, -1);
+        Atomics.notify(gate, 0);
+      });
+      worker.once("exit", (code) => {
+        if (code !== 0 && !workerError) {
+          workerError = new Error(`Worker salió con código ${code}`);
+        }
+        Atomics.store(gate, 0, -1);
+        Atomics.notify(gate, 0);
+        resolve();
+      });
+    });
+    let store: ReturnType<typeof createAuthStore> | undefined;
+    try {
+      const deadline = Date.now() + BARRIER_TIMEOUT_MS;
+      while (Atomics.load(gate, 0) === 0) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("Timeout esperando al lock del worker");
+        Atomics.wait(gate, 0, 0, remaining);
+      }
+      if (workerError) {
+        throw workerError;
+      }
+
+      store = createAuthStore({ dbPath, clock });
+      const created = store.createLectorDevice("WAL Test", new Date(clock.now()).toISOString());
+      const devices = store.listDevices();
+      assert.equal(devices.length, 1);
+      assert.equal(devices[0]?.id, created.deviceId);
+      assert.equal(devices[0]?.role, "lector");
+
+      const checkDb = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const mode = checkDb.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
+        assert.equal(mode.journal_mode.toLowerCase(), "wal");
+      } finally {
+        checkDb.close();
+      }
+    } finally {
+      Atomics.store(gate, 1, 1);
+      Atomics.notify(gate, 1);
+      await exited;
+      await worker.terminate();
+      store?.close();
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+    if (workerError) {
+      throw workerError;
+    }
+  });
+
+  it("permite inicializar dos conexiones createAuthStore concurrentemente sobre el mismo archivo en modo WAL", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-auth-wal-concurrent-"));
+    const dbPath = path.join(dir, "auth.db");
+    const clock = manualClock(1_000_000);
+    const authStoreUrl = new URL("../src/authStore.ts", import.meta.url).href;
+    const clockUrl = new URL("../src/clock.ts", import.meta.url).href;
+    const sab = new SharedArrayBuffer(8);
+    const gate = new Int32Array(sab);
+    const initScript = `
+      import { workerData } from "node:worker_threads";
+      import { createAuthStore } from ${JSON.stringify(authStoreUrl)};
+      import { manualClock } from ${JSON.stringify(clockUrl)};
+      const BARRIER_OPEN = ${BARRIER_OPEN};
+      const BARRIER_ABORT = ${BARRIER_ABORT};
+      const { sab, dbPath, nowMs, barrierTimeoutMs } = workerData;
+      const gate = new Int32Array(sab);
+      let store;
+      try {
+        const arrived = Atomics.add(gate, 0, 1) + 1;
+        if (arrived === 2) {
+          Atomics.compareExchange(gate, 1, 0, BARRIER_OPEN);
+          Atomics.notify(gate, 1);
+        } else {
+          const deadline = Date.now() + barrierTimeoutMs;
+          while (true) {
+            const state = Atomics.load(gate, 1);
+            if (state === BARRIER_OPEN) break;
+            if (state === BARRIER_ABORT) throw new Error("Barrera abortada");
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) {
+              Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+              Atomics.notify(gate, 1);
+              throw new Error("Timeout en barrera");
+            }
+            Atomics.wait(gate, 1, 0, remaining);
+          }
+        }
+        store = createAuthStore({ dbPath, clock: manualClock(nowMs) });
+        store.listDevices();
+      } catch (err) {
+        Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+        Atomics.notify(gate, 1);
+        throw err;
+      } finally {
+        store?.close();
+      }
+    `;
+    try {
+      const settled = await Promise.allSettled([
+        runBarrierWorker(initScript, { sab, dbPath, nowMs: clock.now(), barrierTimeoutMs: BARRIER_TIMEOUT_MS }, gate),
+        runBarrierWorker(initScript, { sab, dbPath, nowMs: clock.now(), barrierTimeoutMs: BARRIER_TIMEOUT_MS }, gate),
+      ]);
+      const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (rejected.length > 0) {
+        throw rejected[0]!.reason;
+      }
+
+      const checkDb = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const mode = checkDb.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
+        assert.equal(mode.journal_mode.toLowerCase(), "wal");
+        const metaRow = checkDb.prepare("SELECT COUNT(*) AS cnt FROM meta;").get() as { cnt: number };
+        assert.equal(metaRow.cnt, 1);
+      } finally {
+        checkDb.close();
+      }
+
+      const verify = createAuthStore({ dbPath, clock });
+      try {
+        const nowIso = new Date(clock.now()).toISOString();
+        const d1 = verify.createLectorDevice("Uno", nowIso);
+        assert.equal(verify.updateDevice(d1.deviceId, { role: "admin" }).ok, true);
+        assert.equal(verify.updateDevice(d1.deviceId, { role: "lector" }).status, 409);
+      } finally {
+        verify.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 });

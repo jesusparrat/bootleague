@@ -93,35 +93,70 @@ function restrictAuthDbFiles(dbPath: string): void {
   }
 }
 
+const BUSY_TIMEOUT_MS = 5_000;
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+
+function isSqliteBusyError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { errcode?: unknown; code?: unknown; message?: unknown };
+  if (typeof err.errcode === "number") {
+    const baseCode = err.errcode & 0xff;
+    if (baseCode === SQLITE_BUSY || baseCode === SQLITE_LOCKED) return true;
+  }
+  return err.code === "ERR_SQLITE_ERROR" && typeof err.message === "string" && /database is locked/i.test(err.message);
+}
+
+function enableWalWithRetry(db: DatabaseSync, timeoutMs = BUSY_TIMEOUT_MS): void {
+  const deadline = Date.now() + timeoutMs;
+  const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+  while (true) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL;");
+      return;
+    } catch (error) {
+      if (!isSqliteBusyError(error)) throw error;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw error;
+      Atomics.wait(sleepBuf, 0, 0, Math.min(25, remaining));
+    }
+  }
+}
+
 export function createAuthStore(opts: {
   dbPath: string;
   clock: Clock;
 }): AuthStore {
   const db = new DatabaseSync(opts.dbPath);
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec("PRAGMA synchronous = FULL;");
-  db.exec("PRAGMA busy_timeout = 5000;");
+  try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+    enableWalWithRetry(db, BUSY_TIMEOUT_MS);
+    db.exec("PRAGMA foreign_keys = ON;");
+    db.exec("PRAGMA synchronous = FULL;");
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS devices (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      role TEXT NOT NULL CHECK(role IN ('admin','lector')),
-      token_hash TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL,
-      last_seen_at TEXT,
-      revoked_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS meta (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `);
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('admin','lector')),
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        revoked_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+    `);
 
-  const secretBytes = randomBytes(32).toString("base64url");
-  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(META_HMAC_KEY, secretBytes);
-  restrictAuthDbFiles(opts.dbPath);
+    const secretBytes = randomBytes(32).toString("base64url");
+    db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(META_HMAC_KEY, secretBytes);
+    restrictAuthDbFiles(opts.dbPath);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 
   const lastSeenWrites = new Map<string, number>();
 
