@@ -69,6 +69,188 @@ async function pairDevice(base: string, name: string): Promise<{ token: string; 
   return { token, id: deviceId };
 }
 
+const BARRIER_TIMEOUT_MS = 5_000;
+const BARRIER_OPEN = 1;
+const BARRIER_ABORT = -1;
+
+type WorkerOp = "demote" | "revoke";
+
+interface WorkerRunResult {
+  ok: boolean;
+  status: number;
+}
+
+interface WorkerRunOptions {
+  sab: SharedArrayBuffer;
+  dbPath: string;
+  op: WorkerOp;
+  deviceId: string;
+  nowIso: string;
+  nowMs: number;
+  barrierTimeoutMs?: number;
+  fault?: "before-barrier";
+  onWorker?: (worker: Worker) => void;
+  onReady?: () => void;
+}
+
+type WorkerMessage =
+  | { type: "ready" }
+  | { type: "result"; ok: boolean; status: number };
+
+function buildAuthWorkerScript(authStoreUrl: string, clockUrl: string): string {
+  return `
+    import { parentPort, workerData } from "node:worker_threads";
+    import { createAuthStore } from ${JSON.stringify(authStoreUrl)};
+    import { manualClock } from ${JSON.stringify(clockUrl)};
+
+    const BARRIER_OPEN = ${BARRIER_OPEN};
+    const BARRIER_ABORT = ${BARRIER_ABORT};
+    const { sab, dbPath, op, deviceId, nowIso, nowMs, barrierTimeoutMs, fault } = workerData;
+    const gate = new Int32Array(sab);
+    const store = createAuthStore({ dbPath, clock: manualClock(nowMs) });
+    try {
+      parentPort.postMessage({ type: "ready" });
+      if (fault === "before-barrier") {
+        throw new Error("fallo simulado antes de la barrera");
+      }
+      const arrived = Atomics.add(gate, 0, 1) + 1;
+      if (arrived === 2) {
+        Atomics.compareExchange(gate, 1, 0, BARRIER_OPEN);
+        Atomics.notify(gate, 1);
+      } else {
+        const deadline = Date.now() + barrierTimeoutMs;
+        while (true) {
+          const state = Atomics.load(gate, 1);
+          if (state === BARRIER_OPEN) break;
+          if (state === BARRIER_ABORT) {
+            throw new Error("Barrera abortada por el otro worker");
+          }
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) {
+            Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+            Atomics.notify(gate, 1);
+            throw new Error(\`Timeout esperando en la barrera tras \${barrierTimeoutMs} ms\`);
+          }
+          const waitResult = Atomics.wait(gate, 1, 0, remaining);
+          if (waitResult === "timed-out") {
+            const afterState = Atomics.load(gate, 1);
+            if (afterState === BARRIER_OPEN) break;
+            if (afterState === BARRIER_ABORT) {
+              throw new Error("Barrera abortada por el otro worker");
+            }
+            Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+            Atomics.notify(gate, 1);
+            throw new Error(\`Timeout esperando en la barrera tras \${barrierTimeoutMs} ms\`);
+          }
+        }
+      }
+      const res = op === "demote"
+        ? store.updateDevice(deviceId, { role: "lector" })
+        : store.revokeDevice(deviceId, nowIso);
+      parentPort.postMessage({ type: "result", ok: res.ok, status: res.status });
+    } catch (err) {
+      Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+      Atomics.notify(gate, 1);
+      throw err;
+    } finally {
+      store.close();
+    }
+  `;
+}
+
+async function runAuthWorker(options: WorkerRunOptions): Promise<WorkerRunResult> {
+  const authStoreUrl = new URL("../src/authStore.ts", import.meta.url).href;
+  const clockUrl = new URL("../src/clock.ts", import.meta.url).href;
+  const gate = new Int32Array(options.sab);
+  const barrierTimeoutMs = options.barrierTimeoutMs ?? BARRIER_TIMEOUT_MS;
+  const worker = new Worker(buildAuthWorkerScript(authStoreUrl, clockUrl), {
+    eval: true,
+    execArgv: ["--import", "tsx"],
+    workerData: {
+      sab: options.sab,
+      dbPath: options.dbPath,
+      op: options.op,
+      deviceId: options.deviceId,
+      nowIso: options.nowIso,
+      nowMs: options.nowMs,
+      barrierTimeoutMs,
+      fault: options.fault,
+    },
+  });
+  const abortGate = () => {
+    Atomics.compareExchange(gate, 1, 0, BARRIER_ABORT);
+    Atomics.notify(gate, 1);
+  };
+
+  let result: WorkerRunResult | undefined;
+  try {
+    options.onWorker?.(worker);
+    return await new Promise<WorkerRunResult>((resolve, reject) => {
+      worker.on("message", (msg: WorkerMessage) => {
+        if (msg.type === "ready") {
+          options.onReady?.();
+        } else {
+          result = { ok: msg.ok, status: msg.status };
+        }
+      });
+      worker.once("error", (err) => {
+        abortGate();
+        reject(err);
+      });
+      worker.once("exit", (code) => {
+        if (code !== 0) {
+          abortGate();
+          reject(new Error(`Worker salió con código ${code}`));
+        } else if (!result) {
+          abortGate();
+          reject(new Error("Worker terminó sin respuesta"));
+        } else {
+          resolve(result);
+        }
+      });
+    });
+  } finally {
+    abortGate();
+    await worker.terminate();
+  }
+}
+
+function startWorkerWithReady(
+  options: Omit<WorkerRunOptions, "onReady">,
+): { ready: Promise<void>; done: Promise<WorkerRunResult> } {
+  let resolveReady!: () => void;
+  let rejectReady!: (err: unknown) => void;
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve;
+    rejectReady = reject;
+  });
+  const done = runAuthWorker({
+    ...options,
+    onReady: () => resolveReady(),
+  }).catch((err) => {
+    rejectReady(err);
+    throw err;
+  });
+  return { ready, done };
+}
+
+function setupTempAdmins() {
+  const dir = mkdtempSync(path.join(tmpdir(), "bootleague-auth-atomic-"));
+  const dbPath = path.join(dir, "auth.db");
+  const clock = manualClock(Date.parse("2026-12-26T10:00:00.000Z"));
+  const setup = createAuthStore({ dbPath, clock });
+  const nowIso = new Date(clock.now()).toISOString();
+  try {
+    const d1 = setup.createLectorDevice("Admin 1", nowIso);
+    const d2 = setup.createLectorDevice("Admin 2", nowIso);
+    assert.equal(setup.updateDevice(d1.deviceId, { role: "admin" }).ok, true);
+    assert.equal(setup.updateDevice(d2.deviceId, { role: "admin" }).ok, true);
+    return { dir, dbPath, clock, nowIso, d1, d2 };
+  } finally {
+    setup.close();
+  }
+}
+
 describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
   it("rechaza caracteres de control y ancho cero en normalizeDeviceName y PATCH", async () => {
     assert.equal(normalizeDeviceName("Salón\u0000TV"), null);
@@ -209,75 +391,39 @@ describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
   });
 
   it("protege atómicamente el último admin entre dos conexiones SQLite distintas", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "bootleague-auth-atomic-"));
-    const dbPath = path.join(dir, "auth.db");
-    const clock = manualClock(Date.parse("2026-12-26T10:00:00.000Z"));
-    const setup = createAuthStore({ dbPath, clock });
-    const nowIso = new Date(clock.now()).toISOString();
-    const authStoreUrl = new URL("../src/authStore.ts", import.meta.url).href;
-    const clockUrl = new URL("../src/clock.ts", import.meta.url).href;
-
-    const runWorker = (
-      sab: SharedArrayBuffer,
-      op: "demote" | "revoke",
-      deviceId: string,
-    ): Promise<{ ok: boolean; status: number }> =>
-      new Promise((resolve, reject) => {
-        const script = `
-          import { parentPort, workerData } from "node:worker_threads";
-          import { createAuthStore } from ${JSON.stringify(authStoreUrl)};
-          import { manualClock } from ${JSON.stringify(clockUrl)};
-
-          const { sab, dbPath, op, deviceId, nowIso, nowMs } = workerData;
-          const gate = new Int32Array(sab);
-          const store = createAuthStore({ dbPath, clock: manualClock(nowMs) });
-          try {
-            const arrived = Atomics.add(gate, 0, 1) + 1;
-            if (arrived === 2) {
-              Atomics.store(gate, 1, 1);
-              Atomics.notify(gate, 1);
-            } else {
-              while (Atomics.load(gate, 1) === 0) {
-                Atomics.wait(gate, 1, 0, 5000);
-              }
-            }
-            const res = op === "demote"
-              ? store.updateDevice(deviceId, { role: "lector" })
-              : store.revokeDevice(deviceId, nowIso);
-            parentPort.postMessage({ ok: res.ok, status: res.status });
-          } finally {
-            store.close();
-          }
-        `;
-        const worker = new Worker(script, {
-          eval: true,
-          execArgv: ["--import", "tsx"],
-          workerData: { sab, dbPath, op, deviceId, nowIso, nowMs: clock.now() },
-        });
-        let result: { ok: boolean; status: number } | undefined;
-        worker.once("message", (msg: { ok: boolean; status: number }) => {
-          result = msg;
-        });
-        worker.once("error", reject);
-        worker.once("exit", (code) => {
-          if (code !== 0) reject(new Error(`Worker salió con código ${code}`));
-          else if (!result) reject(new Error("Worker terminó sin respuesta"));
-          else resolve(result);
-        });
-      });
+    const { dir, dbPath, clock, nowIso, d1, d2 } = setupTempAdmins();
+    const workers: Worker[] = [];
 
     try {
-      const d1 = setup.createLectorDevice("Admin 1", nowIso);
-      const d2 = setup.createLectorDevice("Admin 2", nowIso);
-      assert.equal(setup.updateDevice(d1.deviceId, { role: "admin" }).ok, true);
-      assert.equal(setup.updateDevice(d2.deviceId, { role: "admin" }).ok, true);
-      setup.close();
-
       const sab = new SharedArrayBuffer(8);
-      const [r1, r2] = await Promise.all([
-        runWorker(sab, "demote", d1.deviceId),
-        runWorker(sab, "revoke", d2.deviceId),
-      ]);
+      // Esperar a que la primera conexión termine createAuthStore() evita la carrera de
+      // inicialización de WAL en authStore.ts antes de PRAGMA busy_timeout; ambas operaciones
+      // siguen compitiendo simultáneamente en la barrera Atómica.
+      const w1 = startWorkerWithReady({
+        sab,
+        dbPath,
+        op: "demote",
+        deviceId: d1.deviceId,
+        nowIso,
+        nowMs: clock.now(),
+        onWorker: (w) => workers.push(w),
+      });
+      try {
+        await w1.ready;
+      } catch (err) {
+        await Promise.allSettled([w1.done]);
+        throw err;
+      }
+      const w2 = runAuthWorker({
+        sab,
+        dbPath,
+        op: "revoke",
+        deviceId: d2.deviceId,
+        nowIso,
+        nowMs: clock.now(),
+        onWorker: (w) => workers.push(w),
+      });
+      const [r1, r2] = await Promise.all([w1.done, w2]);
 
       const statuses = [r1.status, r2.status].sort((x, y) => x - y);
       assert.deepEqual(statuses, [200, 409]);
@@ -290,6 +436,166 @@ describe("wave 8b1: gestión de dispositivos y protección atómica", () => {
         verify.close();
       }
     } finally {
+      await Promise.allSettled(workers.map((w) => w.terminate()));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("la barrera del worker falla con timeout acotado si no llega el otro worker", async () => {
+    const { dir, dbPath, clock, nowIso, d1 } = setupTempAdmins();
+    let terminateCalls = 0;
+    let exited = false;
+
+    try {
+      const sab = new SharedArrayBuffer(8);
+      const startedAt = Date.now();
+      await assert.rejects(
+        runAuthWorker({
+          sab,
+          dbPath,
+          op: "demote",
+          deviceId: d1.deviceId,
+          nowIso,
+          nowMs: clock.now(),
+          barrierTimeoutMs: 200,
+          onWorker: (worker) => {
+            const origTerminate = worker.terminate.bind(worker);
+            worker.terminate = () => {
+              terminateCalls += 1;
+              return origTerminate();
+            };
+            worker.once("exit", () => {
+              exited = true;
+            });
+          },
+        }),
+        /Timeout esperando en la barrera tras 200 ms/,
+      );
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(elapsedMs < 4_000, `Timeout excesivo: ${elapsedMs} ms`);
+      assert.equal(terminateCalls, 1);
+      assert.equal(exited, true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("aborta la barrera y termina ambos workers en finally cuando un worker falla", async () => {
+    const { dir, dbPath, clock, nowIso, d1, d2 } = setupTempAdmins();
+    const workers: Worker[] = [];
+    const terminateCalls = new Map<Worker, number>();
+    const exitStates = new Map<Worker, boolean>();
+
+    const trackWorker = (worker: Worker) => {
+      workers.push(worker);
+      terminateCalls.set(worker, 0);
+      exitStates.set(worker, false);
+      const origTerminate = worker.terminate.bind(worker);
+      worker.terminate = () => {
+        terminateCalls.set(worker, (terminateCalls.get(worker) ?? 0) + 1);
+        return origTerminate();
+      };
+      worker.once("exit", () => {
+        exitStates.set(worker, true);
+      });
+    };
+
+    try {
+      const sab = new SharedArrayBuffer(8);
+      const startedAt = Date.now();
+      const peer = startWorkerWithReady({
+        sab,
+        dbPath,
+        op: "revoke",
+        deviceId: d2.deviceId,
+        nowIso,
+        nowMs: clock.now(),
+        barrierTimeoutMs: 10_000,
+        onWorker: trackWorker,
+      });
+      try {
+        await peer.ready;
+      } catch (err) {
+        await Promise.allSettled([peer.done]);
+        throw err;
+      }
+      const failing = runAuthWorker({
+        sab,
+        dbPath,
+        op: "demote",
+        deviceId: d1.deviceId,
+        nowIso,
+        nowMs: clock.now(),
+        barrierTimeoutMs: 10_000,
+        fault: "before-barrier",
+        onWorker: trackWorker,
+      });
+      const results = await Promise.allSettled([failing, peer.done]);
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(elapsedMs < 4_500, `El peer no abortó a tiempo: ${elapsedMs} ms`);
+      assert.equal(results[0].status, "rejected");
+      assert.equal(results[1].status, "rejected");
+      assert.match(String(results[0].reason), /fallo simulado antes de la barrera/);
+      assert.match(String(results[1].reason), /Barrera abortada por el otro worker/);
+      assert.equal(workers.length, 2);
+      for (const worker of workers) {
+        assert.equal(terminateCalls.get(worker), 1);
+        assert.equal(exitStates.get(worker), true);
+      }
+
+      const verify = createAuthStore({ dbPath, clock });
+      try {
+        const admins = verify.listDevices().filter((d) => d.role === "admin" && !d.revokedAt);
+        assert.equal(admins.length, 2);
+      } finally {
+        verify.close();
+      }
+    } finally {
+      await Promise.allSettled(workers.map((w) => w.terminate()));
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("termina el worker en finally y aborta la barrera si onWorker lanza una excepción", async () => {
+    const { dir, dbPath, clock, nowIso, d1 } = setupTempAdmins();
+    let terminateCalls = 0;
+    let exited = false;
+    let capturedWorker: Worker | undefined;
+
+    try {
+      const sab = new SharedArrayBuffer(8);
+      const gate = new Int32Array(sab);
+      await assert.rejects(
+        runAuthWorker({
+          sab,
+          dbPath,
+          op: "demote",
+          deviceId: d1.deviceId,
+          nowIso,
+          nowMs: clock.now(),
+          barrierTimeoutMs: 10_000,
+          onWorker: (worker) => {
+            capturedWorker = worker;
+            const origTerminate = worker.terminate.bind(worker);
+            worker.terminate = () => {
+              terminateCalls += 1;
+              return origTerminate();
+            };
+            worker.once("exit", () => {
+              exited = true;
+            });
+            throw new Error("fallo simulado en onWorker");
+          },
+        }),
+        /fallo simulado en onWorker/,
+      );
+      assert.equal(terminateCalls, 1);
+      assert.equal(exited, true);
+      assert.equal(Atomics.load(gate, 1), BARRIER_ABORT);
+    } finally {
+      if (capturedWorker) {
+        await capturedWorker.terminate();
+      }
       rmSync(dir, { recursive: true, force: true });
     }
   });
