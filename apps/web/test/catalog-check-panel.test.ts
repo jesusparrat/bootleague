@@ -272,6 +272,72 @@ describe("initCatalogCheckPanel", () => {
     assert.equal(metaText.split("Manifiesto OK").length - 1, 1);
   });
 
+  it("marca todas las fuentes comprobadas como eliminadas cuando finalSourceIds es []", async () => {
+    const dom = setupDom(true);
+    dom.modeSelect!.value = "real";
+
+    const fakeApi = {
+      checkCatalog: async () => makeResponse({
+        mode: "real",
+        reordered: false,
+        channels: [
+          {
+            channelId: "ch-1",
+            name: "Canal Vaciado",
+            status: "ok",
+            finalSourceIds: [],
+            sources: [
+              {
+                sourceId: "src-1",
+                channelId: "ch-1",
+                kind: "acestream",
+                status: "ok",
+                latencyMs: 10,
+                httpStatus: 200,
+                reason: null,
+              },
+              {
+                sourceId: "src-2",
+                channelId: "ch-1",
+                kind: "hls",
+                status: "unreachable",
+                latencyMs: 20,
+                httpStatus: 503,
+                reason: "HTTP 503.",
+              },
+            ],
+          },
+        ],
+        summary: {
+          totalChannels: 1,
+          checkedChannels: 1,
+          skippedChannels: 0,
+          totalSources: 2,
+          checkedSources: 2,
+          skippedSources: 0,
+          ok: 1,
+          unreachable: 1,
+          timeout: 0,
+          unsupported: 0,
+        },
+      }),
+    } as unknown as Api;
+
+    const panel = initCatalogCheckPanel({
+      button: dom.button,
+      modeSelect: dom.modeSelect,
+      statusEl: dom.statusEl,
+      summaryEl: dom.summaryEl,
+      listEl: dom.listEl,
+      getApi: () => fakeApi,
+    });
+
+    await panel.run();
+
+    const metaText = dom.listEl.querySelector(".catalog-check-meta")?.textContent ?? "";
+    assert.equal(metaText.split("(eliminada durante la comprobación)").length - 1, 2);
+  });
+
   it("maneja 403, 409 (en curso vs reproducción activa), 429 y otros errores con mensajes legibles", async () => {
     const dom = setupDom();
     let scenario: "403" | "conflict" | "playback" | "rate" | "net" = "403";

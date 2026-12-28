@@ -93,7 +93,7 @@ function formatChannelDetail(
   mode: CatalogCheckMode,
 ): string {
   const finalIds = channel.finalSourceIds;
-  if (finalIds && finalIds.length > 0) {
+  if (finalIds !== undefined) {
     const byId = new Map(channel.sources.map((src) => [src.sourceId, src]));
     const parts: string[] = [];
     const seen = new Set<string>();
@@ -111,7 +111,7 @@ function formatChannelDetail(
         parts.push(`${formatSourceResult(src, mode)} (eliminada durante la comprobación)`);
       }
     }
-    return parts.join(" / ");
+    return parts.length > 0 ? parts.join(" / ") : "Sin fuentes comprobadas.";
   }
   if (channel.sources.length === 0) {
     return "Sin fuentes comprobadas.";
