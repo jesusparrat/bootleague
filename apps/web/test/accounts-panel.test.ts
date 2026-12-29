@@ -119,4 +119,85 @@ describe("createAccountsPanel (activas vs revocadas + purga en dos pasos)", () =
 
     panel.destroy();
   });
+
+  it("usa publicOrigin configurado con prioridad sobre window.location.origin, conserva #invite= y distingue el indicador visual", async () => {
+    const container = setupDom();
+    const account = sampleAccount({ name: "Familia Publica" });
+
+    const panelPublic = createAccountsPanel({
+      container,
+      origin: "https://equipo-privado.tail.ts.net",
+      publicOrigin: "https://bootleague.duckdns.org:8443",
+      api: {
+        listAccounts: async () => ({ accounts: [account] }),
+        createAccount: async () => {
+          throw new Error("no esperado");
+        },
+        revokeAccount: async () => ({ ok: true, revokedDevices: 0 }),
+        purgeAccount: async () => ({ ok: true, purged: true, purgedDevices: 0, purgedInvites: 0 }),
+        createInvite: async () => ({
+          invite: {
+            id: "inv-1",
+            accountId: account.id,
+            createdAt: "2026-12-29T10:00:00.000Z",
+            expiresAt: "2027-01-01T10:00:00.000Z",
+          },
+          token: "tok_abc+123/xyz",
+        }),
+      },
+    });
+
+    await panelPublic.refresh();
+    const createInviteBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Crear invitación");
+    assert.ok(createInviteBtn);
+    createInviteBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const urlText = container.querySelector(".account-invite-url")?.textContent ?? "";
+    assert.equal(urlText, "https://bootleague.duckdns.org:8443/#invite=tok_abc%2B123%2Fxyz");
+    assert.equal(urlText.includes("?"), false, "El token nunca debe ir en query string");
+    const originHint = container.querySelector(".account-invite-origin") as HTMLElement | null;
+    assert.ok(originHint);
+    assert.equal(originHint.dataset.originKind, "public");
+    assert.match(originHint.textContent ?? "", /Origen público configurado/);
+    panelPublic.destroy();
+
+    // Sin publicOrigin cae al origen del navegador con indicador de fallback
+    const panelFallback = createAccountsPanel({
+      container,
+      origin: "https://equipo-privado.tail.ts.net",
+      api: {
+        listAccounts: async () => ({ accounts: [account] }),
+        createAccount: async () => {
+          throw new Error("no esperado");
+        },
+        revokeAccount: async () => ({ ok: true, revokedDevices: 0 }),
+        purgeAccount: async () => ({ ok: true, purged: true, purgedDevices: 0, purgedInvites: 0 }),
+        createInvite: async () => ({
+          invite: {
+            id: "inv-2",
+            accountId: account.id,
+            createdAt: "2026-12-29T10:00:00.000Z",
+            expiresAt: "2027-01-01T10:00:00.000Z",
+          },
+          token: "tok_fallback",
+        }),
+      },
+    });
+
+    await panelFallback.refresh();
+    const createInviteBtn2 = [...container.querySelectorAll("button")].find((b) => b.textContent === "Crear invitación");
+    assert.ok(createInviteBtn2);
+    createInviteBtn2.click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const fallbackUrl = container.querySelector(".account-invite-url")?.textContent ?? "";
+    assert.equal(fallbackUrl, "https://equipo-privado.tail.ts.net/#invite=tok_fallback");
+    assert.equal(fallbackUrl.includes("?"), false);
+    const fallbackHint = container.querySelector(".account-invite-origin") as HTMLElement | null;
+    assert.ok(fallbackHint);
+    assert.equal(fallbackHint.dataset.originKind, "fallback");
+    assert.match(fallbackHint.textContent ?? "", /origen actual del navegador/i);
+    panelFallback.destroy();
+  });
 });

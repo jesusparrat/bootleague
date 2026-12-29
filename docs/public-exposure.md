@@ -31,7 +31,8 @@ El código del gateway es idéntico para ambas opciones. Puedes empezar por una 
 
 - **Por qué `8443`:** los routers entregados por DIGI en España reservan los puertos externos `443`, `80`, `21` y `7547` para gestión del operador. Reenviar `8443/tcp` externo al puerto `8443/tcp` del contenedor `caddy` evita ese bloqueo.
 - **URL resultante:** `https://<tu-dominio>:8443` (y `https://<tu-dominio>:8443/tv` para Downloader en Fire TV).
-- **ACME DNS-01:** al no tener el puerto `80` disponible, Caddy valida el dominio creando un registro TXT temporal vía API del proveedor DNS (`deploy/public/Dockerfile.caddy` + `deploy/public/Caddyfile.option-a`). Usa un token de API con permiso restringido exclusivamente a la zona DNS de tu dominio.
+- **ACME DNS-01:** al no tener el puerto `80` disponible, Caddy valida el dominio creando un registro TXT temporal vía API del proveedor DNS (`deploy/public/Dockerfile.caddy` + `deploy/public/Caddyfile.option-a`). Usa un token de API con permiso restringido exclusivamente a la zona DNS de tu dominio. Si usas **DuckDNS** con la versión fijada de Caddy (`2.9.1`), utiliza `CADDY_DNS_MODULE=github.com/caddy-dns/duckdns@v0.4.0` y `CADDY_DNS_PROVIDER=duckdns` (`v0.5.0` exige Go 1.24 / Caddy 2.10), y verifica que el binario compilado incluye el proveedor con `docker run --rm bootleague-caddy-dns caddy list-modules | grep duckdns`.
+- **Origen público automático en invitaciones (`PUBLIC_ORIGIN`):** `compose.option-a.yaml` inyecta `PUBLIC_ORIGIN=https://${BOOTLEAGUE_PUBLIC_DOMAIN}:8443` en el gateway para que los enlaces `#invite=` generados desde el panel privado de admin apunten directamente al dominio público sin editarlos a mano.
 - **DDNS:** la IP pública de DIGI Conexión Plus es dinámica. Configura un cliente DDNS ligero (por ejemplo `ddclient`, `cloudflare-ddns` o script programado contra la API de tu registrador) que actualice el registro `A` cada 5 minutos.
 - **Red interna aislada:** `deploy/public/compose.option-a.yaml` crea una red bridge dedicada `public_edge` (`172.30.0.0/24`) con IP fija para Caddy (`172.30.0.10`) y gateway (`172.30.0.20`), sin publicar el puerto `8081` en el host. Así `TRUSTED_PROXY_IPS=172.30.0.10/32` es exacto y determinista.
 
@@ -42,6 +43,7 @@ El código del gateway es idéntico para ambas opciones. Puedes empezar por una 
 - **Túnel directo sin DERP:** abre **`41641/udp`** en el firewall de Hetzner y en el firewall local del VPS para que el servidor de casa (aunque esté detrás de CGNAT) negocie WireGuard directo con el VPS. Verifica desde casa con `tailscale ping <vps>` que responde `via <ip-vps>:41641` (`direct`), nunca `via DERP`.
 - **Exposición acotada en casa:** `deploy/public/compose.option-b.yaml` publica el listener público **únicamente** en `127.0.0.1:8081:8081` (nunca `0.0.0.0:8081` ni directamente en la IP `100.x.y.z` de Tailscale). Luego se publica en la tailnet con `tailscale serve --bg --tcp 8081 tcp://127.0.0.1:8081` y una ACL de Tailscale que permite `tcp:8081` **exclusivamente** desde `tag:vps`.
 - **Frontera de confianza en Docker Desktop (Windows/WSL2):** en Docker Desktop, `gateway` observa la IP de la pasarela interna del host como `socket.remoteAddress`, no `127.0.0.1` ni la IP Tailscale del VPS. Antes de fijar `TRUSTED_PROXY_IPS`, mide la IP exacta que observa el contenedor y ten presente que confiar en esa IP implica confiar también en procesos locales del host que lleguen a `127.0.0.1:8081`.
+- **Origen público en invitaciones (`PUBLIC_ORIGIN`):** en Opción B el VPS y el servidor doméstico no comparten `.env.public`; define explícitamente `PUBLIC_ORIGIN=https://<tu-dominio>` en el `.env.public` del servidor doméstico (`compose.option-b.yaml`) para que el panel privado genere enlaces `#invite=` con el dominio público.
 
 ---
 
@@ -62,7 +64,7 @@ La distribución estándar de Caddy **no incluye rate limiting**. Todo el contro
 | Cuotas por cuenta familiar | `MAX_SESSIONS_PER_ACCOUNT`, `MAX_DEVICES_PER_ACCOUNT` | `3` canales, `8` dispositivos | `accountId` | `429 account_session_quota` / `409 account_device_quota` (fan-out en mismo canal permitido) |
 
 Requisitos críticos para que estos límites funcionen detrás de Caddy:
-1. Caddy **debe** sobrescribir `X-Forwarded-For` con `{remote_host}` (ya configurado en `Caddyfile.option-a` y `Caddyfile.option-b`), evitando que un cliente inyecte IPs falsas.
+1. Caddy **debe** sobrescribir `X-Forwarded-For` con `{remote_host}` y `X-Forwarded-Host` con `{hostport}` (conservando puertos no estándar como `:8443`, ya configurado en `Caddyfile.option-a` y `Caddyfile.option-b`), evitando que un cliente inyecte IPs falsas o que se pierda el puerto en la comprobación CSRF.
 2. El gateway **debe** recibir `TRUSTED_PROXY_IPS` con el `/32` exacto de Caddy (o del salto de red medido). Recuerda que `TRUSTED_PROXY_IPS` exige prefijos mínimos `/8` en IPv4, `/32` en IPv6 y `/104` en IPv4-mapped IPv6, y rechaza `*`, `0/0`, `::/0` y superredes que cubran `::ffff:0:0/96`.
 
 ---

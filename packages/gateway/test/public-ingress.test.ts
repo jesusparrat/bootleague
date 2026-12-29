@@ -11,6 +11,7 @@ import {
   createSessionCookieSigner,
   HLS_COOKIE_NAME,
   SESSION_COOKIE_NAME,
+  validateCsrfRequest,
 } from "../src/auth.ts";
 import { createAuthStore } from "../src/authStore.ts";
 import { manualClock } from "../src/clock.ts";
@@ -60,6 +61,7 @@ function rawHttpRequest(
 
 async function startDualStack(opts: {
   trustedProxyIps?: string;
+  publicOrigin?: string;
   corsOrigins?: string;
   secureCookie?: "auto" | "true" | "false";
   publicUnauthRateLimit?: number;
@@ -95,6 +97,7 @@ async function startDualStack(opts: {
     BOOTLEAGUE_SECURE_COOKIE: opts.secureCookie ?? "false",
     BOOTLEAGUE_CORS_ORIGINS: opts.corsOrigins ?? "",
     TRUSTED_PROXY_IPS: opts.trustedProxyIps ?? "",
+    PUBLIC_ORIGIN: opts.publicOrigin ?? "",
     PUBLIC_UNAUTH_RATE_LIMIT: String(opts.publicUnauthRateLimit ?? 30),
     PUBLIC_API_RATE_LIMIT: String(opts.publicApiRateLimit ?? 300),
     PUBLIC_HLS_RATE_LIMIT: String(opts.publicHlsRateLimit ?? 1_200),
@@ -1192,6 +1195,277 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal((await rawHttpRequest(stack.publicPort, "OPTIONS", "/v1/capabilities")).status, 404);
     } finally {
       await stack.close();
+    }
+  });
+
+  it("expone publicOrigin en GET /v1/capabilities exclusivamente en admin y nunca en public", async () => {
+    const stack = await startDualStack({
+      publicOrigin: "https://BOOTLEAGUE.DUCKDNS.ORG:8443/",
+    });
+    try {
+      const adminRes = await fetch(`${stack.adminBase}/v1/capabilities`);
+      assert.equal(adminRes.status, 200);
+      assert.equal(adminRes.headers.get("cache-control"), "no-store");
+      const adminBody = (await adminRes.json()) as Record<string, unknown>;
+      assert.deepEqual(adminBody, {
+        ingress: "admin",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: true,
+        legacyPairing: false,
+        publicOrigin: "https://bootleague.duckdns.org:8443",
+      });
+
+      const pubRes = await fetch(`${stack.publicBase}/v1/capabilities`);
+      assert.equal(pubRes.status, 200);
+      assert.equal(pubRes.headers.get("cache-control"), "no-store");
+      const pubBody = (await pubRes.json()) as Record<string, unknown>;
+      assert.equal("publicOrigin" in pubBody, false);
+      assert.deepEqual(pubBody, {
+        ingress: "public",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: false,
+        legacyPairing: false,
+      });
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("valida CSRF detrás de proxy confiable en puerto :8443 (invitaciones, Device Flow, multi-XFH y peers no confiables)", async () => {
+    // Verificación directa del motivo exacto origin_mismatch en validateCsrfRequest
+    const trusted = parseTrustedProxyIps("127.0.0.1/32");
+    const fakeReq = (
+      headers: Record<string, string | string[]>,
+      remoteAddress = "127.0.0.1",
+    ) => ({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+
+    assert.deepEqual(
+      validateCsrfRequest(
+        fakeReq({
+          origin: "https://bootleague.duckdns.org:8443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "bootleague.duckdns.org:8443",
+        }),
+        { trustedProxies: trusted },
+      ),
+      { ok: true },
+    );
+    assert.deepEqual(
+      validateCsrfRequest(
+        fakeReq({
+          origin: "https://bootleague.duckdns.org",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "bootleague.duckdns.org:8443",
+        }),
+        { trustedProxies: trusted },
+      ),
+      { ok: false, reason: "origin_mismatch" },
+    );
+    assert.deepEqual(
+      validateCsrfRequest(
+        fakeReq({
+          origin: "https://bootleague.duckdns.org:8443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "bootleague.duckdns.org:8443, evil.example",
+        }),
+        { trustedProxies: trusted },
+      ),
+      { ok: false, reason: "origin_mismatch" },
+    );
+    assert.deepEqual(
+      validateCsrfRequest(
+        fakeReq({
+          origin: "https://evil.example",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "evil.example, bootleague.duckdns.org:8443",
+        }),
+        { trustedProxies: trusted },
+      ),
+      { ok: false, reason: "origin_mismatch" },
+    );
+    assert.deepEqual(
+      validateCsrfRequest(
+        fakeReq({
+          origin: "https://bootleague.duckdns.org:8443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": ["bootleague.duckdns.org:8443", "evil.example"],
+        }),
+        { trustedProxies: trusted },
+      ),
+      { ok: false, reason: "origin_mismatch" },
+    );
+
+    // Integración HTTP real con proxy confiable (127.0.0.1/32)
+    const trustedStack = await startDualStack({
+      trustedProxyIps: "127.0.0.1/32",
+      secureCookie: "auto",
+    });
+    try {
+      const nowIso = new Date(trustedStack.clock.now()).toISOString();
+      const account = trustedStack.authStore.createAccount("Familia 8443", nowIso);
+      const makeInvite = () => {
+        const expiresAt = new Date(trustedStack.clock.now() + 3_600_000).toISOString();
+        const created = trustedStack.authStore.createInvite(account.id, nowIso, expiresAt);
+        assert.equal(created.ok, true);
+        return created.token;
+      };
+      const redeemHeaders = (origin: string, xfh = "bootleague.duckdns.org:8443") => ({
+        "content-type": "application/json",
+        origin,
+        "x-forwarded-for": "198.51.100.20",
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": xfh,
+      });
+
+      // 1) Origin sin :8443 -> 403 csrf_rejected
+      const invMissingPort = makeInvite();
+      const rMissing = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://bootleague.duckdns.org"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "Sin Puerto" }),
+      });
+      assert.equal(rMissing.status, 403);
+      assert.equal((await rMissing.json() as { code?: string }).code, "csrf_rejected");
+
+      // 2) Origin con puerto distinto -> 403 csrf_rejected
+      const rWrongPort = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://bootleague.duckdns.org:9443"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "Otro Puerto" }),
+      });
+      assert.equal(rWrongPort.status, 403);
+      assert.equal((await rWrongPort.json() as { code?: string }).code, "csrf_rejected");
+
+      // 3) Origin con dominio distinto -> 403 csrf_rejected
+      const rWrongHost = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://otro.ejemplo:8443"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "Otro Dominio" }),
+      });
+      assert.equal(rWrongHost.status, 403);
+      assert.equal((await rWrongHost.json() as { code?: string }).code, "csrf_rejected");
+
+      // 4) X-Forwarded-Host multi-valor -> 403 csrf_rejected (fail-closed)
+      const rMultiXfh1 = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://bootleague.duckdns.org:8443", "bootleague.duckdns.org:8443, evil.example"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "Multi XFH 1" }),
+      });
+      assert.equal(rMultiXfh1.status, 403);
+      assert.equal((await rMultiXfh1.json() as { code?: string }).code, "csrf_rejected");
+
+      const rMultiXfh2 = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://evil.example", "evil.example, bootleague.duckdns.org:8443"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "Multi XFH 2" }),
+      });
+      assert.equal(rMultiXfh2.status, 403);
+      assert.equal((await rMultiXfh2.json() as { code?: string }).code, "csrf_rejected");
+
+      // 5) Origin exacto con :8443 -> 201 Created y cookie HttpOnly + Secure
+      const rOk = await fetch(`${trustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: redeemHeaders("https://bootleague.duckdns.org:8443"),
+        body: JSON.stringify({ token: invMissingPort, deviceName: "iPhone 4G" }),
+      });
+      assert.equal(rOk.status, 201);
+      const setCookie = rOk.headers.get("set-cookie") ?? "";
+      assert.match(setCookie, new RegExp(`^${SESSION_COOKIE_NAME}=`));
+      assert.match(setCookie, /;\s*Secure\b/i);
+      const sessionCookie = setCookie.split(";")[0]!;
+
+      // 6) Mismo escenario CSRF en POST /v1/device-flow/approve
+      const startRes = await fetch(`${trustedStack.publicBase}/v1/device-flow/start`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "198.51.100.21",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "bootleague.duckdns.org:8443",
+        },
+        body: JSON.stringify({ deviceName: "Fire TV" }),
+      });
+      assert.equal(startRes.status, 201);
+      const flow = (await startRes.json()) as { userCode: string };
+
+      const approveBadPort = await fetch(`${trustedStack.publicBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: {
+          ...redeemHeaders("https://bootleague.duckdns.org"),
+          cookie: sessionCookie,
+        },
+        body: JSON.stringify({ code: flow.userCode }),
+      });
+      assert.equal(approveBadPort.status, 403);
+      assert.equal((await approveBadPort.json() as { code?: string }).code, "csrf_rejected");
+
+      const approveBadMulti = await fetch(`${trustedStack.publicBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: {
+          ...redeemHeaders("https://bootleague.duckdns.org:8443", "bootleague.duckdns.org:8443, evil.example"),
+          cookie: sessionCookie,
+        },
+        body: JSON.stringify({ code: flow.userCode }),
+      });
+      assert.equal(approveBadMulti.status, 403);
+      assert.equal((await approveBadMulti.json() as { code?: string }).code, "csrf_rejected");
+
+      const approveOk = await fetch(`${trustedStack.publicBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: {
+          ...redeemHeaders("https://bootleague.duckdns.org:8443"),
+          cookie: sessionCookie,
+        },
+        body: JSON.stringify({ code: flow.userCode, deviceName: "Fire TV Salón" }),
+      });
+      assert.equal(approveOk.status, 200);
+    } finally {
+      await trustedStack.close();
+    }
+
+    // Peer NO confiable (TRUSTED_PROXY_IPS apunta a otra IP): X-Forwarded-Host falsificado se ignora
+    const untrustedStack = await startDualStack({
+      trustedProxyIps: "10.99.0.1/32",
+      secureCookie: "false",
+    });
+    try {
+      const nowIso = new Date(untrustedStack.clock.now()).toISOString();
+      const account = untrustedStack.authStore.createAccount("Untrusted Test", nowIso);
+      const expiresAt = new Date(untrustedStack.clock.now() + 3_600_000).toISOString();
+      const created = untrustedStack.authStore.createInvite(account.id, nowIso, expiresAt);
+      assert.equal(created.ok, true);
+      const invToken = created.token;
+
+      // XFH falsificado con Origin coincidente al XFH -> 403 porque XFH se ignora
+      const forgedRes = await fetch(`${untrustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: "https://bootleague.duckdns.org:8443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "bootleague.duckdns.org:8443",
+        },
+        body: JSON.stringify({ token: invToken, deviceName: "Spoofed" }),
+      });
+      assert.equal(forgedRes.status, 403);
+      assert.equal((await forgedRes.json() as { code?: string }).code, "csrf_rejected");
+
+      // Host y Origin reales coincidentes aunque lleve XFH falsificado -> aceptado según origen real
+      const realHostRes = await fetch(`${untrustedStack.publicBase}/v1/invites/redeem`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: untrustedStack.publicBase,
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "evil.example:8443",
+        },
+        body: JSON.stringify({ token: invToken, deviceName: "Direct Peer" }),
+      });
+      assert.equal(realHostRes.status, 201);
+    } finally {
+      await untrustedStack.close();
     }
   });
 });

@@ -10,6 +10,8 @@ services:
     environment:
       PUBLIC_HOST: 0.0.0.0
       PUBLIC_PORT: "8081"
+      # Origen publico para generar enlaces #invite= directamente desde el panel admin privado.
+      PUBLIC_ORIGIN: https://${BOOTLEAGUE_PUBLIC_DOMAIN:?Define BOOTLEAGUE_PUBLIC_DOMAIN}:8443
       # Confia exclusivamente en la IP fija del contenedor caddy en la red dedicada public_edge.
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.30.0.10/32}
     networks:

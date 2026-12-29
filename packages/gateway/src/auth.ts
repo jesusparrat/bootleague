@@ -304,10 +304,18 @@ function expectedRequestOrigin(
     ? isTrustedProxyAddress(remote, opts.trustedProxies)
     : Boolean(opts.trustedProxies?.isTrusted(remote));
 
-  const forwardedHost = trustedPeer
-    ? firstHeaderValue(req.headers["x-forwarded-host"])?.split(",")[0]?.trim()
-    : undefined;
-  const rawHost = forwardedHost || firstHeaderValue(req.headers.host)?.trim() || "";
+  let rawHost: string;
+  if (trustedPeer && req.headers["x-forwarded-host"] !== undefined) {
+    const rawXfh = req.headers["x-forwarded-host"];
+    if (Array.isArray(rawXfh) || rawXfh.includes(",")) {
+      return null;
+    }
+    rawHost = rawXfh.trim();
+  } else {
+    const hostHeader = req.headers.host;
+    if (Array.isArray(hostHeader)) return null;
+    rawHost = hostHeader?.trim() ?? "";
+  }
   if (!rawHost || /[\s/\\@]/.test(rawHost)) return null;
 
   const forwardedProto = trustedPeer

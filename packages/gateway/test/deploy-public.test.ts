@@ -26,6 +26,9 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
       assert.match(content, /\bdns\s+\{\$CADDY_DNS_PROVIDER/, `${name} debe usar ACME DNS-01`);
       assert.match(content, /flush_interval\s+-1/, `${name} debe desactivar buffering HLS`);
       assert.match(content, /header_up\s+X-Forwarded-For\s+\{remote_host\}/, `${name} debe sobrescribir X-Forwarded-For`);
+      assert.match(content, /header_up\s+X-Forwarded-Proto\s+https/, `${name} debe fijar X-Forwarded-Proto https`);
+      assert.match(content, /header_up\s+X-Forwarded-Host\s+\{hostport\}/, `${name} debe conservar puerto con {hostport}`);
+      assert.doesNotMatch(content, /header_up\s+X-Forwarded-Host\s+\{host\}\s*$/m, `${name} no debe usar {host} sin puerto`);
       assert.match(content, /redir\s+@tv_apk\b.*302/, `${name} debe redirigir /tv con 302`);
       assert.doesNotMatch(content, /\bcache\s*\{/, `${name} no debe activar caché HLS en Caddy`);
       assert.doesNotMatch(content, /:8080\b/, `${name} nunca debe apuntar al puerto admin 8080`);
@@ -47,11 +50,13 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
 
     assert.match(overlayA, /"8443:8443\/tcp"/);
     assert.doesNotMatch(overlayA, /8081:8081/);
+    assert.match(overlayA, /PUBLIC_ORIGIN:\s*https:\/\/\$\{BOOTLEAGUE_PUBLIC_DOMAIN[^}]*\}:8443/);
     assert.match(overlayA, /TRUSTED_PROXY_IPS:\s*\$\{TRUSTED_PROXY_IPS:-172\.30\.0\.10\/32\}/);
 
     assert.match(overlayB, /"127\.0\.0\.1:8081:8081"/);
     assert.doesNotMatch(overlayB, /"8081:8081"/);
     assert.doesNotMatch(overlayB, /0\.0\.0\.0:8081:8081/);
+    assert.match(overlayB, /PUBLIC_ORIGIN:\s*\$\{PUBLIC_ORIGIN:-\}/);
 
     assert.match(overlayBVps, /network_mode:\s*host/);
     assert.match(overlayBVps, /Caddyfile\.option-b:\/etc\/caddy\/Caddyfile:ro/);
@@ -82,7 +87,14 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.match(exposure, /Checklist previa a invitar a la familia/i);
     assert.match(exposure, /No se implementa Fase 4/i);
     assert.match(exposure, /No se implementa caché de segmentos HLS en Caddy/i);
+    assert.match(exposure, /github\.com\/caddy-dns\/duckdns@v0\.4\.0/);
+    assert.match(exposure, /CADDY_DNS_PROVIDER=duckdns/);
+    assert.match(exposure, /PUBLIC_ORIGIN/);
     assert.doesNotMatch(exposure, /msi-jesus/i);
+
+    assert.match(envExample, /github\.com\/caddy-dns\/duckdns@v0\.4\.0/);
+    assert.match(envExample, /CADDY_DNS_PROVIDER=duckdns/);
+    assert.match(envExample, /PUBLIC_ORIGIN=/);
 
     assert.match(family, /Downloader/);
     assert.match(family, /\/tv/);

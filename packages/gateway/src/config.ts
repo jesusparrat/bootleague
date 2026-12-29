@@ -16,6 +16,7 @@ export type Config = {
   port: number;
   publicHost: string;
   publicPort: number | null;
+  publicOrigin: string | null;
   trustedProxyIps: TrustedProxyMatcher;
   publicUnauthRateLimit: number;
   publicApiRateLimit: number;
@@ -85,12 +86,14 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     throw new Error("PUBLIC_PORT no puede coincidir con PORT.");
   }
   const publicHost = (env.PUBLIC_HOST ?? "127.0.0.1").trim() || "127.0.0.1";
+  const publicOrigin = parsePublicOrigin(env.PUBLIC_ORIGIN);
   const trustedProxyIps = parseTrustedProxyIps(env.TRUSTED_PROXY_IPS);
   return {
     host: env.HOST ?? "127.0.0.1",
     port,
     publicHost,
     publicPort,
+    publicOrigin,
     trustedProxyIps,
     publicUnauthRateLimit: positive(env.PUBLIC_UNAUTH_RATE_LIMIT, 30),
     publicApiRateLimit: positive(env.PUBLIC_API_RATE_LIMIT, 300),
@@ -150,6 +153,86 @@ function parseOptionalPort(value: string | undefined): number | null {
     throw new Error("PUBLIC_PORT no válido.");
   }
   return parsed;
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function parsePublicOrigin(value: string | undefined): string | null {
+  if (value == null) return null;
+  if (hasControlChars(value)) {
+    throw new Error("PUBLIC_ORIGIN contiene caracteres de control no permitidos.");
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (!/^https:\/\//i.test(trimmed)) {
+    throw new Error("PUBLIC_ORIGIN debe usar el esquema https://.");
+  }
+  if (/[?#\\@\s]/.test(trimmed)) {
+    throw new Error("PUBLIC_ORIGIN no puede incluir userinfo, query, fragmento ni espacios.");
+  }
+  const afterScheme = trimmed.slice("https://".length);
+  if (!afterScheme) {
+    throw new Error("PUBLIC_ORIGIN debe incluir un host válido.");
+  }
+  const authority = afterScheme.endsWith("/") ? afterScheme.slice(0, -1) : afterScheme;
+  if (!authority || authority.includes("/")) {
+    throw new Error("PUBLIC_ORIGIN no puede incluir ruta (path).");
+  }
+  if (authority.startsWith("[")) {
+    const closeBracket = authority.indexOf("]");
+    if (closeBracket <= 1) {
+      throw new Error("PUBLIC_ORIGIN contiene un host IPv6 no válido.");
+    }
+    const rest = authority.slice(closeBracket + 1);
+    if (rest !== "") {
+      if (!rest.startsWith(":")) {
+        throw new Error("PUBLIC_ORIGIN contiene un puerto no válido.");
+      }
+      const portText = rest.slice(1);
+      if (!/^[1-9]\d{0,4}$/.test(portText) || Number(portText) > 65_535) {
+        throw new Error("PUBLIC_ORIGIN contiene un puerto no válido.");
+      }
+    }
+  } else {
+    const colon = authority.indexOf(":");
+    if (colon >= 0) {
+      if (authority.indexOf(":", colon + 1) >= 0) {
+        throw new Error("PUBLIC_ORIGIN contiene un host o puerto no válido.");
+      }
+      const portText = authority.slice(colon + 1);
+      if (!/^[1-9]\d{0,4}$/.test(portText) || Number(portText) > 65_535) {
+        throw new Error("PUBLIC_ORIGIN contiene un puerto no válido.");
+      }
+    }
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("PUBLIC_ORIGIN no es una URL HTTPS válida.");
+  }
+  if (
+    parsed.protocol !== "https:"
+    || parsed.username !== ""
+    || parsed.password !== ""
+    || !parsed.hostname
+    || parsed.pathname !== "/"
+    || parsed.search !== ""
+    || parsed.hash !== ""
+    || parsed.origin === "null"
+  ) {
+    throw new Error("PUBLIC_ORIGIN debe ser un origen HTTPS válido sin ruta ni credenciales.");
+  }
+  return parsed.origin;
 }
 
 function parseSecureCookie(value: string | undefined): SecureCookieMode {

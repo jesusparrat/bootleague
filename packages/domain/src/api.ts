@@ -6,6 +6,7 @@ export type CapabilitiesResponse = {
   deviceFlow: boolean;
   manualLogin: boolean;
   legacyPairing: false;
+  publicOrigin?: string;
 };
 
 export type ApiErrorResponse = {
