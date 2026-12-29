@@ -251,7 +251,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateGatewayUrl(value: String) {
-        if (_connection.value.deviceFlow.polling) {
+        val current = _connection.value
+        val urlChanged = value != current.gatewayUrl
+        val hasActiveDeviceFlow = deviceFlowJob != null ||
+            current.busy ||
+            current.deviceFlow.polling ||
+            current.deviceFlow.userCode != null
+        if (urlChanged && hasActiveDeviceFlow) {
             cancelDeviceFlow()
         }
         _connection.value = _connection.value.copy(gatewayUrl = value, status = null)

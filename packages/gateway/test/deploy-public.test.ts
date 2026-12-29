@@ -34,13 +34,16 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     }
 
     assert.match(caddyA, /:8443\s*\{/);
+    assert.match(caddyA, /auto_https\s+disable_redirects/);
     assert.match(caddyA, /reverse_proxy\s+http:\/\/gateway:8081/);
+    assert.match(caddyB, /auto_https\s+disable_redirects/);
     assert.match(caddyB, /reverse_proxy\s+\{\$BOOTLEAGUE_ORIGIN_UPSTREAM\}/);
   });
 
-  it("los overlays Compose de Opcion A y B no exponen 8081 en 0.0.0.0 ni 8080/6878 al exterior", async () => {
+  it("los overlays Compose de Opcion A y B (casa y VPS) no exponen 8081 en 0.0.0.0 ni 8080/6878 al exterior", async () => {
     const overlayA = await readRepoFile("deploy/public/compose.option-a.yaml");
     const overlayB = await readRepoFile("deploy/public/compose.option-b.yaml");
+    const overlayBVps = await readRepoFile("deploy/public/compose.option-b-vps.yaml");
 
     assert.match(overlayA, /"8443:8443\/tcp"/);
     assert.doesNotMatch(overlayA, /8081:8081/);
@@ -49,15 +52,28 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.match(overlayB, /"127\.0\.0\.1:8081:8081"/);
     assert.doesNotMatch(overlayB, /"8081:8081"/);
     assert.doesNotMatch(overlayB, /0\.0\.0\.0:8081:8081/);
+
+    assert.match(overlayBVps, /network_mode:\s*host/);
+    assert.match(overlayBVps, /Caddyfile\.option-b:\/etc\/caddy\/Caddyfile:ro/);
+    assert.match(overlayBVps, /caddy_data:\/data/);
+    assert.match(overlayBVps, /caddy_config:\/config/);
+    assert.match(overlayBVps, /BOOTLEAGUE_ORIGIN_UPSTREAM:/);
+    assert.match(overlayBVps, /restart:\s*unless-stopped/);
+    assert.doesNotMatch(overlayBVps, /:8080\b/);
+    assert.doesNotMatch(overlayBVps, /:6878\b/);
+    assert.equal(overlayBVps.includes("\u2014"), false);
   });
 
-  it("la documentacion de Fase 5 cubre ambas opciones, SSH solo por Tailscale, rollback, Fire TV y Google TV sin U+2014", async () => {
+  it("la documentacion de Fase 5 cubre ambas opciones, receta VPS, SSH solo por Tailscale, rollback, Fire TV y Google TV sin U+2014", async () => {
     const exposure = await readRepoFile("docs/public-exposure.md");
     const family = await readRepoFile("docs/family-access.md");
+    const ingress = await readRepoFile("docs/public-ingress.md");
     const envExample = await readRepoFile("deploy/public/.env.public.example");
 
     assert.match(exposure, /Opción A.*8443/s);
     assert.match(exposure, /Opción B.*Hetzner CPX02/s);
+    assert.match(exposure, /compose\.option-b-vps\.yaml/);
+    assert.match(exposure, /network_mode:\s*host/);
     assert.match(exposure, /ACME.*DNS-01/s);
     assert.match(exposure, /DDNS/);
     assert.match(exposure, /Caddy.*no incluye rate limiting/i);
@@ -66,15 +82,23 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.match(exposure, /Checklist previa a invitar a la familia/i);
     assert.match(exposure, /No se implementa Fase 4/i);
     assert.match(exposure, /No se implementa caché de segmentos HLS en Caddy/i);
+    assert.doesNotMatch(exposure, /msi-jesus/i);
 
     assert.match(family, /Downloader/);
     assert.match(family, /\/tv/);
     assert.match(family, /Google Play Protect/);
+    assert.doesNotMatch(family, /msi-jesus/i);
+
+    assert.match(ingress, /POST \/v1\/device-flow\/start/);
+    assert.match(ingress, /POST \/v1\/device-flow\/poll/);
+    assert.match(ingress, /POST \/v1\/device-flow\/approve/);
+    assert.match(ingress, /public_edge/);
 
     assert.equal(envExample.endsWith("\n"), true);
     for (const [name, text] of [
       ["docs/public-exposure.md", exposure],
       ["docs/family-access.md", family],
+      ["docs/public-ingress.md", ingress],
       ["deploy/public/.env.public.example", envExample],
     ] as const) {
       assert.equal(text.includes("\u2014"), false, `${name} no debe contener U+2014`);

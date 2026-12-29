@@ -38,4 +38,7 @@ jobs:
       - run: npm ci
       - run: node --import tsx --test packages/mock-engine/test/*.test.ts
       - run: node --import tsx scripts/soak.mjs
-      - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config
+      - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config -q
+      - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check ACME_EMAIL=ci@example.invalid BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid CADDY_DNS_API_TOKEN=ci-token docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-a.yaml config -q
+      - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check TRUSTED_PROXY_IPS=172.18.0.1/32 docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-b.yaml config -q
+      - run: ACME_EMAIL=ci@example.invalid BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid CADDY_DNS_API_TOKEN=ci-token BOOTLEAGUE_ORIGIN_UPSTREAM=http://100.64.0.10:8081 docker compose -f deploy/public/compose.option-b-vps.yaml config -q

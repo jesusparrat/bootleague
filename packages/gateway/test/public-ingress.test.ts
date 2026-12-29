@@ -6,7 +6,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { startMock } from "../../mock-engine/src/server.ts";
-import { createHlsCookieSigner, HLS_COOKIE_NAME } from "../src/auth.ts";
+import {
+  createHlsCookieSigner,
+  createSessionCookieSigner,
+  HLS_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+} from "../src/auth.ts";
 import { createAuthStore } from "../src/authStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
@@ -129,6 +134,12 @@ async function startDualStack(opts: {
     publicPort,
     adminBase: `http://127.0.0.1:${adminPort}`,
     publicBase: `http://127.0.0.1:${publicPort}`,
+    createFamilyLector(name: string, accountName = `Cuenta ${name}`) {
+      const nowIso = new Date(clock.now()).toISOString();
+      const account = authStore.createAccount(accountName, nowIso);
+      const dev = authStore.createLectorDevice(name, nowIso, account.id);
+      return { ...dev, accountId: account.id, accountName: account.name };
+    },
     async addChannel(aceId: string, name = "Canal Uno") {
       const res = await fetch(`http://127.0.0.1:${adminPort}/v1/channels`, {
         method: "POST",
@@ -317,7 +328,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       webRoot: true,
     });
     try {
-      const lector = stack.authStore.createLectorDevice("Lector", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("Lector");
       const fakeId = "11111111-1111-4111-8111-111111111111";
 
       for (const headPath of ["/health/live", "/v1/catalog", `/v1/hls/${fakeId}/index.m3u8`, "/"]) {
@@ -436,7 +447,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
   it("rechaza con 404 rutas con .., //, \\, %2e, %2f, %5c, %25 y NUL antes de la allowlist sin romper queries legítimas", async () => {
     const stack = await startDualStack({ webRoot: true });
     try {
-      const lector = stack.authStore.createLectorDevice("Lector", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("Lector");
       const badPaths = [
         "/v1/catalog/../devices",
         "/v1//catalog",
@@ -498,7 +509,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
     };
     const stack = await startDualStack({ logoProxy });
     try {
-      const lector = stack.authStore.createLectorDevice("LogoLector", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("LogoLector");
       const encodedUrl = encodeURIComponent("https://cdn.example/crests/team%201.png");
       assert.equal(encodedUrl.startsWith("https%3A%2F%2F"), true);
       const res = await fetch(`${stack.publicBase}/v1/logo?url=${encodedUrl}`, {
@@ -528,13 +539,18 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
     try {
       const aceId = ace("b");
       const { source } = await stack.addChannel(aceId, "Canal Dos");
-      const lector = stack.authStore.createLectorDevice("TV Salon", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("TV Salon", "Casa Salon");
       const auth = { authorization: `Bearer ${lector.token}` };
 
       assert.equal((await fetch(`${stack.publicBase}/health/live`)).status, 200);
       const me = await fetch(`${stack.publicBase}/v1/me`, { headers: auth });
       assert.equal(me.status, 200);
-      assert.deepEqual(await me.json(), { role: "lector", deviceId: lector.deviceId });
+      assert.deepEqual(await me.json(), {
+        role: "lector",
+        deviceId: lector.deviceId,
+        accountId: lector.accountId,
+        accountName: lector.accountName,
+      });
 
       assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: auth })).status, 200);
       assert.equal((await fetch(`${stack.publicBase}/v1/events`, { headers: auth })).status, 200);
@@ -590,7 +606,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal((await fetch(`${stack.publicBase}${mediaLine}`, { headers: { cookie: cookiePair } })).status, 401);
 
       // DELETE /v1/hls/auth con otro lector activo limpia cookie con Secure
-      const lector2 = stack.authStore.createLectorDevice("Movil", new Date(stack.clock.now()).toISOString());
+      const lector2 = stack.createFamilyLector("Movil");
       const clearRes = await fetch(`${stack.publicBase}/v1/hls/auth`, {
         method: "DELETE",
         headers: { authorization: `Bearer ${lector2.token}` },
@@ -609,7 +625,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       publicRateLimitMaxKeys: 3,
     });
     try {
-      const lector = stack.authStore.createLectorDevice("Familiar", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("Familiar");
 
       // 50 direcciones distintas dentro del mismo /64 comparten un único bucket unauth (límite 30)
       let got401 = 0;
@@ -681,9 +697,9 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       publicRateLimitMaxKeys: 2,
     });
     try {
-      const d1 = stack.authStore.createLectorDevice("D1", new Date(stack.clock.now()).toISOString());
-      const d2 = stack.authStore.createLectorDevice("D2", new Date(stack.clock.now()).toISOString());
-      const d3 = stack.authStore.createLectorDevice("D3", new Date(stack.clock.now()).toISOString());
+      const d1 = stack.createFamilyLector("D1");
+      const d2 = stack.createFamilyLector("D2");
+      const d3 = stack.createFamilyLector("D3");
 
       // d1 agota su límite de 2 peticiones API; d2 sigue funcionando en la misma IP
       assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
@@ -716,9 +732,9 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
     try {
       const aceId = ace("e");
       await stack.addChannel(aceId, "Canal HLS Limit");
-      const d1 = stack.authStore.createLectorDevice("HLS1", new Date(stack.clock.now()).toISOString());
-      const d2 = stack.authStore.createLectorDevice("HLS2", new Date(stack.clock.now()).toISOString());
-      const d3 = stack.authStore.createLectorDevice("HLS3", new Date(stack.clock.now()).toISOString());
+      const d1 = stack.createFamilyLector("HLS1");
+      const d2 = stack.createFamilyLector("HLS2");
+      const d3 = stack.createFamilyLector("HLS3");
 
       const openFor = async (token: string) => {
         const res = await fetch(`${stack.adminBase}/v1/sessions`, {
@@ -797,7 +813,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
 
       // 8 dispositivos lector en la misma IP abren sesión, reproducen HLS y consultan stats/events
       const devices = Array.from({ length: 8 }, (_, idx) =>
-        stack.authStore.createLectorDevice(`Familiar-${idx + 1}`, new Date(stack.clock.now()).toISOString()),
+        stack.createFamilyLector(`Familiar-${idx + 1}`),
       );
 
       const results = await Promise.all(
@@ -974,7 +990,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
     try {
       const aceId = ace("d");
       await stack.addChannel(aceId, "Canal Directo");
-      const lector = stack.authStore.createLectorDevice("Tele", new Date(stack.clock.now()).toISOString());
+      const lector = stack.createFamilyLector("Tele");
       const auth = { authorization: `Bearer ${lector.token}` };
 
       const open = await fetch(`${stack.publicBase}/v1/sessions`, {
@@ -1035,6 +1051,120 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal(stopCalls, 1, "la sesión AceStream debe haberse detenido en shutdown()");
       assert.equal(stack.app.listening, false, "el listener privado debe dejar de escuchar");
       assert.equal(stack.app.publicServer?.listening, false, "el listener público debe dejar de escuchar");
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("rechaza dispositivos legacy sin account_id (Bearer, cookie de sesión, cookie HLS y pairing antiguo) en el listener público", async () => {
+    const stack = await startDualStack();
+    try {
+      const aceId = ace("f");
+      await stack.addChannel(aceId, "Canal Legacy Guard");
+
+      // 1. Dispositivo lector legacy directo (account_id = NULL)
+      const legacy = stack.authStore.createLectorDevice("Legacy Sin Cuenta", new Date(stack.clock.now()).toISOString());
+
+      // Sigue funcionando en el listener privado/administrativo
+      const adminMe = await fetch(`${stack.adminBase}/v1/me`, {
+        headers: { authorization: `Bearer ${legacy.token}` },
+      });
+      assert.equal(adminMe.status, 200);
+
+      // Abrir sesión en el listener privado para obtener manifest, media y cookie HLS de ese lector legacy
+      const openAdmin = await fetch(`${stack.adminBase}/v1/sessions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${legacy.token}`, "content-type": "application/json" },
+        body: JSON.stringify({ aceId }),
+      });
+      assert.equal(openAdmin.status, 201);
+      const legacyHlsCookie = (openAdmin.headers.get("set-cookie") ?? "").split(";")[0]!;
+      assert.match(legacyHlsCookie, /^bootleague_hls=/);
+      const session = await openAdmin.json() as { sessionId: string; manifestUrl: string };
+      const manifestText = await (await fetch(`${stack.adminBase}${session.manifestUrl}`, {
+        headers: { authorization: `Bearer ${legacy.token}` },
+      })).text();
+      const mediaPath = manifestText.split("\n").find((l) => l.startsWith("/v1/hls/")) ?? "";
+      assert.ok(mediaPath);
+
+      // Cookie de sesión firmada para el dispositivo legacy sin account_id
+      const sessionSigner = createSessionCookieSigner(stack.authStore.getSessionHmacSecret());
+      const legacySessionCookie = `${SESSION_COOKIE_NAME}=${sessionSigner.issue(
+        stack.clock.now(),
+        3_600,
+        legacy.deviceId,
+        legacy.tokenHash,
+      )}`;
+
+      // En el listener público, el lector legacy sin cuenta es rechazado en TODAS las vías (Bearer, cookie sesión y cookie HLS)
+      const legacyAuth = { authorization: `Bearer ${legacy.token}` };
+      assert.equal((await fetch(`${stack.publicBase}/v1/me`, { headers: legacyAuth })).status, 401);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: legacyAuth })).status, 401);
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/sessions`, {
+          method: "POST",
+          headers: { ...legacyAuth, "content-type": "application/json" },
+          body: JSON.stringify({ aceId }),
+        })).status,
+        401,
+      );
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/hls/auth`, { method: "DELETE", headers: legacyAuth })).status,
+        401,
+      );
+      assert.equal((await fetch(`${stack.publicBase}${session.manifestUrl}`, { headers: legacyAuth })).status, 401);
+      assert.equal((await fetch(`${stack.publicBase}${mediaPath}`, { headers: legacyAuth })).status, 401);
+
+      const pubSessionCookieRes = await fetch(`${stack.publicBase}/v1/me`, {
+        headers: { cookie: legacySessionCookie },
+      });
+      assert.equal(pubSessionCookieRes.status, 401);
+      assert.match(pubSessionCookieRes.headers.get("set-cookie") ?? "", /bootleague_session=.*Max-Age=0.*Secure/i);
+
+      const pubHlsManifestRes = await fetch(`${stack.publicBase}${session.manifestUrl}`, {
+        headers: { cookie: legacyHlsCookie },
+      });
+      assert.equal(pubHlsManifestRes.status, 401);
+      assert.match(pubHlsManifestRes.headers.get("set-cookie") ?? "", /bootleague_hls=.*Max-Age=0.*Secure/i);
+
+      const pubHlsMediaRes = await fetch(`${stack.publicBase}${mediaPath}`, {
+        headers: { cookie: legacyHlsCookie },
+      });
+      assert.equal(pubHlsMediaRes.status, 401);
+      assert.match(pubHlsMediaRes.headers.get("set-cookie") ?? "", /bootleague_hls=.*Max-Age=0.*Secure/i);
+
+      // 2. Dispositivo creado por pairing legacy (/v1/pairing + /v1/pairing/redeem) tampoco entra en el listener público
+      const issuePair = await fetch(`${stack.adminBase}/v1/pairing`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(issuePair.status, 201);
+      const { code } = await issuePair.json() as { code: string };
+      const redeemPair = await fetch(`${stack.adminBase}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, name: "Legacy Pairing" }),
+      });
+      assert.equal(redeemPair.status, 201);
+      const paired = await redeemPair.json() as { token: string };
+
+      // Funciona en privado, pero rechazado en público
+      assert.equal(
+        (await fetch(`${stack.adminBase}/v1/me`, { headers: { authorization: `Bearer ${paired.token}` } })).status,
+        200,
+      );
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/me`, { headers: { authorization: `Bearer ${paired.token}` } })).status,
+        401,
+      );
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/sessions`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${paired.token}`, "content-type": "application/json" },
+          body: JSON.stringify({ aceId }),
+        })).status,
+        401,
+      );
     } finally {
       await stack.close();
     }

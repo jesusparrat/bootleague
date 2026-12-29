@@ -1,8 +1,10 @@
 package es.bootleague.tv.gateway
 
+import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -286,15 +288,16 @@ class GatewayClientTest {
                 ),
         )
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
-        server.start()
+        server.start(InetAddress.getLoopbackAddress(), 0)
         try {
             val client = GatewayClient(server.url("/").toString().trimEnd('/'), "clave-race")
             val resumeArrived = CountDownLatch(1)
+            val dispatchCount = AtomicInteger(0)
             val queued = LinkedBlockingQueue<Runnable>()
             val controlledDispatcher = object : CoroutineDispatcher() {
                 override fun dispatch(context: CoroutineContext, block: Runnable) {
                     queued.add(block)
-                    if (server.requestCount >= 1) {
+                    if (dispatchCount.incrementAndGet() >= 2) {
                         resumeArrived.countDown()
                     }
                 }
@@ -317,7 +320,7 @@ class GatewayClientTest {
             initial!!.run()
 
             // Wait for OkHttp to receive HTTP 200 and call continuation.resume(parsed).
-            assertTrue("No llego el dispatch tras resume()", resumeArrived.await(5, TimeUnit.SECONDS))
+            assertTrue("No llego el dispatch tras resume()", resumeArrived.await(15, TimeUnit.SECONDS))
 
             // Cancel strictly AFTER continuation.resume() and BEFORE resuming the caller.
             job.cancel()

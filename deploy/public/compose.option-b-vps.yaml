@@ -1,0 +1,35 @@
+# Docker Compose reproducible para ejecutar Caddy en el VPS Linux (Opcion B: Hetzner CPX02 + Tailscale).
+# Se ejecuta EN EL VPS (no en el servidor domestico):
+#   docker compose --env-file .env.public -f deploy/public/compose.option-b-vps.yaml up -d --build
+#
+# Por que network_mode: host en Linux:
+# - Caddy enlaza directamente el puerto 443/tcp del VPS (con auto_https disable_redirects no abre :80).
+# - Caddy alcanza BOOTLEAGUE_ORIGIN_UPSTREAM (http://<ip-tailscale-casa>:8081) usando la interfaz
+#   tailscale0 del propio VPS sin contenedores extra ni cambios de ACL.
+# - Conserva la IP real del cliente en {remote_host} (IPv4 e IPv6) sin NAT de bridge Docker.
+# - El VPS solo ejecuta Caddy y Tailscale; nunca ejecuta AceStream ni almacena auth.db ni el catalogo.
+
+services:
+  caddy:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+      args:
+        CADDY_DNS_MODULE: ${CADDY_DNS_MODULE:-github.com/caddy-dns/cloudflare}
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Define ACME_EMAIL en .env.public}
+      BOOTLEAGUE_PUBLIC_DOMAIN: ${BOOTLEAGUE_PUBLIC_DOMAIN:?Define BOOTLEAGUE_PUBLIC_DOMAIN en .env.public}
+      CADDY_DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
+      CADDY_DNS_API_TOKEN: ${CADDY_DNS_API_TOKEN:?Define CADDY_DNS_API_TOKEN en .env.public}
+      BOOTLEAGUE_ORIGIN_UPSTREAM: ${BOOTLEAGUE_ORIGIN_UPSTREAM:?Define BOOTLEAGUE_ORIGIN_UPSTREAM (ej. http://100.64.0.10:8081)}
+      BOOTLEAGUE_TV_APK_URL: ${BOOTLEAGUE_TV_APK_URL:-https://github.com/jesusparrat/bootleague/releases/latest}
+    volumes:
+      - ./Caddyfile.option-b:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

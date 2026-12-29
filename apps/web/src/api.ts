@@ -425,10 +425,12 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       }),
     revokeInvite: (inviteId: string) =>
       send<{ ok: boolean }>(`/v1/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" }),
-    approveDeviceFlow: (code: string, deviceName?: string) => {
-      const payload: { code: string; deviceName?: string } = { code };
+    approveDeviceFlow: (code: string, deviceName?: string, accountId?: string) => {
+      const payload: { code: string; deviceName?: string; accountId?: string } = { code };
       const trimmed = typeof deviceName === "string" ? deviceName.trim() : "";
       if (trimmed) payload.deviceName = trimmed;
+      const trimmedAccount = typeof accountId === "string" ? accountId.trim() : "";
+      if (trimmedAccount) payload.accountId = trimmedAccount;
       return send<DeviceFlowApproveResponse>("/v1/device-flow/approve", {
         method: "POST",
         body: JSON.stringify(payload),

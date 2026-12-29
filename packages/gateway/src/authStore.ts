@@ -145,8 +145,9 @@ export type ApproveDeviceFlowResult =
     deviceId: string;
     deviceName: string;
     role: "lector";
-    accountId: string | null;
+    accountId: string;
   }
+  | { ok: false; status: 400; error: string; code: "account_required" }
   | { ok: false; status: 401; error: string; code: "device_flow_invalid_or_expired" }
   | { ok: false; status: 409; error: string; code: "account_device_quota" };
 
@@ -166,7 +167,7 @@ export type PollDeviceFlowResult =
     deviceId: string;
     deviceName: string;
     role: "lector";
-    accountId: string | null;
+    accountId: string;
   }
   | { ok: false; status: 401; error: string; code: "device_flow_invalid_or_expired" }
   | { ok: false; status: 410; error: string; code: "device_flow_expired" }
@@ -199,7 +200,7 @@ export type AuthStore = {
   approveDeviceFlow(input: {
     normalizedCode: string;
     approverDeviceId: string;
-    accountId: string | null;
+    accountId: string;
     requestedDeviceName?: string | null;
     nowMs: number;
     maxDevicesPerAccount: number;
@@ -949,6 +950,9 @@ export function createAuthStore(opts: {
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare(
+          "UPDATE device_flow_requests SET status = 'expired', issued_token_enc = NULL WHERE status IN ('pending','approved') AND expires_at <= ?",
+        ).run(nowIso);
+        db.prepare(
           "DELETE FROM device_flow_requests WHERE expires_at < ? OR (status IN ('consumed','expired') AND created_at < ?)",
         ).run(pruneBeforeIso, pruneBeforeIso);
 
@@ -1011,6 +1015,15 @@ export function createAuthStore(opts: {
     },
 
     approveDeviceFlow(input) {
+      const cleanAccountId = typeof input.accountId === "string" ? input.accountId.trim() : "";
+      if (!cleanAccountId) {
+        return {
+          ok: false,
+          status: 400,
+          error: "Debes indicar una cuenta familiar activa para vincular la TV.",
+          code: "account_required",
+        };
+      }
       const invalid: ApproveDeviceFlowResult = {
         ok: false,
         status: 401,
@@ -1022,6 +1035,19 @@ export function createAuthStore(opts: {
 
       db.exec("BEGIN IMMEDIATE");
       try {
+        const accountRow = db
+          .prepare("SELECT revoked_at FROM accounts WHERE id = ? LIMIT 1")
+          .get(cleanAccountId) as { revoked_at: string | null } | undefined;
+        if (!accountRow || accountRow.revoked_at) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 400,
+            error: "La cuenta familiar indicada no existe o está revocada.",
+            code: "account_required",
+          };
+        }
+
         const row = db
           .prepare(
             `SELECT id, device_name, status, expires_at
@@ -1047,26 +1073,17 @@ export function createAuthStore(opts: {
           return invalid;
         }
 
-        if (input.accountId !== null) {
-          const accountRow = db
-            .prepare("SELECT revoked_at FROM accounts WHERE id = ? LIMIT 1")
-            .get(input.accountId) as { revoked_at: string | null } | undefined;
-          if (!accountRow || accountRow.revoked_at) {
-            db.exec("ROLLBACK");
-            return invalid;
-          }
-          const countRow = db
-            .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND revoked_at IS NULL")
-            .get(input.accountId) as { n: number };
-          if (countRow.n >= input.maxDevicesPerAccount) {
-            db.exec("ROLLBACK");
-            return {
-              ok: false,
-              status: 409,
-              error: "Esta cuenta ya ha alcanzado el límite de dispositivos.",
-              code: "account_device_quota",
-            };
-          }
+        const countRow = db
+          .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND revoked_at IS NULL")
+          .get(cleanAccountId) as { n: number };
+        if (countRow.n >= input.maxDevicesPerAccount) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "Esta cuenta ya ha alcanzado el límite de dispositivos.",
+            code: "account_device_quota",
+          };
         }
 
         const finalDeviceName = input.requestedDeviceName?.trim()
@@ -1078,7 +1095,7 @@ export function createAuthStore(opts: {
 
         db.prepare(
           "INSERT INTO devices (id, name, role, token_hash, account_id, created_at) VALUES (?, ?, 'lector', ?, ?, ?)",
-        ).run(deviceId, finalDeviceName, deviceTokenHash, input.accountId, nowIso);
+        ).run(deviceId, finalDeviceName, deviceTokenHash, cleanAccountId, nowIso);
 
         const encryptedToken = encryptDeviceFlowToken(row.id, deviceToken);
         const updated = db
@@ -1105,7 +1122,7 @@ export function createAuthStore(opts: {
           deviceId,
           deviceName: finalDeviceName,
           role: "lector",
-          accountId: input.accountId,
+          accountId: cleanAccountId,
         };
       } catch {
         db.exec("ROLLBACK");
@@ -1189,7 +1206,7 @@ export function createAuthStore(opts: {
 
         if (row.status === "approved" && row.issued_device_id && row.issued_token_enc) {
           const active = store.activeDeviceInfo(row.issued_device_id);
-          if (!active) {
+          if (!active || !active.accountId) {
             db.prepare(
               "UPDATE device_flow_requests SET status = 'consumed', issued_token_enc = NULL, consumed_at = ? WHERE id = ?",
             ).run(nowIso, row.id);

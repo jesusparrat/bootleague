@@ -119,17 +119,40 @@ Requisitos críticos para que estos límites funcionen detrás de Caddy:
 
 ### Despliegue Opción B (Hetzner CPX02 + Tailscale + puerto `443` limpio)
 
-1. Crea el VPS `CPX02` en UE con firewall externo limitado a `443/tcp` y `41641/udp`. Instala Tailscale (`--advertise-tags=tag:vps`), aplica la ACL de la sección 3 y restringe SSH a `tailscale0`.
-2. Apunta el registro `A` (y `AAAA` si activas IPv6) de tu dominio a la IP fija del VPS.
-3. En el servidor de casa, expón el listener público por Tailscale únicamente en loopback y mide el `remoteAddress` real que ve `gateway` dentro de Docker para fijar `TRUSTED_PROXY_IPS=<ip>/32`:
+La Opción B consta de **dos piezas reproducibles**: el servidor doméstico (overlay `deploy/public/compose.option-b.yaml`) y el VPS Linux con Caddy en red de host (`deploy/public/compose.option-b-vps.yaml`).
+
+1. **Preparar el VPS Linux (`CPX02` en UE):**
+   - Aplica el firewall externo de Hetzner (solo `443/tcp` y `41641/udp`), instala Docker Engine + Compose plugin y Tailscale (`sudo tailscale up --advertise-tags=tag:vps`), aplica la ACL de la sección 3 y restringe SSH a `tailscale0`.
+   - Apunta el registro `A` (y `AAAA` si activas IPv6) de tu dominio a la IP fija del VPS.
+2. **Exponer el listener público en el servidor doméstico (solo loopback + Tailscale):**
+   - Mide primero el `socket.remoteAddress` real que ve `gateway` dentro de Docker para fijar `TRUSTED_PROXY_IPS=<ip>/32` en `.env.public`.
    ```powershell
    tailscale serve --bg --tcp 8081 tcp://127.0.0.1:8081
    docker compose --env-file .env --env-file .env.public `
      -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-b.yaml `
      up -d --build
    ```
-4. En el VPS, levanta Caddy usando `deploy/public/Dockerfile.caddy` y `deploy/public/Caddyfile.option-b` con `BOOTLEAGUE_ORIGIN_UPSTREAM=http://<tailscale-ip-casa>:8081`.
-5. Verifica desde casa que `tailscale ping <vps>` sale `direct` (nunca `DERP`) y ejecuta las comprobaciones de la sección 5.
+3. **Verificar el túnel directo desde el VPS antes de levantar Caddy:**
+   ```bash
+   # Debe responder via <ip>:41641 (direct), nunca DERP
+   tailscale ping <tailscale-ip-casa>
+
+   # Debe devolver 200 {"status":"live"} a traves de tailscale0
+   curl -i "http://<tailscale-ip-casa>:8081/health/live"
+   ```
+4. **Levantar Caddy en el VPS (`deploy/public/compose.option-b-vps.yaml`):**
+   - Copia la carpeta `deploy/public/` al VPS (o clona el repositorio) y crea `.env.public` fuera de git partiendo de `deploy/public/.env.public.example`, fijando `BOOTLEAGUE_ORIGIN_UPSTREAM=http://<tailscale-ip-casa>:8081`.
+   - `compose.option-b-vps.yaml` utiliza `network_mode: host` en Linux para que Caddy enlace únicamente `:443` (`auto_https disable_redirects` evita abrir `:80`), conserve `{remote_host}` real sin NAT de Docker, persista certificados en los volúmenes `caddy_data` y `caddy_config`, y alcance `BOOTLEAGUE_ORIGIN_UPSTREAM` directamente a través de la interfaz `tailscale0` del VPS sin publicar puertos adicionales ni modificar la ACL:
+   ```bash
+   docker compose --env-file .env.public -f deploy/public/compose.option-b-vps.yaml up -d --build
+   docker compose -f deploy/public/compose.option-b-vps.yaml ps
+   docker compose -f deploy/public/compose.option-b-vps.yaml logs -f caddy
+   ```
+   - Para detener o reiniciar Caddy en el VPS:
+   ```bash
+   docker compose -f deploy/public/compose.option-b-vps.yaml down
+   ```
+5. Ejecuta las comprobaciones post-despliegue de la sección 5 desde una red externa (4G/5G sin Tailscale).
 
 ---
 
@@ -167,7 +190,7 @@ Si detectas cualquier anomalía, puedes cortar el acceso público en menos de 1 
    ```
 2. **Cerrar el borde:**
    - En **Opción A:** elimina o desactiva la regla de reenvío `8443/tcp` en el router DIGI.
-   - En **Opción B:** ejecuta `tailscale serve --tcp 8081 off` en casa y detén Caddy en el VPS (`docker compose down` o `systemctl stop caddy`).
+   - En **Opción B:** ejecuta `tailscale serve --tcp 8081 off` en casa y detén Caddy en el VPS (`docker compose -f deploy/public/compose.option-b-vps.yaml down`).
 3. **Si sospechas compromiso de una cuenta o dispositivo:** desde tu listener privado de admin (`https://<tu-equipo>.<tailnet>.ts.net`), abre **Ajustes -> Cuentas e invitaciones** y revoca la cuenta afectada (corta dispositivos, cookies y streams HLS en curso al instante).
 4. **Comprobación final:** confirma con `docker compose -f compose.yaml -f compose.engine.yaml ps` que solo aparece `127.0.0.1:8080->8080/tcp` y que `https://<tu-dominio>[:8443]/health/live` deja de responder.
 
@@ -177,7 +200,7 @@ Si detectas cualquier anomalía, puedes cortar el acceso público en menos de 1 
 
 Todas estas comprobaciones son operativas y deben completarse en tu equipo real antes de enviar el primer enlace `#invite=`:
 
-- [ ] **Estabilidad del servidor doméstico (`msi-jesus` / futuro mini-PC):** desactivar suspensión automática en Windows, configurar acción al cerrar la tapa para no suspender, comprobar inicio automático de Docker Desktop y contenedores con `restart: unless-stopped`, y pasar una prueba continua de 48 a 72 horas.
+- [ ] **Estabilidad del servidor doméstico (`servidor-domestico` / futuro mini-PC):** desactivar suspensión automática en Windows, configurar acción al cerrar la tapa para no suspender, comprobar inicio automático de Docker Desktop y contenedores con `restart: unless-stopped`, y pasar una prueba continua de 48 a 72 horas.
 - [ ] **Motor real activo:** confirmar que el stack arranca con `-f compose.yaml -f compose.engine.yaml` (nunca con `mock-engine`).
 - [ ] **Exposición verificada:** pasar las 4 pruebas `curl` de la sección 5 desde 4G/5G y confirmar que no existen otros puertos ni `tailscale funnel` inesperados abiertos.
 - [ ] **Tailscale y SSH:** confirmar SSH solo por `tailscale0`, firewall del VPS solo con `443/tcp` y `41641/udp`, y `tailscale ping` en modo `direct` (si usas Opción B).

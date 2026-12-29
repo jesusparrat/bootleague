@@ -40,6 +40,8 @@ export type AppState = {
   sessionRole: SessionRole | null;
   /** Identificador del dispositivo actual devuelto por GET /v1/me (null para clave maestra o si no se conoce). */
   currentDeviceId: string | null;
+  /** Identificador de la cuenta familiar asociada a la sesión actual (null para clave maestra o dispositivos legacy). */
+  currentAccountId: string | null;
   /** Error de operación sobre el catálogo (p. ej. borrar canal) que sobrevive a renderList(). */
   catalogOpError: string;
 };
@@ -82,6 +84,7 @@ export function createAppState(): AppState {
     playbackAttemptId: 0,
     sessionRole: null,
     currentDeviceId: null,
+    currentAccountId: null,
     catalogOpError: "",
   };
 }

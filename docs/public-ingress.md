@@ -31,12 +31,13 @@ Both listeners (`admin` and `public`) run inside the **same Node.js process** an
 - Disabled unless `PUBLIC_PORT` is set to an integer in `1..65535` strictly different from `PORT`.
 - Uses a strict **positive allowlist** of `(method, path)`:
   - `GET /health/live` (returns `200 {"status":"live"}` without probing AceStream).
-  - Read/playback `lector` routes: `GET /v1/me`, `GET /v1/stats`, `GET /v1/catalog`, `GET /v1/events`, `GET /v1/logo`, `POST /v1/sessions`, `GET /v1/sessions/:id/stat`, `DELETE /v1/sessions/:id/viewers/:playbackId`, `POST /v1/sources/:id/health`, `GET /v1/hls/:id/index.m3u8`, `GET /v1/hls/:id/media`, `DELETE /v1/hls/auth`.
+  - Unauthenticated onboarding/session routes (strictly rate-limited fail-closed): `POST /v1/invites/redeem`, `POST /v1/device-flow/start`, `POST /v1/device-flow/poll`, `POST /v1/auth/logout`.
+  - Authenticated account-bound `lector` routes: `GET /v1/me`, `GET /v1/stats`, `GET /v1/catalog`, `GET /v1/events`, `GET /v1/logo`, `POST /v1/device-flow/approve`, `POST /v1/sessions`, `GET /v1/sessions/:id/stat`, `DELETE /v1/sessions/:id/viewers/:playbackId`, `POST /v1/sources/:id/health`, `GET /v1/hls/:id/index.m3u8`, `GET /v1/hls/:id/media`, `DELETE /v1/hls/auth`.
   - Static PWA assets via `GET` when `WEB_ROOT` is configured (never `/v1`, `/v1/*`, `/health`, `/health/*`).
 - Any malformed path containing `..`, `//`, `\`, NUL (`\0` / `%00`), `%2e`, `%2f`, `%5c`, or `%25` (double encoding) in the raw pathname (before `?` and `#`) returns `404` before consulting the allowlist.
 - **No CORS on public ingress:** the public listener serves same-origin PWA requests and native APK clients only. `OPTIONS` returns `404` and no response emits `Access-Control-*` headers.
 - `HEAD` returns `404` on all public routes.
-- **Admin/master credentials rejected:** `BOOTLEAGUE_TOKEN` and any device with role `admin` (via Bearer or `bootleague_hls` cookie, including `/v1/hls/:id/index.m3u8` and `/v1/hls/:id/media`) are rejected with `401` (identical to an invalid token), do not update `last_seen_at`, and clear `bootleague_hls` with `Secure`.
+- **Admin/master and legacy accountless credentials rejected:** `BOOTLEAGUE_TOKEN`, any device with role `admin`, and any legacy `lector` device with `account_id = NULL` (via Bearer, `bootleague_session` cookie, or `bootleague_hls` cookie, including `/v1/hls/:id/index.m3u8` and `/v1/hls/:id/media`) are rejected with `401` (identical to an invalid token), do not update `last_seen_at`, and clear cookies with `Secure`.
 - Cookies set or cleared by the public listener **always** carry `Secure`, regardless of `BOOTLEAGUE_SECURE_COOKIE` or `X-Forwarded-Proto`.
 
 ## Rate limiting and auth semantics
@@ -66,8 +67,8 @@ Both listeners (`admin` and `public`) run inside the **same Node.js process** an
 - DIGI Conexion Plus (+1 EUR/month) provides a dynamic public IPv4 address, but the DIGI router reserves external ports `443`, `80`, `21` and `7547` for ISP management.
 - Forward external TCP port **`8443`** on the router to Caddy (`https://<domain>:8443`), obtain TLS certificates via **ACME DNS-01** (port 80 is unavailable), and run a lightweight DDNS updater for IP changes.
 - Known limitation: some corporate/hotel networks block non-standard ports like `8443`. If that becomes an issue, migrating to Option B (standard port `443`) requires zero application code changes.
-- In a Phase 5 Compose override, attach Caddy to the internal `bootleague` Docker network, set `PUBLIC_HOST=0.0.0.0` and `PUBLIC_PORT=8081` on `gateway` **without adding a `ports:` entry**, and have Caddy reverse-proxy to `http://gateway:8081` (overwriting `X-Forwarded-For`).
-- Pin Caddy's static IP on the `bootleague` bridge network (or update `TRUSTED_PROXY_IPS` whenever it changes) after measuring the actual `socket.remoteAddress` observed by `gateway`.
+- In the Phase 5 Compose override (`deploy/public/compose.option-a.yaml`), attach Caddy and `gateway` to the dedicated internal `public_edge` bridge network (`172.30.0.0/24`), set `PUBLIC_HOST=0.0.0.0` and `PUBLIC_PORT=8081` on `gateway` **without adding a `ports:` entry**, and have Caddy reverse-proxy to `http://gateway:8081` (overwriting `X-Forwarded-For`).
+- Pin Caddy's static IP on `public_edge` (`172.30.0.10/32` by default) and configure `TRUSTED_PROXY_IPS=172.30.0.10/32`.
 
 ### Option B: European VPS (Hetzner CPX02) + Caddy + Tailscale
 
