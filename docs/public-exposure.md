@@ -62,6 +62,12 @@ La distribución estándar de Caddy **no incluye rate limiting**. Todo el contro
 | Aprobación Device Flow TV (IP y código) | `DEVICE_FLOW_APPROVE_IP_RATE_LIMIT`, `DEVICE_FLOW_APPROVE_CODE_RATE_LIMIT` | `5` / `15 min` | IP `/64` y SHA-256 código | **Fail-closed:** `429` incluso si acierta el código |
 | Polling Device Flow TV | `DEVICE_FLOW_POLL_IP_RATE_LIMIT`, `DEVICE_FLOW_POLL_SECRET_RATE_LIMIT` | `60` y `25` / `60 s` | IP `/64` y SHA-256 `pollSecret` | **Fail-closed:** `429` (más `slow_down` si sondea en < 3 s) |
 | Cuotas por cuenta familiar | `MAX_SESSIONS_PER_ACCOUNT`, `MAX_DEVICES_PER_ACCOUNT` | `3` canales, `8` dispositivos | `accountId` | `429 account_session_quota` / `409 account_device_quota` (fan-out en mismo canal permitido) |
+| Streams HLS simultáneos (por dispositivo) | `MAX_HLS_STREAMS_PER_DEVICE` | `8` (techo `<= 20`) | `deviceId` | `429 hls_stream_limit` con `Retry-After` |
+| Streams HLS simultáneos (global) | `MAX_HLS_STREAMS_GLOBAL` | `50` (techo `<= 100`) | Global gateway | `503 hls_server_busy` con `Retry-After` |
+
+Protección adicional contra conexiones HTTP lentas (slowloris):
+- Ambos Caddyfiles fijan `servers { protocols h1 h2; timeouts { read_header 10s; read_body 30s; idle 2m } }` sin `write` global corto para no cortar respuestas HLS largas. HTTP/3 queda desactivado en Caddy 2.9.1 porque `read_body` no cubre HTTP/3 en esa versión.
+- Ambos listeners Node del gateway (`admin` y `public`) aplican `headersTimeout = 10 s`, `requestTimeout = 30 s` y timeout de lectura de cuerpo JSON de `30 s` (sin `server.setTimeout()` global, de modo que las respuestas HLS largas no se interrumpen).
 
 Requisitos críticos para que estos límites funcionen detrás de Caddy:
 1. Caddy **debe** sobrescribir `X-Forwarded-For` con `{remote_host}` y `X-Forwarded-Host` con `{hostport}` (conservando puertos no estándar como `:8443`, ya configurado en `Caddyfile.option-a` y `Caddyfile.option-b`), evitando que un cliente inyecte IPs falsas o que se pierda el puerto en la comprobación CSRF.

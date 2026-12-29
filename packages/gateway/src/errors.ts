@@ -7,10 +7,17 @@ export type UpstreamReason =
 
 export class HttpError extends Error {
   readonly code?: string;
+  readonly retryAfterSec?: number;
 
-  constructor(readonly status: number, message: string, code?: string) {
+  constructor(
+    readonly status: number,
+    message: string,
+    code?: string,
+    retryAfterSec?: number,
+  ) {
     super(message);
     this.name = "HttpError";
     if (code !== undefined) this.code = code;
+    if (retryAfterSec !== undefined) this.retryAfterSec = retryAfterSec;
   }
 }

@@ -7,6 +7,15 @@
 {
 	auto_https disable_redirects
 	email {$ACME_EMAIL}
+	servers {
+		# HTTP/3 desactivado temporalmente en Caddy 2.9.1 (read_body no cubre HTTP/3 en esta rama).
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
 }
 
 https://{$BOOTLEAGUE_PUBLIC_DOMAIN}:8443 {

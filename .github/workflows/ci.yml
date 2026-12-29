@@ -42,7 +42,7 @@ jobs:
       - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check ACME_EMAIL=ci@example.invalid BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid CADDY_DNS_API_TOKEN=ci-token docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-a.yaml config -q
       - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check TRUSTED_PROXY_IPS=172.18.0.1/32 docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-b.yaml config -q
       - run: ACME_EMAIL=ci@example.invalid BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid CADDY_DNS_API_TOKEN=ci-token BOOTLEAGUE_ORIGIN_UPSTREAM=http://100.64.0.10:8081 docker compose -f deploy/public/compose.option-b-vps.yaml config -q
-      - name: Verify Caddy 2.9.1 DuckDNS DNS-01 module build
+      - name: Verify Caddy 2.9.1 DuckDNS DNS-01 module build and Caddyfiles
         run: |
           docker build \
             --build-arg CADDY_VERSION=2.9.1 \
@@ -51,3 +51,41 @@ jobs:
             -f deploy/public/Dockerfile.caddy \
             deploy/public
           docker run --rm bootleague-caddy-duckdns-ci caddy list-modules | grep -Fx "dns.providers.duckdns"
+          for cfg in Caddyfile.option-a Caddyfile.option-b; do
+            docker run --rm \
+              -e ACME_EMAIL=ci@example.invalid \
+              -e BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid \
+              -e CADDY_DNS_PROVIDER=duckdns \
+              -e CADDY_DNS_API_TOKEN=ci-token \
+              -e BOOTLEAGUE_ORIGIN_UPSTREAM=http://100.64.0.10:8081 \
+              -e BOOTLEAGUE_TV_APK_URL=https://example.invalid/app.apk \
+              -v "$PWD/deploy/public/$cfg:/etc/caddy/Caddyfile:ro" \
+              bootleague-caddy-duckdns-ci \
+              caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            adapted=$(docker run --rm \
+              -e ACME_EMAIL=ci@example.invalid \
+              -e BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid \
+              -e CADDY_DNS_PROVIDER=duckdns \
+              -e CADDY_DNS_API_TOKEN=ci-token \
+              -e BOOTLEAGUE_ORIGIN_UPSTREAM=http://100.64.0.10:8081 \
+              -e BOOTLEAGUE_TV_APK_URL=https://example.invalid/app.apk \
+              -v "$PWD/deploy/public/$cfg:/etc/caddy/Caddyfile:ro" \
+              bootleague-caddy-duckdns-ci \
+              caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile)
+            ADAPTED_JSON="$adapted" CFG_NAME="$cfg" node -e '
+              const cfg = JSON.parse(process.env.ADAPTED_JSON);
+              const srv = cfg.apps?.http?.servers?.srv0;
+              if (!srv) throw new Error("srv0 missing in " + process.env.CFG_NAME);
+              if (JSON.stringify(srv.protocols) !== JSON.stringify(["h1", "h2"])) {
+                throw new Error("protocols mismatch: " + JSON.stringify(srv.protocols));
+              }
+              if (srv.read_header_timeout !== 10_000_000_000) throw new Error("read_header_timeout mismatch");
+              if (srv.read_timeout !== 30_000_000_000) throw new Error("read_timeout mismatch");
+              if (srv.idle_timeout !== 120_000_000_000) throw new Error("idle_timeout mismatch");
+              if (srv.write_timeout !== undefined) throw new Error("unexpected global write_timeout");
+              console.log("Caddy adapt verified:", process.env.CFG_NAME);
+            '
+          done
+      - name: Verify Caddy 2.9.1 runtime protocols (h1/h2 only, no h3) and slow-client timeouts
+        run: |
+          node --import tsx scripts/verify-caddy-runtime.mjs

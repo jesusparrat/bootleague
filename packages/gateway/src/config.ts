@@ -26,6 +26,8 @@ export type Config = {
   aceBase: string;
   maxSessions: number;
   maxViewers: number;
+  maxHlsStreamsPerDevice: number;
+  maxHlsStreamsGlobal: number;
   maxSessionsPerDevice: number;
   maxSessionsPerAccount: number;
   maxDevicesPerAccount: number;
@@ -103,6 +105,16 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10, MAX_VIEWERS_PER_SESSION_CAP),
+    maxHlsStreamsPerDevice: positive(
+      env.MAX_HLS_STREAMS_PER_DEVICE,
+      8,
+      MAX_HLS_STREAMS_PER_DEVICE_CAP,
+    ),
+    maxHlsStreamsGlobal: positive(
+      env.MAX_HLS_STREAMS_GLOBAL,
+      50,
+      MAX_HLS_STREAMS_GLOBAL_CAP,
+    ),
     maxSessionsPerDevice: positive(env.MAX_SESSIONS_PER_DEVICE, 2),
     maxSessionsPerAccount: positive(env.MAX_SESSIONS_PER_ACCOUNT, 3),
     maxDevicesPerAccount: positive(env.MAX_DEVICES_PER_ACCOUNT, 8),
@@ -248,6 +260,13 @@ const MAX_TIMER_MS = 2_147_483_647;
 const MAX_HLS_COOKIE_TTL_SEC = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
 /** Tope operativo de espectadores concurrentes por sesión para evitar saturar el ancho de banda doméstico. */
 const MAX_VIEWERS_PER_SESSION_CAP = 20;
+/** Tope operativo de streams HLS concurrentes por dispositivo. */
+const MAX_HLS_STREAMS_PER_DEVICE_CAP = 20;
+/** Tope operativo global de streams HLS concurrentes en el gateway doméstico. */
+const MAX_HLS_STREAMS_GLOBAL_CAP = 100;
+/** Timeouts HTTP por defecto contra cabeceras y cuerpos lentos (no limitan respuestas HLS largas). */
+export const DEFAULT_HTTP_HEADERS_TIMEOUT_MS = 10_000;
+export const DEFAULT_HTTP_REQUEST_TIMEOUT_MS = 30_000;
 
 function positive(value: string | undefined, fallback: number, max?: number): number {
   if (value == null || value === "") return fallback;

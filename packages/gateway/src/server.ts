@@ -46,7 +46,11 @@ import {
   type CatalogCheckerOptions,
 } from "./catalogCheck.ts";
 import { createCatalogStore, type CatalogStore } from "./catalogStore.ts";
-import type { Config } from "./config.ts";
+import {
+  DEFAULT_HTTP_HEADERS_TIMEOUT_MS,
+  DEFAULT_HTTP_REQUEST_TIMEOUT_MS,
+  type Config,
+} from "./config.ts";
 import {
   applyCors,
   isApplicationJsonContentType,
@@ -118,10 +122,14 @@ export type AppDeps = {
   enablePublicListener?: boolean;
   publicRateLimitMaxKeys?: number;
   shutdownTimeoutMs?: number;
+  httpHeadersTimeoutMs?: number;
+  httpRequestTimeoutMs?: number;
+  bodyReadTimeoutMs?: number;
 };
 
 export type AppServer = Server & {
   publicServer: Server | null;
+  activeHlsStreamCount(): number;
   shutdown(): Promise<void>;
 };
 
@@ -240,6 +248,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     clock: config.clock,
   });
   const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  const httpHeadersTimeoutMs = deps.httpHeadersTimeoutMs ?? DEFAULT_HTTP_HEADERS_TIMEOUT_MS;
+  const httpRequestTimeoutMs = deps.httpRequestTimeoutMs ?? DEFAULT_HTTP_REQUEST_TIMEOUT_MS;
+  const bodyReadTimeoutMs = deps.bodyReadTimeoutMs ?? httpRequestTimeoutMs;
+  const readJson = (req: IncomingMessage) => readJsonWithTimeout(req, bodyReadTimeoutMs);
   const activeHlsStreams = new Set<{
     controller: AbortController;
     res: ServerResponse;
@@ -260,7 +272,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   });
 
   function createListener(ingress: IngressKind): Server {
-    return createServer((req, res) => {
+    const connectionsCheckingInterval = Math.max(
+      50,
+      Math.min(2_000, Math.floor(Math.min(httpHeadersTimeoutMs, httpRequestTimeoutMs) / 4)),
+    );
+    const srv = createServer({ connectionsCheckingInterval }, (req, res) => {
       void handle(req, res, ingress).catch((error: unknown) => {
         if (res.headersSent) {
           res.destroy();
@@ -274,11 +290,18 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           const payload = error.code
             ? { error: error.message, code: error.code }
             : { error: error.message };
+          const extraHeaders: Record<string, string> = {};
+          if (error.status === 413 || error.status === 408) {
+            extraHeaders.connection = "close";
+          }
+          if (error.retryAfterSec !== undefined) {
+            extraHeaders["retry-after"] = String(error.retryAfterSec);
+          }
           sendJson(
             res,
             error.status,
             payload,
-            error.status === 413 ? { connection: "close" } : undefined,
+            Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,
           );
           return;
         }
@@ -295,6 +318,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         sendJson(res, 500, { error: "Error interno." });
       });
     });
+    // Node.js requestTimeout limita solo la recepción de la petición, no la escritura de respuestas HLS largas.
+    srv.headersTimeout = httpHeadersTimeoutMs;
+    srv.requestTimeout = httpRequestTimeoutMs;
+    return srv;
   }
 
   const server = createListener("admin");
@@ -311,6 +338,26 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     controller: AbortController;
     finish: () => void;
   } {
+    let deviceCount = 0;
+    for (const stream of activeHlsStreams) {
+      if (stream.deviceId === ctx.deviceId) deviceCount += 1;
+    }
+    if (deviceCount >= config.maxHlsStreamsPerDevice) {
+      throw new HttpError(
+        429,
+        "Demasiados streams HLS para este dispositivo.",
+        "hls_stream_limit",
+        2,
+      );
+    }
+    if (activeHlsStreams.size >= config.maxHlsStreamsGlobal) {
+      throw new HttpError(
+        503,
+        "El servidor está atendiendo demasiados streams HLS.",
+        "hls_server_busy",
+        3,
+      );
+    }
     const controller = new AbortController();
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => {
@@ -1708,7 +1755,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     try {
       let upstream: EngineResponse;
       try {
-        upstream = await engine.fetch(session.handle.playbackPath, { signal });
+        upstream = await awaitWithAbort(
+          engine.fetch(session.handle.playbackPath, { signal }),
+          signal,
+        );
       } catch (error) {
         if (gone.aborted || activeStream.controller.signal.aborted) return;
         if (!isTransientUpstreamFailure(error)) throw error;
@@ -1717,7 +1767,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       }
       let text: string;
       try {
-        text = await upstream.text();
+        text = await awaitWithAbort(upstream.text(), signal);
       } catch (error) {
         if (gone.aborted || activeStream.controller.signal.aborted) return;
         if (!isTransientUpstreamFailure(error)) throw error;
@@ -1771,10 +1821,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     try {
       let upstream: EngineResponse;
       try {
-        upstream = await engine.fetch(normalizedPath, {
+        upstream = await awaitWithAbort(
+          engine.fetch(normalizedPath, {
+            signal,
+            range: headerOne(req.headers.range),
+          }),
           signal,
-          range: headerOne(req.headers.range),
-        });
+        );
       } catch (error) {
         if (gone.aborted || activeStream.controller.signal.aborted) return;
         if (!isTransientUpstreamFailure(error)) throw error;
@@ -1785,7 +1838,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (normalizedPath.includes(".m3u8") || /mpegurl/i.test(type)) {
         let text: string;
         try {
-          text = await upstream.text();
+          text = await awaitWithAbort(upstream.text(), signal);
         } catch (error) {
           if (gone.aborted || activeStream.controller.signal.aborted) return;
           if (!isTransientUpstreamFailure(error)) throw error;
@@ -1819,7 +1872,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return;
       }
       try {
-        await pipeline(Readable.fromWeb(upstream.stream as never), res, { signal });
+        await awaitWithAbort(
+          pipeline(Readable.fromWeb(upstream.stream as never), res, { signal }),
+          signal,
+        );
       } catch (error) {
         if (gone.aborted || session.controller.signal.aborted || activeStream.controller.signal.aborted) return;
         throw error;
@@ -1839,6 +1895,9 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
   return Object.assign(server, {
     publicServer,
+    activeHlsStreamCount() {
+      return activeHlsStreams.size;
+    },
     async shutdown() {
       if (shutdownPromise) return shutdownPromise;
       shutdownPromise = (async () => {
@@ -2009,18 +2068,51 @@ function sendJson(
   res.end(data);
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(new HttpError(499, "Petición cancelada."));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      promise.catch(() => {});
+      reject(new HttpError(499, "Petición cancelada."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function readBody(req: IncomingMessage, timeoutMs: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+      req.off("aborted", onAborted);
+      req.off("close", onClose);
+    };
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
+      cleanup();
       chunks.length = 0;
       reject(error);
     };
-    req.on("data", (chunk: Buffer) => {
+    const onData = (chunk: Buffer) => {
       if (settled) return;
       size += chunk.length;
       if (size > 1_000_000) {
@@ -2028,18 +2120,37 @@ function readBody(req: IncomingMessage): Promise<string> {
         return;
       }
       chunks.push(chunk);
-    });
-    req.on("end", () => {
+    };
+    const onEnd = () => {
       if (settled) return;
       settled = true;
+      cleanup();
       resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    req.on("error", fail);
+    };
+    const onError = (error: unknown) => fail(error);
+    const onAborted = () => fail(new HttpError(499, "Petición cancelada."));
+    const onClose = () => {
+      if (!req.complete) {
+        fail(new HttpError(499, "Petición cancelada."));
+      }
+    };
+    const timer = setTimeout(() => {
+      fail(new HttpError(408, "Tiempo de espera agotado al leer la petición.", "request_timeout"));
+    }, timeoutMs);
+    timer.unref?.();
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
+    req.on("aborted", onAborted);
+    req.on("close", onClose);
   });
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const text = await readBody(req);
+async function readJsonWithTimeout(
+  req: IncomingMessage,
+  timeoutMs: number,
+): Promise<Record<string, unknown>> {
+  const text = await readBody(req, timeoutMs);
   if (!text.trim()) return {};
   try {
     const value = JSON.parse(text) as unknown;
