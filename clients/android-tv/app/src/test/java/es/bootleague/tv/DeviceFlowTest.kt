@@ -2,6 +2,7 @@ package es.bootleague.tv
 
 import android.app.Application
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
@@ -10,6 +11,7 @@ import es.bootleague.tv.update.MainDispatcherRule
 import java.net.InetAddress
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -141,6 +143,7 @@ class DeviceFlowTest {
             assertFalse(vm.connection.value.deviceFlow.polling)
         } finally {
             vm.cancelDeviceFlow()
+            vm.viewModelScope.cancel()
             scheduler.runCurrent()
         }
     }
@@ -175,6 +178,7 @@ class DeviceFlowTest {
             assertTrue(vm.connection.value.status?.contains("caducado", ignoreCase = true) == true)
         } finally {
             vm.cancelDeviceFlow()
+            vm.viewModelScope.cancel()
             scheduler.runCurrent()
         }
     }
@@ -240,6 +244,7 @@ class DeviceFlowTest {
             firstPollGate.cancel()
             secondPollGate.cancel()
             vm.cancelDeviceFlow()
+            vm.viewModelScope.cancel()
             scheduler.runCurrent()
         }
     }
@@ -296,20 +301,22 @@ class DeviceFlowTest {
         } finally {
             pendingStart.cancel()
             vm.cancelDeviceFlow()
+            vm.viewModelScope.cancel()
             scheduler.runCurrent()
         }
     }
 
     @Test
     fun appViewModelDeviceFlowIsDeterministicAcross20ConsecutiveRuns() {
-        repeat(20) { iteration ->
+        repeat(20) {
             clearPrefs()
             appViewModelStartDeviceFlowPollsUntilApprovedSavesConnectionAndEntersHome()
             clearPrefs()
             appViewModelDeviceFlowStopsCleanlyOnExpired()
             clearPrefs()
+            appViewModelRestartingDeviceFlowDoesNotLetCancelledFinallyClobberNewPollingState()
+            clearPrefs()
             appViewModelChangingGatewayUrlDuringStartCancelsStaleResponseAndPreventsPolling()
-            assertTrue("Iteración $iteration completada", iteration >= 0)
         }
     }
 }
