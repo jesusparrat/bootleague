@@ -188,6 +188,12 @@ describe("trustedProxy y configuración de ingreso público", () => {
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:0:0/96" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:0.0.0.0/96" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:10.0.0.0/103" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "0:0:0:0:0:ffff:0:0/96" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "0:0:0:0:0:ffff:0.0.0.0/96" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::0:ffff:0:0/96" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::/32" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::/64" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::/80" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "10.0.0.1/33" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::1/129" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:10.0.0.1/64" }), /TRUSTED_PROXY_IPS/);
@@ -196,7 +202,7 @@ describe("trustedProxy y configuración de ingreso público", () => {
     const ok = loadConfig({
       ...base,
       PUBLIC_PORT: "8081",
-      TRUSTED_PROXY_IPS: "10.0.0.0/8, 172.18.0.0/16, 127.0.0.1, ::ffff:100.64.0.0/104, 2001:db8::/32",
+      TRUSTED_PROXY_IPS: "10.0.0.0/8, 172.18.0.0/16, 127.0.0.1, ::ffff:100.64.0.0/106, 0:0:0:0:0:ffff:192.168.0.0/112, 2001:db8::/32",
     });
     assert.equal(ok.publicPort, 8081);
     assert.equal(ok.publicHost, "127.0.0.1");
@@ -204,6 +210,8 @@ describe("trustedProxy y configuración de ingreso público", () => {
     assert.equal(ok.trustedProxyIps.isTrusted("172.18.0.5"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("::ffff:172.18.0.5"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("100.64.10.2"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("192.168.1.50"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("0:0:0:0:0:ffff:192.168.1.50"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("2001:db8:abcd::1"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("198.51.100.1"), false);
     assert.equal(ok.trustedProxyIps.isTrusted("2001:db9::1"), false);

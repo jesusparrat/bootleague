@@ -1,6 +1,7 @@
 package es.bootleague.tv.domain
 
 import java.text.Normalizer
+import java.util.Locale
 
 /**
  * Empareja canales con eventos de agenda, alineado con matchChannelsForEvent en playback.ts.
@@ -109,7 +110,7 @@ object EventMatching {
     }
 
     fun normalize(value: String): String {
-        val lowered = value.trim().lowercase()
+        val lowered = value.trim().lowercase(Locale.ROOT)
         if (lowered.isEmpty()) return ""
         val decomposed = Normalizer.normalize(lowered, Normalizer.Form.NFD)
         return COMBINING_MARKS_REGEX.replace(decomposed, "")
