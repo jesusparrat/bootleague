@@ -37,6 +37,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --import tsx --test packages/mock-engine/test/*.test.ts
+      - run: node --test scripts/backup-ops.test.mjs
       - run: node --import tsx scripts/soak.mjs
       - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check docker compose -f compose.yaml -f compose.engine.yaml config -q
       - run: BOOTLEAGUE_TOKEN=ci-compose-syntax-check ACME_EMAIL=ci@example.invalid BOOTLEAGUE_PUBLIC_DOMAIN=tv.example.invalid CADDY_DNS_API_TOKEN=ci-token docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-a.yaml config -q
