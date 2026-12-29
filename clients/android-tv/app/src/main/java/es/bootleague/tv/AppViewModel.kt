@@ -20,6 +20,7 @@ import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
+import es.bootleague.tv.gateway.ServerOrigin
 import es.bootleague.tv.prefs.ConnectionPreferences
 import es.bootleague.tv.prefs.FavoriteChannelsPreferences
 import es.bootleague.tv.prefs.UiPreferences
@@ -168,8 +169,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var client: GatewayClient? = null
     private var lastHomeReloadAtMs: Long = 0L
+    private var connectionGeneration: Long = 0L
+    private var homeReloadGeneration: Long = 0L
+    private var homeReloadJob: Job? = null
+    private var connectionOpGeneration: Long = 0L
+    private var connectionOpJob: Job? = null
     private var deviceFlowJob: Job? = null
     private var deviceFlowGeneration: Long = 0L
+    private var tokenBoundOrigin: ServerOrigin? = if (prefs.isConfigured()) {
+        GatewayUrl.originOf(prefs.readGatewayUrl())
+    } else {
+        null
+    }
 
     /**
      * Hook registrado por [MainActivity] para detener [es.bootleague.tv.playback.PlaybackViewModel]
@@ -211,7 +222,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun backFromSettings() {
         cancelDeviceFlow()
+        cancelConnectionOp()
         if (prefs.isConfigured()) {
+            val savedUrl = prefs.readGatewayUrl()
+            val savedToken = prefs.readToken()
+            tokenBoundOrigin = GatewayUrl.originOf(savedUrl)
+            _connection.value = ConnectionUi(
+                gatewayUrl = savedUrl,
+                token = savedToken,
+                authMode = ConnectionAuthMode.Token,
+                deviceFlow = DeviceFlowUi(),
+                status = null,
+                busy = false,
+            )
             _screen.value = AppScreen.Home
             if (_home.value.catalog == null && !_home.value.loading) {
                 reloadHome()
@@ -222,16 +245,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun hasSavedConnection(): Boolean = prefs.isConfigured()
 
     fun unlinkDevice() {
+        invalidateConnectionAndReset(nextGatewayUrl = "")
+    }
+
+    /**
+     * Cambia el servidor activo aislando por completo credenciales, cliente HTTP,
+     * cachés, recarga de catálogo, Device Flow y reproducción del servidor anterior.
+     * Si el nuevo destino comparte exactamente el mismo origen (scheme, host, port)
+     * con la conexión guardada, conserva la vinculación actual.
+     */
+    fun switchServer(newGatewayUrl: String) {
+        val trimmed = newGatewayUrl.trim()
+        val normalizedOrTrimmed = runCatching { GatewayUrl.normalize(trimmed) }.getOrDefault(trimmed)
+        if (prefs.isConfigured() &&
+            normalizedOrTrimmed.isNotEmpty() &&
+            GatewayUrl.sameOrigin(prefs.readGatewayUrl(), normalizedOrTrimmed)
+        ) {
+            cancelDeviceFlow()
+            cancelConnectionOp()
+            _connection.value = _connection.value.copy(
+                gatewayUrl = normalizedOrTrimmed,
+                status = null,
+                busy = false,
+            )
+            return
+        }
+        invalidateConnectionAndReset(nextGatewayUrl = normalizedOrTrimmed)
+    }
+
+    private fun invalidateConnectionAndReset(nextGatewayUrl: String) {
         cancelDeviceFlow()
+        cancelConnectionOp()
+        connectionGeneration += 1L
+        homeReloadGeneration += 1L
+        homeReloadJob?.cancel()
+        homeReloadJob = null
         onConnectionInvalidated?.invoke()
         prefs.clear()
         client = null
+        tokenBoundOrigin = null
         lastHomeReloadAtMs = 0L
         ChannelLogoCache.clear()
+        runCatching { sharedHttpClient.cache?.evictAll() }
         _lastHomeFocusTarget.value = null
         _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
         _connection.value = ConnectionUi(
-            gatewayUrl = "",
+            gatewayUrl = nextGatewayUrl,
             token = "",
             authMode = ConnectionAuthMode.DeviceFlow,
             deviceFlow = DeviceFlowUi(),
@@ -241,6 +300,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _screen.value = AppScreen.Settings
     }
 
+    private fun cancelConnectionOp() {
+        connectionOpGeneration += 1L
+        connectionOpJob?.cancel()
+        connectionOpJob = null
+        clearBusyIfStillSet()
+    }
+
     fun updateGatewayUrl(value: String) {
         val current = _connection.value
         val urlChanged = value != current.gatewayUrl
@@ -248,13 +314,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             current.busy ||
             current.deviceFlow.polling ||
             current.deviceFlow.userCode != null
-        if (urlChanged && hasActiveDeviceFlow) {
-            cancelDeviceFlow()
+        if (urlChanged) {
+            if (hasActiveDeviceFlow) {
+                cancelDeviceFlow()
+            }
+            if (connectionOpJob != null) {
+                cancelConnectionOp()
+            }
         }
-        _connection.value = _connection.value.copy(gatewayUrl = value, status = null)
+        val newOrigin = GatewayUrl.originOf(value)
+        val originChangedFromToken = tokenBoundOrigin != null && newOrigin != tokenBoundOrigin
+        val nextToken = if (originChangedFromToken) "" else _connection.value.token
+        if (originChangedFromToken) {
+            tokenBoundOrigin = null
+        }
+        _connection.value = _connection.value.copy(
+            gatewayUrl = value,
+            token = nextToken,
+            status = null,
+        )
     }
 
     fun updateToken(value: String) {
+        if (connectionOpJob != null) {
+            cancelConnectionOp()
+        }
+        tokenBoundOrigin = if (value.isNotBlank()) {
+            GatewayUrl.originOf(_connection.value.gatewayUrl)
+        } else {
+            null
+        }
         _connection.value = _connection.value.copy(token = value, status = null)
     }
 
@@ -286,6 +375,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val gen = ++deviceFlowGeneration
+        val connGen = connectionGeneration
         deviceFlowJob?.cancel()
         deviceFlowJob = viewModelScope.launch {
             _connection.value = _connection.value.copy(
@@ -306,7 +396,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                if (deviceFlowGeneration != gen) return@launch
+                if (deviceFlowGeneration != gen || connectionGeneration != connGen) return@launch
                 if (startResult.isFailure) {
                     _connection.value = _connection.value.copy(
                         busy = false,
@@ -330,10 +420,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
 
-                while (deviceFlowGeneration == gen) {
+                while (deviceFlowGeneration == gen && connectionGeneration == connGen) {
                     val waitMs = deviceFlowPollDelayMsOverride ?: (nextIntervalSec.toLong() * 1_000L)
                     if (waitMs > 0L) delay(waitMs)
-                    if (deviceFlowGeneration != gen) return@launch
+                    if (deviceFlowGeneration != gen || connectionGeneration != connGen) return@launch
 
                     val pollResult = withContext(ioDispatcher) {
                         runSuspendCatchingSuspend {
@@ -346,7 +436,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
-                    if (deviceFlowGeneration != gen) return@launch
+                    if (deviceFlowGeneration != gen || connectionGeneration != connGen) return@launch
                     if (pollResult.isFailure) {
                         // Error transitorio de red: seguimos intentando sin descartar el código
                         nextIntervalSec = (nextIntervalSec + 2).coerceAtMost(15)
@@ -376,13 +466,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         is DeviceFlowPollOutcome.Approved -> {
                             val currentUi = _connection.value
+                            if (currentUi.gatewayUrl.trim() != gatewayUrl) return@launch
                             val saved = persistPairedConnection(currentUi, outcome.token) ?: return@launch
+                            val afterPersistConnGen = connectionGeneration
                             val verify = withContext(ioDispatcher) {
                                 runSuspendCatchingSuspend {
                                     checkCatalogAfterPairing(saved.gatewayUrl, saved.token)
                                 }
                             }
-                            if (deviceFlowGeneration != gen) return@launch
+                            if (deviceFlowGeneration != gen || connectionGeneration != afterPersistConnGen) return@launch
                             if (verify.isFailure) {
                                 _connection.value = currentUi.copy(
                                     gatewayUrl = saved.gatewayUrl,
@@ -422,16 +514,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        connectionGeneration += 1L
+        homeReloadGeneration += 1L
+        connectionOpGeneration += 1L
         deviceFlowGeneration += 1L
         deviceFlowJob?.cancel()
         deviceFlowJob = null
+        connectionOpJob?.cancel()
+        connectionOpJob = null
+        homeReloadJob?.cancel()
+        homeReloadJob = null
         super.onCleared()
     }
 
     fun saveConnection() {
         val ui = _connection.value
         if (ui.authMode != ConnectionAuthMode.Token) return
-        viewModelScope.launch {
+        val opGen = ++connectionOpGeneration
+        val connGen = connectionGeneration
+        connectionOpJob?.cancel()
+        connectionOpJob = viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             try {
                 val tokenResult = withContext(ioDispatcher) {
@@ -440,6 +542,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ui.token.trim()
                     }
                 }
+                if (connectionOpGeneration != opGen || connectionGeneration != connGen) return@launch
                 if (tokenResult.isFailure) {
                     _connection.value = ui.copy(
                         busy = false,
@@ -449,7 +552,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 applySavedConnection(ui, tokenResult.getOrThrow())
             } finally {
-                clearBusyIfStillSet()
+                if (connectionOpGeneration == opGen) {
+                    connectionOpJob = null
+                    clearBusyIfStillSet()
+                }
             }
         }
     }
@@ -462,16 +568,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun testConnection() {
         val ui = _connection.value
         if (ui.authMode != ConnectionAuthMode.Token) return
-        viewModelScope.launch {
+        val opGen = ++connectionOpGeneration
+        val connGen = connectionGeneration
+        connectionOpJob?.cancel()
+        connectionOpJob = viewModelScope.launch {
             _connection.value = ui.copy(busy = true, status = null)
             try {
                 val result = withContext(ioDispatcher) {
                     runSuspendCatchingSuspend {
                         GatewayClient.validateToken(ui.token)
-                        val testClient = GatewayClient(ui.gatewayUrl, ui.token.trim(), sharedHttpClient)
+                        val normalized = GatewayUrl.normalize(ui.gatewayUrl)
+                        val testClient = GatewayClient(normalized, ui.token.trim(), sharedHttpClient)
                         testClient.getCatalog()
                     }
                 }
+                if (connectionOpGeneration != opGen || connectionGeneration != connGen) return@launch
                 _connection.value = _connection.value.copy(
                     busy = false,
                     status = result.fold(
@@ -480,7 +591,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             } finally {
-                clearBusyIfStillSet()
+                if (connectionOpGeneration == opGen) {
+                    connectionOpJob = null
+                    clearBusyIfStillSet()
+                }
             }
         }
     }
@@ -516,8 +630,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
         val saved = validated.getOrThrow()
+        val originChanged = !prefs.isConfigured() ||
+            !GatewayUrl.sameOrigin(prefs.readGatewayUrl(), saved.gatewayUrl)
+        connectionGeneration += 1L
+        homeReloadGeneration += 1L
+        homeReloadJob?.cancel()
+        homeReloadJob = null
         onConnectionInvalidated?.invoke()
+        if (originChanged) {
+            ChannelLogoCache.clear()
+            runCatching { sharedHttpClient.cache?.evictAll() }
+            lastHomeReloadAtMs = 0L
+            _lastHomeFocusTarget.value = null
+            _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
+        }
         prefs.save(saved.gatewayUrl, saved.token)
+        tokenBoundOrigin = GatewayUrl.originOf(saved.gatewayUrl)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
@@ -545,8 +673,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val saved = validated.getOrThrow()
+        val originChanged = !prefs.isConfigured() ||
+            !GatewayUrl.sameOrigin(prefs.readGatewayUrl(), saved.gatewayUrl)
+        connectionGeneration += 1L
+        homeReloadGeneration += 1L
+        homeReloadJob?.cancel()
+        homeReloadJob = null
         onConnectionInvalidated?.invoke()
+        if (originChanged) {
+            ChannelLogoCache.clear()
+            runCatching { sharedHttpClient.cache?.evictAll() }
+            lastHomeReloadAtMs = 0L
+            _lastHomeFocusTarget.value = null
+            _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
+        }
         prefs.save(saved.gatewayUrl, saved.token)
+        tokenBoundOrigin = GatewayUrl.originOf(saved.gatewayUrl)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
@@ -607,8 +749,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reloadHome() {
         val gateway = clientOrNull() ?: return
+        val connGen = connectionGeneration
+        val reloadGen = ++homeReloadGeneration
+        homeReloadJob?.cancel()
         lastHomeReloadAtMs = SystemClock.elapsedRealtime()
-        viewModelScope.launch {
+        homeReloadJob = viewModelScope.launch {
             _home.value = _home.value.copy(loading = true, error = null)
             val result = withContext(ioDispatcher) {
                 runSuspendCatchingSuspend {
@@ -618,6 +763,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     catalog to events
                 }
             }
+            if (connectionGeneration != connGen || homeReloadGeneration != reloadGen) return@launch
             _home.value = result.fold(
                 onSuccess = { (catalog, events) ->
                     val availableGroups = playableGroupsFor(catalog)

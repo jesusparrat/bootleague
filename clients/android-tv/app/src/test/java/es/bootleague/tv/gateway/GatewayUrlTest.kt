@@ -1,6 +1,9 @@
 package es.bootleague.tv.gateway
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -103,5 +106,56 @@ class GatewayUrlTest {
         }
         assertTrue(GatewayUrl.isCleartextAllowedHost("::1"))
         assertEquals("http://[::1]:8080", GatewayUrl.normalize("http://[::1]:8080"))
+    }
+
+    @Test
+    fun normalizaOrigenMayusculasYPuertosPorDefecto() {
+        assertEquals("https://tv.example.com", GatewayUrl.normalize("https://TV.Example.COM:443/"))
+        assertEquals("http://localhost", GatewayUrl.normalize("http://LOCALHOST:80/"))
+        assertTrue(GatewayUrl.sameOrigin("https://tv.example.com", "https://TV.EXAMPLE.COM:443/"))
+        assertTrue(GatewayUrl.sameOrigin("http://localhost:80", "http://LOCALHOST/"))
+        assertFalse(GatewayUrl.sameOrigin("https://tv.example.com", "https://tv.example.com:8443"))
+        assertFalse(GatewayUrl.sameOrigin("http://127.0.0.1:8080", "https://127.0.0.1:8080"))
+        assertNotEquals(
+            GatewayUrl.originOf("https://a.example.com"),
+            GatewayUrl.originOf("https://b.example.com"),
+        )
+        assertNull(GatewayUrl.originOf("not a valid url ://"))
+    }
+
+    @Test
+    fun rechazaCredencialesEmbebidasQueryFragmentoYEsquemasNoHttp() {
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("https://user:pass@tv.example.com")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("https://tv.example.com?token=abc")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("https://tv.example.com#section")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("ftp://tv.example.com")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.normalize("javascript://tv.example.com")
+        }
+    }
+
+    @Test
+    fun resolveExigeMismoOrigenParaUrlsAbsolutasYRechazaProtocolRelative() {
+        assertEquals(
+            "https://TV.EXAMPLE.COM/v1/hls/s1/index.m3u8",
+            GatewayUrl.resolve("https://tv.example.com:443", "https://TV.EXAMPLE.COM/v1/hls/s1/index.m3u8"),
+        )
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.resolve("https://a.example.com", "https://evil.example.com/v1/hls/s1/index.m3u8")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.resolve("https://a.example.com", "//evil.example.com/v1/hls/s1/index.m3u8")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.resolve("https://a.example.com", "https://user:pass@a.example.com/v1/hls/s1/index.m3u8")
+        }
     }
 }
