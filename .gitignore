@@ -2,6 +2,9 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env
+.env.*
+!.env.example
+!.env.*.example
 data/catalog.json
 data/auth.db*
 coverage/
