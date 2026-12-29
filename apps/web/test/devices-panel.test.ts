@@ -49,6 +49,7 @@ describe("createDevicesPanel", () => {
           throw new Error("no esperado");
         },
         revokeDevice: async () => ({ ok: true }),
+        purgeDevice: async () => ({ ok: true, purged: true }),
       },
     });
     await panel.refresh();
@@ -60,6 +61,7 @@ describe("createDevicesPanel", () => {
     const container = setupDom();
     let stored = sampleDevice();
     let revokedId = "";
+    let purgedId = "";
 
     const panel = createDevicesPanel({
       container,
@@ -74,6 +76,10 @@ describe("createDevicesPanel", () => {
         revokeDevice: async (id) => {
           revokedId = id;
           return { ok: true };
+        },
+        purgeDevice: async (id) => {
+          purgedId = id;
+          return { ok: true, purged: true };
         },
       },
     });
@@ -104,13 +110,32 @@ describe("createDevicesPanel", () => {
     assert.equal(stored.role, "admin");
     assert.ok(container.textContent?.includes("Admin"));
 
-    // Revocar
+    // Revocar mueve el dispositivo a la sección plegada Revocados (1).
     const revokeBtn = [...container.querySelectorAll("button")].find((b) => b.textContent === "Revocar");
     assert.ok(revokeBtn);
     revokeBtn.click();
     await new Promise((r) => setTimeout(r, 10));
     assert.equal(revokedId, "dev-1");
-    assert.ok(container.textContent?.includes("Revocado"));
+    const details = container.querySelector(".revoked-section") as HTMLDetailsElement;
+    assert.ok(details);
+    assert.equal(details.hidden, false);
+    assert.equal(details.open, false);
+    assert.equal(container.querySelector(".revoked-summary")?.textContent, "Revocados (1)");
+    assert.ok(details.textContent?.includes("Revocado"));
+
+    // Purga definitiva en dos pasos sobre el dispositivo revocado.
+    details.open = true;
+    const purgeStep1 = [...details.querySelectorAll("button")].find((b) => b.textContent === "Eliminar definitivamente");
+    assert.ok(purgeStep1);
+    purgeStep1.click();
+    assert.equal(purgedId, "");
+    const purgeConfirm = [...details.querySelectorAll("button")].find((b) => b.textContent === "Confirmar eliminación");
+    assert.ok(purgeConfirm);
+    purgeConfirm.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(purgedId, "dev-1");
+    assert.equal(details.hidden, true);
+    assert.equal(container.querySelector(".devices-empty")?.textContent, "No hay dispositivos registrados.");
 
     panel.destroy();
   });
@@ -133,6 +158,7 @@ describe("createDevicesPanel", () => {
           throw new Error("no esperado");
         },
         revokeDevice: async () => ({ ok: true }),
+        purgeDevice: async () => ({ ok: true, purged: true }),
       },
     });
     await panel401.refresh();
@@ -152,6 +178,7 @@ describe("createDevicesPanel", () => {
           throw new Error("no esperado");
         },
         revokeDevice: async () => ({ ok: true }),
+        purgeDevice: async () => ({ ok: true, purged: true }),
       },
     });
     await panel403.refresh();

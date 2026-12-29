@@ -1,9 +1,11 @@
+import type { PurgeDeviceResponse } from "@bootleague/domain";
 import { ApiError, type DeviceRecord, type DeviceRole, type ListDevicesResponse, type UpdateDeviceRequest, type UpdateDeviceResponse } from "./api.ts";
 
 export type DevicesPanelApi = {
   listDevices: () => Promise<ListDevicesResponse>;
   updateDevice: (id: string, input: UpdateDeviceRequest) => Promise<UpdateDeviceResponse>;
   revokeDevice: (id: string) => Promise<{ ok: boolean }>;
+  purgeDevice: (id: string) => Promise<PurgeDeviceResponse>;
 };
 
 export type DevicesPanelOptions = {
@@ -78,13 +80,20 @@ export function createDevicesPanel(opts: DevicesPanelOptions): DevicesPanel {
 
   const list = el("ul", "devices-list");
 
-  root.append(header, statusLine, list);
+  const revokedDetails = el("details", "revoked-section");
+  revokedDetails.hidden = true;
+  const revokedSummary = el("summary", "revoked-summary");
+  const revokedList = el("ul", "devices-list revoked-list");
+  revokedDetails.append(revokedSummary, revokedList);
+
+  root.append(header, statusLine, list, revokedDetails);
   container.replaceChildren(root);
 
   let destroyed = false;
   let busy = false;
   let devices: DeviceRecord[] = [];
   let editingId: string | null = null;
+  let pendingPurgeId: string | null = null;
 
   function setStatus(message: string, kind: "info" | "error" | "ok" = "info"): void {
     statusLine.textContent = message;
@@ -110,121 +119,178 @@ export function createDevicesPanel(opts: DevicesPanelOptions): DevicesPanel {
     setStatus(fallback, "error");
   }
 
-  function render(): void {
-    if (destroyed) return;
-    list.replaceChildren();
+  function buildDeviceItem(device: DeviceRecord): HTMLLIElement {
+    const item = el("li", "devices-item");
+    const isRevoked = device.revokedAt !== null;
+    const isCurrent = Boolean(opts.currentDeviceId && device.id === opts.currentDeviceId);
+    if (isRevoked) item.classList.add("devices-item--revoked");
 
-    if (devices.length === 0) {
-      const empty = el("li", "devices-empty", "No hay dispositivos registrados.");
-      list.append(empty);
-      return;
+    const top = el("div", "devices-row");
+    const identity = el("div", "devices-identity");
+
+    if (editingId === device.id && !isRevoked) {
+      const form = el("form", "devices-rename-form");
+      const input = el("input", "devices-input");
+      input.type = "text";
+      input.maxLength = 80;
+      input.value = device.name;
+      input.setAttribute("aria-label", "Nombre del dispositivo");
+
+      const saveBtn = el("button", "devices-btn devices-btn--primary", "Guardar");
+      saveBtn.type = "submit";
+      saveBtn.disabled = busy;
+
+      const cancelBtn = el("button", "devices-btn devices-btn--ghost", "Cancelar");
+      cancelBtn.type = "button";
+      cancelBtn.disabled = busy;
+      cancelBtn.addEventListener("click", () => {
+        editingId = null;
+        render();
+      });
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        void submitRename(device.id, input.value);
+      });
+
+      form.append(input, saveBtn, cancelBtn);
+      identity.append(form);
+    } else {
+      const nameRow = el("div", "devices-name-row");
+      const name = el("span", "devices-name", device.name);
+      nameRow.append(name);
+
+      if (isCurrent) {
+        nameRow.append(el("span", "devices-badge devices-badge--current", "Este equipo"));
+      }
+      const roleBadge = el(
+        "span",
+        device.role === "admin"
+          ? "devices-badge devices-badge--admin"
+          : "devices-badge devices-badge--lector",
+        device.role === "admin" ? "Admin" : "Lector",
+      );
+      nameRow.append(roleBadge);
+      if (isRevoked) {
+        nameRow.append(el("span", "devices-badge devices-badge--revoked", "Revocado"));
+      }
+      identity.append(nameRow);
     }
 
-    for (const device of devices) {
-      const item = el("li", "devices-item");
-      const isRevoked = device.revokedAt !== null;
-      const isCurrent = Boolean(opts.currentDeviceId && device.id === opts.currentDeviceId);
-      if (isRevoked) item.classList.add("devices-item--revoked");
+    const meta = el("div", "devices-meta");
+    const lastSeen = device.lastSeenAt
+      ? `Visto: ${formatTime(device.lastSeenAt)}`
+      : "Sin actividad registrada";
+    const created = `Alta: ${formatTime(device.createdAt)}`;
+    const revokedText = device.revokedAt ? ` · Revocado: ${formatTime(device.revokedAt)}` : "";
+    meta.textContent = `${created} · ${lastSeen}${revokedText}`;
+    identity.append(meta);
 
-      const top = el("div", "devices-row");
-      const identity = el("div", "devices-identity");
+    top.append(identity);
 
-      if (editingId === device.id && !isRevoked) {
-        const form = el("form", "devices-rename-form");
-        const input = el("input", "devices-input");
-        input.type = "text";
-        input.maxLength = 80;
-        input.value = device.name;
-        input.setAttribute("aria-label", "Nombre del dispositivo");
+    if (!isRevoked && editingId !== device.id) {
+      const actions = el("div", "devices-actions");
 
-        const saveBtn = el("button", "devices-btn devices-btn--primary", "Guardar");
-        saveBtn.type = "submit";
-        saveBtn.disabled = busy;
+      const renameBtn = el("button", "devices-btn devices-btn--ghost", "Renombrar");
+      renameBtn.type = "button";
+      renameBtn.disabled = busy;
+      renameBtn.addEventListener("click", () => {
+        editingId = device.id;
+        pendingPurgeId = null;
+        render();
+      });
 
+      const nextRole: DeviceRole = device.role === "admin" ? "lector" : "admin";
+      const roleBtn = el(
+        "button",
+        "devices-btn devices-btn--ghost",
+        device.role === "admin" ? "Pasar a lector" : "Hacer admin",
+      );
+      roleBtn.type = "button";
+      roleBtn.disabled = busy;
+      roleBtn.addEventListener("click", () => {
+        void submitRole(device.id, nextRole);
+      });
+
+      const revokeBtn = el("button", "devices-btn devices-btn--danger", "Revocar");
+      revokeBtn.type = "button";
+      revokeBtn.disabled = busy;
+      revokeBtn.addEventListener("click", () => {
+        void submitRevoke(device);
+      });
+
+      actions.append(renameBtn, roleBtn, revokeBtn);
+      top.append(actions);
+    } else if (isRevoked) {
+      const actions = el("div", "devices-actions");
+      const confirmingPurge = pendingPurgeId === device.id;
+      const purgeBtn = el(
+        "button",
+        confirmingPurge ? "devices-btn devices-btn--danger" : "devices-btn devices-btn--ghost",
+        confirmingPurge ? "Confirmar eliminación" : "Eliminar definitivamente",
+      );
+      purgeBtn.type = "button";
+      purgeBtn.disabled = busy;
+      purgeBtn.addEventListener("click", () => {
+        if (pendingPurgeId !== device.id) {
+          pendingPurgeId = device.id;
+          editingId = null;
+          render();
+          return;
+        }
+        pendingPurgeId = null;
+        void submitPurge(device);
+      });
+      actions.append(purgeBtn);
+      if (confirmingPurge) {
         const cancelBtn = el("button", "devices-btn devices-btn--ghost", "Cancelar");
         cancelBtn.type = "button";
         cancelBtn.disabled = busy;
         cancelBtn.addEventListener("click", () => {
-          editingId = null;
+          pendingPurgeId = null;
           render();
         });
-
-        form.addEventListener("submit", (event) => {
-          event.preventDefault();
-          void submitRename(device.id, input.value);
-        });
-
-        form.append(input, saveBtn, cancelBtn);
-        identity.append(form);
-      } else {
-        const nameRow = el("div", "devices-name-row");
-        const name = el("span", "devices-name", device.name);
-        nameRow.append(name);
-
-        if (isCurrent) {
-          nameRow.append(el("span", "devices-badge devices-badge--current", "Este equipo"));
-        }
-        const roleBadge = el(
-          "span",
-          device.role === "admin"
-            ? "devices-badge devices-badge--admin"
-            : "devices-badge devices-badge--lector",
-          device.role === "admin" ? "Admin" : "Lector",
-        );
-        nameRow.append(roleBadge);
-        if (isRevoked) {
-          nameRow.append(el("span", "devices-badge devices-badge--revoked", "Revocado"));
-        }
-        identity.append(nameRow);
+        actions.append(cancelBtn);
       }
+      top.append(actions);
+    }
 
-      const meta = el("div", "devices-meta");
-      const lastSeen = device.lastSeenAt
-        ? `Visto: ${formatTime(device.lastSeenAt)}`
-        : "Sin actividad registrada";
-      const created = `Alta: ${formatTime(device.createdAt)}`;
-      const revokedText = device.revokedAt ? ` · Revocado: ${formatTime(device.revokedAt)}` : "";
-      meta.textContent = `${created} · ${lastSeen}${revokedText}`;
-      identity.append(meta);
+    item.append(top);
+    return item;
+  }
 
-      top.append(identity);
+  function render(): void {
+    if (destroyed) return;
+    list.replaceChildren();
+    revokedList.replaceChildren();
 
-      if (!isRevoked && editingId !== device.id) {
-        const actions = el("div", "devices-actions");
+    const activeDevices = devices.filter((device) => device.revokedAt === null);
+    const revokedDevices = devices.filter((device) => device.revokedAt !== null);
 
-        const renameBtn = el("button", "devices-btn devices-btn--ghost", "Renombrar");
-        renameBtn.type = "button";
-        renameBtn.disabled = busy;
-        renameBtn.addEventListener("click", () => {
-          editingId = device.id;
-          render();
-        });
-
-        const nextRole: DeviceRole = device.role === "admin" ? "lector" : "admin";
-        const roleBtn = el(
-          "button",
-          "devices-btn devices-btn--ghost",
-          device.role === "admin" ? "Pasar a lector" : "Hacer admin",
-        );
-        roleBtn.type = "button";
-        roleBtn.disabled = busy;
-        roleBtn.addEventListener("click", () => {
-          void submitRole(device.id, nextRole);
-        });
-
-        const revokeBtn = el("button", "devices-btn devices-btn--danger", "Revocar");
-        revokeBtn.type = "button";
-        revokeBtn.disabled = busy;
-        revokeBtn.addEventListener("click", () => {
-          void submitRevoke(device);
-        });
-
-        actions.append(renameBtn, roleBtn, revokeBtn);
-        top.append(actions);
+    if (activeDevices.length === 0) {
+      const empty = el(
+        "li",
+        "devices-empty",
+        revokedDevices.length === 0
+          ? "No hay dispositivos registrados."
+          : "No hay dispositivos activos.",
+      );
+      list.append(empty);
+    } else {
+      for (const device of activeDevices) {
+        list.append(buildDeviceItem(device));
       }
+    }
 
-      item.append(top);
-      list.append(item);
+    if (revokedDevices.length === 0) {
+      revokedDetails.hidden = true;
+      revokedDetails.open = false;
+    } else {
+      revokedDetails.hidden = false;
+      revokedSummary.textContent = `Revocados (${revokedDevices.length})`;
+      for (const device of revokedDevices) {
+        revokedList.append(buildDeviceItem(device));
+      }
     }
   }
 
@@ -237,6 +303,7 @@ export function createDevicesPanel(opts: DevicesPanelOptions): DevicesPanel {
       const response = await api.listDevices();
       if (destroyed) return;
       devices = response.devices;
+      pendingPurgeId = null;
       setStatus("");
       render();
     } catch (error) {
@@ -312,6 +379,25 @@ export function createDevicesPanel(opts: DevicesPanelOptions): DevicesPanel {
     } catch (error) {
       if (destroyed) return;
       handleError(error, "No se ha podido revocar el dispositivo.");
+    } finally {
+      if (!destroyed) {
+        busy = false;
+        render();
+      }
+    }
+  }
+
+  async function submitPurge(device: DeviceRecord): Promise<void> {
+    busy = true;
+    render();
+    try {
+      await api.purgeDevice(device.id);
+      if (destroyed) return;
+      devices = devices.filter((d) => d.id !== device.id);
+      setStatus("Dispositivo eliminado definitivamente.", "ok");
+    } catch (error) {
+      if (destroyed) return;
+      handleError(error, "No se ha podido eliminar definitivamente el dispositivo.");
     } finally {
       if (!destroyed) {
         busy = false;

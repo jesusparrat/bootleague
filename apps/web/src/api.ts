@@ -24,6 +24,8 @@ import type {
   ListInvitesResponse,
   ListM3uSourcesResponse,
   M3uSourceResponse,
+  PurgeAccountResponse,
+  PurgeDeviceResponse,
   RedeemInviteResponse,
   RefreshM3uSourceResponse,
   ReorderSourcesResponse,
@@ -354,6 +356,8 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       send<CreateAccountResponse>("/v1/accounts", { method: "POST", body: JSON.stringify({ name }) }),
     revokeAccount: (id: string) =>
       send<RevokeAccountResponse>(`/v1/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    purgeAccount: (id: string) =>
+      send<PurgeAccountResponse>(`/v1/accounts/${encodeURIComponent(id)}/purge`, { method: "DELETE" }),
     createInvite: (accountId: string, ttlHours?: number) =>
       send<CreateInviteResponse>(`/v1/accounts/${encodeURIComponent(accountId)}/invites`, {
         method: "POST",
@@ -388,6 +392,10 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       }),
     revokeDevice: (id: string) =>
       send<{ ok: boolean }>(`/v1/devices/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    purgeDevice: (id: string) =>
+      send<PurgeDeviceResponse>(`/v1/devices/${encodeURIComponent(id)}/purge`, {
         method: "DELETE",
       }),
     fetchLogo: async (url: string, signal?: AbortSignal): Promise<Blob> => {

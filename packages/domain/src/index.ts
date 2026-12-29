@@ -43,6 +43,8 @@ export type {
   M3uSourceResponse,
   OkResponse,
   OpenSessionRequest,
+  PurgeAccountResponse,
+  PurgeDeviceResponse,
   RedeemInviteRequest,
   RedeemInviteResponse,
   RefreshM3uSourceResponse,

@@ -302,6 +302,18 @@ export type RevokeAccountResponse = {
   revokedDevices: number;
 };
 
+export type PurgeDeviceResponse = {
+  ok: true;
+  purged: true;
+};
+
+export type PurgeAccountResponse = {
+  ok: true;
+  purged: true;
+  purgedDevices: number;
+  purgedInvites: number;
+};
+
 export type InviteRecord = {
   id: string;
   accountId: string;

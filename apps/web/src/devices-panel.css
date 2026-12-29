@@ -351,3 +351,28 @@
 .devices-btn--danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--tier-bad) 14%, transparent);
 }
+
+.revoked-section {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.revoked-summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+  padding: 4px 0;
+  list-style-position: inside;
+}
+
+.revoked-summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+
+.revoked-list {
+  margin-top: 8px;
+}
