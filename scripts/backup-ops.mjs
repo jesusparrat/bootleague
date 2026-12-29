@@ -665,6 +665,218 @@ function isDockerContainerRunning(containerName) {
   return res.status === 0 && res.stdout.trim() === "true";
 }
 
+export function buildExportDockerVolumeArgs(volumeName, targetDir) {
+  return [
+    "run",
+    "--rm",
+    "-v",
+    `${volumeName}:/src:ro`,
+    "-v",
+    `${path.resolve(targetDir)}:/dst`,
+    "alpine:3.21",
+    "sh",
+    "-eu",
+    "-c",
+    'for entry in /src/* /src/.[!.]* /src/..?*; do [ -e "$entry" ] || continue; cp -a "$entry" /dst/; done',
+  ];
+}
+
+export function buildImportDockerVolumeArgs(volumeName, sourceDir, ownerSpec = null) {
+  const chownCmd = ownerSpec ? ` && chown -R ${ownerSpec} /dst` : "";
+  return [
+    "run",
+    "--rm",
+    "-v",
+    `${volumeName}:/dst`,
+    "-v",
+    `${path.resolve(sourceDir)}:/src:ro`,
+    "alpine:3.21",
+    "sh",
+    "-eu",
+    "-c",
+    `find /dst -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + && for entry in /src/* /src/.[!.]* /src/..?*; do [ -e "$entry" ] || continue; cp -a "$entry" /dst/; done${chownCmd}`,
+  ];
+}
+
+export async function exportDockerVolume(volumeName, targetDir, dockerRunner = runDocker) {
+  await mkdir(targetDir, { recursive: true });
+  dockerRunner(["volume", "inspect", volumeName]);
+  dockerRunner(buildExportDockerVolumeArgs(volumeName, targetDir));
+}
+
+export async function importDockerVolume(
+  volumeName,
+  sourceDir,
+  ownerSpec = null,
+  dockerRunner = runDocker,
+) {
+  dockerRunner(["volume", "inspect", volumeName]);
+  dockerRunner(buildImportDockerVolumeArgs(volumeName, sourceDir, ownerSpec));
+}
+
+function defaultDockerOps() {
+  return {
+    isContainerRunning: (name) => isDockerContainerRunning(name),
+    stopContainer: (name) => runDocker(["stop", name]),
+    startContainer: (name) => runDocker(["start", name]),
+    exportVolume: (volumeName, targetDir) => exportDockerVolume(volumeName, targetDir),
+    importVolume: (volumeName, sourceDir, ownerSpec = null) =>
+      importDockerVolume(volumeName, sourceDir, ownerSpec),
+  };
+}
+
+export async function runDockerBackup({
+  outputPath,
+  passphrase,
+  gatewayContainer = "bootleague-gateway-1",
+  catalogVolume = "bootleague_catalog",
+  caddyVolume = "bootleague_caddy_data",
+  allowInsideRepoForTest = false,
+  dockerOps = defaultDockerOps(),
+}) {
+  if (!allowInsideRepoForTest) {
+    await assertOutputOutsideGitRepo(outputPath);
+  }
+  const tempStage = await createPrivateTempDir("bootleague-docker-bak-");
+  const wasRunning = dockerOps.isContainerRunning(gatewayContainer);
+  let gatewayStopped = false;
+  try {
+    if (wasRunning) {
+      dockerOps.stopContainer(gatewayContainer);
+      gatewayStopped = true;
+    }
+    const dataStage = path.join(tempStage, "data");
+    const caddyStage = path.join(tempStage, "caddy_data");
+    await dockerOps.exportVolume(catalogVolume, dataStage);
+    await dockerOps.exportVolume(caddyVolume, caddyStage);
+    if (gatewayStopped) {
+      dockerOps.startContainer(gatewayContainer);
+      gatewayStopped = false;
+    }
+    return await createEncryptedBackup({
+      dataDir: dataStage,
+      caddyDataDir: caddyStage,
+      outputPath,
+      passphrase,
+      consistencyMode: "docker_quiesced",
+      allowInsideRepoForTest,
+    });
+  } finally {
+    if (gatewayStopped) {
+      try {
+        dockerOps.startContainer(gatewayContainer);
+      } catch {
+        // best effort
+      }
+    }
+    await rm(tempStage, { recursive: true, force: true });
+  }
+}
+
+export async function runDockerRestore({
+  backupPath,
+  passphrase,
+  rollbackRootDir,
+  includeCaddyData = false,
+  gatewayContainer = "bootleague-gateway-1",
+  catalogVolume = "bootleague_catalog",
+  caddyVolume = "bootleague_caddy_data",
+  allowInsideRepoForTest = false,
+  dockerOps = defaultDockerOps(),
+}) {
+  if (!allowInsideRepoForTest) {
+    await assertOutputOutsideGitRepo(rollbackRootDir);
+  }
+  if (dockerOps.isContainerRunning(gatewayContainer)) {
+    throw new Error(
+      `El contenedor ${gatewayContainer} está en ejecución. Detén el gateway primero (docker stop ${gatewayContainer}) antes de restaurar.`,
+    );
+  }
+
+  // 1. Verificar el backup íntegramente antes de exportar o modificar volúmenes reales.
+  const precheck = await verifyEncryptedBackup({ backupPath, passphrase });
+  if (includeCaddyData && !precheck.hasCaddyData) {
+    throw new Error("El backup no incluye caddy_data; no se sobrescribirá el volumen caddy_data actual.");
+  }
+
+  const tempStage = await createPrivateTempDir("bootleague-docker-restore-");
+  try {
+    const dataStage = path.join(tempStage, "data");
+    const caddyStage = path.join(tempStage, "caddy_data");
+
+    // 2. Exportación fail-closed del estado real actual de los volúmenes antes de modificar nada.
+    await dockerOps.exportVolume(catalogVolume, dataStage);
+    if (includeCaddyData) {
+      await dockerOps.exportVolume(caddyVolume, caddyStage);
+    }
+
+    // 3. Preparar staging restaurado y conservar copia previa del estado real en rollbackDir.
+    const result = await restoreEncryptedBackup({
+      backupPath,
+      passphrase,
+      dataDir: dataStage,
+      caddyDataDir: includeCaddyData ? caddyStage : null,
+      includeCaddyData,
+      rollbackRootDir,
+      gatewayRunningCheck: () => dockerOps.isContainerRunning(gatewayContainer),
+      allowInsideRepoForTest,
+    });
+
+    const rollbackDataDir = path.join(result.rollbackDir, "data");
+    const rollbackCaddyDir = path.join(result.rollbackDir, "caddy_data");
+    let catalogMutated = false;
+    let caddyMutated = false;
+
+    // 4. Importar a los volúmenes Docker reales y re-verificar bajo una sola gestión de rollback.
+    try {
+      catalogMutated = true;
+      await dockerOps.importVolume(catalogVolume, dataStage, "1000:1000");
+      if (includeCaddyData && result.restoredCaddyData) {
+        caddyMutated = true;
+        await dockerOps.importVolume(caddyVolume, caddyStage, null);
+      }
+
+      // Re-exportar desde el volumen real para confirmar integridad en destino.
+      const verifyDir = path.join(tempStage, "verify-live");
+      await dockerOps.exportVolume(catalogVolume, verifyDir);
+      verifySqliteIntegrity(path.join(verifyDir, "auth.db"));
+      validateCatalogJson(await readFile(path.join(verifyDir, "catalog.json"), "utf8"));
+      if (result.restoredM3uSources) {
+        validateM3uSourcesJson(await readFile(path.join(verifyDir, "m3u-sources.json"), "utf8"));
+      }
+      return result;
+    } catch (importError) {
+      const rollbackErrors = [];
+      if (catalogMutated) {
+        try {
+          await dockerOps.importVolume(catalogVolume, rollbackDataDir, "1000:1000");
+        } catch (rbErr) {
+          rollbackErrors.push(
+            `rollback ${catalogVolume}: ${rbErr instanceof Error ? rbErr.message : String(rbErr)}`,
+          );
+        }
+      }
+      if (caddyMutated) {
+        try {
+          await dockerOps.importVolume(caddyVolume, rollbackCaddyDir, null);
+        } catch (rbErr) {
+          rollbackErrors.push(
+            `rollback ${caddyVolume}: ${rbErr instanceof Error ? rbErr.message : String(rbErr)}`,
+          );
+        }
+      }
+      if (rollbackErrors.length > 0) {
+        throw new Error(
+          `Falló la restauración Docker (${importError instanceof Error ? importError.message : String(importError)}) y también falló el rollback automático (${rollbackErrors.join("; ")}). Copia previa en: ${result.rollbackDir}`,
+        );
+      }
+      throw importError;
+    }
+  } finally {
+    await rm(tempStage, { recursive: true, force: true });
+  }
+}
+
 function promptPassphraseInteractive(label) {
   if (!process.stdin.isTTY) {
     throw new Error("Se requiere una terminal interactiva (TTY) para introducir la passphrase de forma oculta.");
@@ -701,38 +913,6 @@ function promptPassphraseInteractive(label) {
   });
 }
 
-async function exportDockerVolume(volumeName, targetDir) {
-  await mkdir(targetDir, { recursive: true });
-  runDocker([
-    "run",
-    "--rm",
-    "-v",
-    `${volumeName}:/src:ro`,
-    "-v",
-    `${path.resolve(targetDir)}:/dst`,
-    "alpine:3.21",
-    "sh",
-    "-c",
-    "cp -a /src/. /dst/ 2>/dev/null || true",
-  ]);
-}
-
-async function importDockerVolume(volumeName, sourceDir, ownerSpec = null) {
-  const chownCmd = ownerSpec ? ` && chown -R ${ownerSpec} /dst` : "";
-  runDocker([
-    "run",
-    "--rm",
-    "-v",
-    `${volumeName}:/dst`,
-    "-v",
-    `${path.resolve(sourceDir)}:/src:ro`,
-    "alpine:3.21",
-    "sh",
-    "-c",
-    `rm -rf /dst/* /dst/.[!.]* /dst/..?* 2>/dev/null || true; cp -a /src/. /dst/${chownCmd}`,
-  ]);
-}
-
 async function main() {
   const opts = parseCliArgs(process.argv.slice(2));
 
@@ -764,41 +944,14 @@ async function main() {
       return;
     }
 
-    const tempStage = await createPrivateTempDir("bootleague-docker-bak-");
-    const wasRunning = isDockerContainerRunning(opts.gatewayContainer);
-    try {
-      if (wasRunning) {
-        console.log(`Deteniendo ${opts.gatewayContainer} brevemente para copia consistente...`);
-        runDocker(["stop", opts.gatewayContainer]);
-      }
-      const dataStage = path.join(tempStage, "data");
-      const caddyStage = path.join(tempStage, "caddy_data");
-      await exportDockerVolume(opts.catalogVolume, dataStage);
-      await exportDockerVolume(opts.caddyVolume, caddyStage);
-      if (wasRunning) {
-        console.log(`Reanudando ${opts.gatewayContainer}...`);
-        runDocker(["start", opts.gatewayContainer]);
-      }
-      const result = await createEncryptedBackup({
-        dataDir: dataStage,
-        caddyDataDir: caddyStage,
-        outputPath: opts.output,
-        passphrase: p1,
-        consistencyMode: "docker_quiesced",
-      });
-      console.log(JSON.stringify({ ok: true, action: "backup", ...result }, null, 2));
-    } catch (error) {
-      if (wasRunning && !isDockerContainerRunning(opts.gatewayContainer)) {
-        try {
-          runDocker(["start", opts.gatewayContainer]);
-        } catch {
-          // best effort
-        }
-      }
-      throw error;
-    } finally {
-      await rm(tempStage, { recursive: true, force: true });
-    }
+    const result = await runDockerBackup({
+      outputPath: opts.output,
+      passphrase: p1,
+      gatewayContainer: opts.gatewayContainer,
+      catalogVolume: opts.catalogVolume,
+      caddyVolume: opts.caddyVolume,
+    });
+    console.log(JSON.stringify({ ok: true, action: "backup", ...result }, null, 2));
     return;
   }
 
@@ -827,37 +980,16 @@ async function main() {
       return;
     }
 
-    if (isDockerContainerRunning(opts.gatewayContainer)) {
-      throw new Error(
-        `El contenedor ${opts.gatewayContainer} está en ejecución. Detén el gateway primero (docker stop ${opts.gatewayContainer}) antes de restaurar.`,
-      );
-    }
-
-    const tempStage = await createPrivateTempDir("bootleague-docker-restore-");
-    try {
-      const dataStage = path.join(tempStage, "data");
-      const caddyStage = path.join(tempStage, "caddy_data");
-      await exportDockerVolume(opts.catalogVolume, dataStage);
-      if (opts.includeCaddyData) {
-        await exportDockerVolume(opts.caddyVolume, caddyStage);
-      }
-      const result = await restoreEncryptedBackup({
-        backupPath: opts.input,
-        passphrase,
-        dataDir: dataStage,
-        caddyDataDir: opts.includeCaddyData ? caddyStage : null,
-        includeCaddyData: opts.includeCaddyData,
-        rollbackRootDir: opts.rollbackDir,
-        gatewayRunningCheck: () => isDockerContainerRunning(opts.gatewayContainer),
-      });
-      await importDockerVolume(opts.catalogVolume, dataStage, "1000:1000");
-      if (opts.includeCaddyData && result.restoredCaddyData) {
-        await importDockerVolume(opts.caddyVolume, caddyStage);
-      }
-      console.log(JSON.stringify({ ok: true, action: "restore", ...result }, null, 2));
-    } finally {
-      await rm(tempStage, { recursive: true, force: true });
-    }
+    const result = await runDockerRestore({
+      backupPath: opts.input,
+      passphrase,
+      rollbackRootDir: opts.rollbackDir,
+      includeCaddyData: opts.includeCaddyData,
+      gatewayContainer: opts.gatewayContainer,
+      catalogVolume: opts.catalogVolume,
+      caddyVolume: opts.caddyVolume,
+    });
+    console.log(JSON.stringify({ ok: true, action: "restore", ...result }, null, 2));
   }
 }
 

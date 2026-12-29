@@ -73,7 +73,7 @@ Ambas IPv4 deben coincidir. Comprueba también que el portátil conserva la IP l
 
 ## 5. Copia de seguridad cifrada y restauración verificada
 
-Todos los backups se cifran con **AES-256-GCM + Scrypt** con passphrase interactiva (nunca en argumentos ni dentro del repositorio). Usa siempre una carpeta externa (por ejemplo `<OPS>\backups` y una copia offline en tarjeta SD/USB).
+Todos los backups se cifran con **AES-256-GCM + Scrypt** con passphrase interactiva (nunca en argumentos ni dentro del repositorio). Usa siempre una **passphrase larga y aleatoria** (recomendado: 4-6 palabras aleatorias o >= 20 caracteres generados en tu gestor de contraseñas) y guárdala fuera del servidor. Guarda los backups en una carpeta externa (por ejemplo `<OPS>\backups` y una copia offline en tarjeta SD/USB).
 
 - **Crear copia cifrada** (detiene `gateway` unos segundos para consistencia conjunta de `auth.db` con `VACUUM INTO`, `catalog.json`, `m3u-sources.json` y `caddy_data`, verifica integridad y reanuda `gateway`):
   ```powershell

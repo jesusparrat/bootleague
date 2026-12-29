@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,11 +7,15 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   assertOutputOutsideGitRepo,
+  buildExportDockerVolumeArgs,
+  buildImportDockerVolumeArgs,
   createEncryptedBackup,
   decryptBackupBundle,
   encryptBackupBundle,
   parseCliArgs,
   restoreEncryptedBackup,
+  runDockerBackup,
+  runDockerRestore,
   verifyEncryptedBackup,
   verifySqliteIntegrity,
 } from "./backup-ops.mjs";
@@ -323,6 +327,206 @@ describe("PR #112: backup cifrado AES-256-GCM + Scrypt, restauración con rollba
       () => assertOutputOutsideGitRepo(path.join(REPO_ROOT, "backups", "prohibido.blbak")),
       /dentro del repositorio git/i,
     );
+  });
+
+  it("Docker export/import: falla en cerrado sin || true ni 2>/dev/null y no crea backup ante error de exportación", async () => {
+    const exportArgs = buildExportDockerVolumeArgs("bootleague_catalog", "/tmp/dst");
+    const importArgs = buildImportDockerVolumeArgs("bootleague_catalog", "/tmp/src", "1000:1000");
+    const exportCmd = exportArgs.join(" ");
+    const importCmd = importArgs.join(" ");
+    assert.equal(exportCmd.includes("|| true"), false, "exportDockerVolume no debe usar || true");
+    assert.equal(exportCmd.includes("2>/dev/null"), false, "exportDockerVolume no debe silenciar stderr");
+    assert.equal(importCmd.includes("|| true"), false, "importDockerVolume no debe usar || true");
+    assert.equal(importCmd.includes("2>/dev/null"), false, "importDockerVolume no debe silenciar stderr");
+    assert.match(importCmd, /chown -R 1000:1000 \/dst/);
+
+    const workDir = await mkdtemp(path.join(tmpdir(), "bootleague-docker-exp-fail-"));
+    try {
+      const { dataDir } = await createSampleState(path.join(workDir, "src"));
+      const outputPath = path.join(workDir, "out", "should-not-exist.blbak");
+      let running = true;
+      let startCalls = 0;
+
+      // Simular fallo de cp al exportar caddy_data -> debe fallar sin crear archivo y reanudar gateway
+      await assert.rejects(
+        () => runDockerBackup({
+          outputPath,
+          passphrase: TEST_PASS,
+          dockerOps: {
+            isContainerRunning: () => running,
+            stopContainer: () => { running = false; },
+            startContainer: () => {
+              running = true;
+              startCalls += 1;
+            },
+            exportVolume: async (vol, dst) => {
+              await mkdir(dst, { recursive: true });
+              if (vol === "bootleague_catalog") {
+                await cp(dataDir, dst, { recursive: true });
+                return;
+              }
+              throw new Error("cp: error de lectura en caddy_data");
+            },
+            importVolume: async () => {},
+          },
+        }),
+        /cp: error de lectura en caddy_data/,
+      );
+      assert.equal(running, true, "Debe reanudar gateway en finally tras fallo de exportación");
+      assert.equal(startCalls, 1);
+      await assert.rejects(() => stat(outputPath), "No debe existir backup tras fallo de exportación");
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  });
+
+  it("Docker restore: rollback automático de volumen catalog y de caddy_data ante fallos parciales de importación", async () => {
+    const workDir = await mkdtemp(path.join(tmpdir(), "bootleague-docker-rb-"));
+    try {
+      // Estado origen del backup ("v1-backup")
+      const backupSrc = await createSampleState(path.join(workDir, "backup-src"));
+      const backupPath = path.join(workDir, "backup.blbak");
+      await createEncryptedBackup({
+        dataDir: backupSrc.dataDir,
+        caddyDataDir: backupSrc.caddyDir,
+        outputPath: backupPath,
+        passphrase: TEST_PASS,
+      });
+
+      // Volúmenes "reales" simulados en disco con estado previo ("estado-previo")
+      const liveCatalogVol = path.join(workDir, "vol-catalog");
+      const liveCaddyVol = path.join(workDir, "vol-caddy");
+      const prevState = await createSampleState(path.join(workDir, "prev-seed"));
+      await writeFile(
+        path.join(prevState.dataDir, "catalog.json"),
+        JSON.stringify({ channels: [{ id: "prev-ch", name: "Canal Previo", sources: [] }] }),
+        "utf8",
+      );
+      await writeFile(
+        path.join(prevState.caddyDir, "caddy", "certificates", "acme", "cert.key"),
+        "PREVIOUS-TLS-KEY",
+        "utf8",
+      );
+      await cp(prevState.dataDir, liveCatalogVol, { recursive: true });
+      await cp(prevState.caddyDir, liveCaddyVol, { recursive: true });
+
+      const rollbackRoot = path.join(workDir, "rollbacks");
+      const volumeDir = (vol) => (vol === "bootleague_catalog" ? liveCatalogVol : liveCaddyVol);
+
+      const copyIntoVol = async (vol, srcDir) => {
+        const target = volumeDir(vol);
+        await rm(target, { recursive: true, force: true });
+        await mkdir(target, { recursive: true });
+        await cp(srcDir, target, { recursive: true });
+      };
+
+      // Caso 1: fallo a mitad de importación del volumen catalog (tras corromperlo parcialmente)
+      let failFirstCatalogImport = true;
+      await assert.rejects(
+        () => runDockerRestore({
+          backupPath,
+          passphrase: TEST_PASS,
+          rollbackRootDir: rollbackRoot,
+          includeCaddyData: false,
+          dockerOps: {
+            isContainerRunning: () => false,
+            stopContainer: () => {},
+            startContainer: () => {},
+            exportVolume: async (vol, dst) => {
+              await mkdir(dst, { recursive: true });
+              await cp(volumeDir(vol), dst, { recursive: true });
+            },
+            importVolume: async (vol, srcDir, ownerSpec) => {
+              if (vol === "bootleague_catalog") assert.equal(ownerSpec, "1000:1000");
+              if (vol === "bootleague_catalog" && failFirstCatalogImport) {
+                failFirstCatalogImport = false;
+                // Simular sobrescritura parcial antes del fallo
+                await writeFile(path.join(liveCatalogVol, "catalog.json"), "{CORRUPTO", "utf8");
+                throw new Error("fallo a mitad de importación en catalog");
+              }
+              await copyIntoVol(vol, srcDir);
+            },
+          },
+        }),
+        /fallo a mitad de importación en catalog/,
+      );
+      // El volumen real catalog debe haber vuelto íntegro a "Canal Previo"
+      const catalogAfterCase1 = JSON.parse(await readFile(path.join(liveCatalogVol, "catalog.json"), "utf8"));
+      assert.equal(catalogAfterCase1.channels[0].name, "Canal Previo");
+      assert.equal(verifySqliteIntegrity(path.join(liveCatalogVol, "auth.db")), "ok");
+
+      // Caso 2: catalog se importa bien, pero falla la importación de caddy_data con --include-caddy-data
+      let failFirstCaddyImport = true;
+      await assert.rejects(
+        () => runDockerRestore({
+          backupPath,
+          passphrase: TEST_PASS,
+          rollbackRootDir: rollbackRoot,
+          includeCaddyData: true,
+          dockerOps: {
+            isContainerRunning: () => false,
+            stopContainer: () => {},
+            startContainer: () => {},
+            exportVolume: async (vol, dst) => {
+              await mkdir(dst, { recursive: true });
+              await cp(volumeDir(vol), dst, { recursive: true });
+            },
+            importVolume: async (vol, srcDir) => {
+              if (vol === "bootleague_caddy_data" && failFirstCaddyImport) {
+                failFirstCaddyImport = false;
+                await writeFile(
+                  path.join(liveCaddyVol, "caddy", "certificates", "acme", "cert.key"),
+                  "CORRUPTED-HALF-IMPORT",
+                  "utf8",
+                );
+                throw new Error("fallo a mitad de importación en caddy_data");
+              }
+              await copyIntoVol(vol, srcDir);
+            },
+          },
+        }),
+        /fallo a mitad de importación en caddy_data/,
+      );
+      // AMBOS volúmenes reales (catalog y caddy_data) deben haber vuelto a su estado previo exacto
+      const catalogAfterCase2 = JSON.parse(await readFile(path.join(liveCatalogVol, "catalog.json"), "utf8"));
+      assert.equal(catalogAfterCase2.channels[0].name, "Canal Previo");
+      const caddyKeyAfterCase2 = await readFile(
+        path.join(liveCaddyVol, "caddy", "certificates", "acme", "cert.key"),
+        "utf8",
+      );
+      assert.equal(caddyKeyAfterCase2, "PREVIOUS-TLS-KEY");
+
+      // Caso 3 (camino feliz): restauración Docker completa con --include-caddy-data y verificación post-importación
+      const okRestore = await runDockerRestore({
+        backupPath,
+        passphrase: TEST_PASS,
+        rollbackRootDir: rollbackRoot,
+        includeCaddyData: true,
+        dockerOps: {
+          isContainerRunning: () => false,
+          stopContainer: () => {},
+          startContainer: () => {},
+          exportVolume: async (vol, dst) => {
+            await mkdir(dst, { recursive: true });
+            await cp(volumeDir(vol), dst, { recursive: true });
+          },
+          importVolume: async (vol, srcDir) => {
+            await copyIntoVol(vol, srcDir);
+          },
+        },
+      });
+      assert.equal(okRestore.sqliteIntegrity, "ok");
+      assert.equal(okRestore.restoredCaddyData, true);
+      const catalogAfterOk = JSON.parse(await readFile(path.join(liveCatalogVol, "catalog.json"), "utf8"));
+      assert.equal(catalogAfterOk.channels[0].name, "Canal Prueba");
+      const caddyKeyAfterOk = await readFile(
+        path.join(liveCaddyVol, "caddy", "certificates", "acme", "cert.key"),
+        "utf8",
+      );
+      assert.match(caddyKeyAfterOk, /TEST-KEY/);
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
   });
 
   it("docs/runbook-familia.md cubre todos los procedimientos operativos, advertencias y cero U+2014", async () => {
