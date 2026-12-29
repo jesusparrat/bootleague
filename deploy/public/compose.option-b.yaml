@@ -13,6 +13,9 @@ services:
     environment:
       PUBLIC_HOST: 0.0.0.0
       PUBLIC_PORT: "8081"
+      # Opcion B ejecuta Caddy en el VPS y no comparte .env con casa: define PUBLIC_ORIGIN=https://<tu-dominio>
+      # en el .env.public del servidor domestico para que las invitaciones apunten al dominio publico.
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       # Mide la IP exacta de socket.remoteAddress que observa el contenedor (en Docker Desktop
       # Windows/WSL2 es la pasarela interna del host) y fijala como /32 en TRUSTED_PROXY_IPS.
       TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:?Define TRUSTED_PROXY_IPS con el /32 medido}

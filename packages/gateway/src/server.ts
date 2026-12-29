@@ -820,13 +820,17 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   }
 
   function capabilitiesFor(ingress: IngressKind): CapabilitiesResponse {
-    return {
+    const caps: CapabilitiesResponse = {
       ingress,
       inviteRedeem: true,
       deviceFlow: true,
       manualLogin: ingress === "admin",
       legacyPairing: false,
     };
+    if (ingress === "admin" && config.publicOrigin) {
+      caps.publicOrigin = config.publicOrigin;
+    }
+    return caps;
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse, ingress: IngressKind) {

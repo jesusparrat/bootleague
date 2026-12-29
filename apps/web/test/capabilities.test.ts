@@ -24,11 +24,32 @@ describe("GET /v1/capabilities y fail-closed en PWA", () => {
 
     assert.deepEqual(
       parseCapabilities({
+        ingress: "admin",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: true,
+        legacyPairing: false,
+        publicOrigin: "https://BOOTLEAGUE.DUCKDNS.ORG:8443/",
+      }),
+      {
+        ingress: "admin",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: true,
+        legacyPairing: false,
+        publicOrigin: "https://bootleague.duckdns.org:8443",
+      },
+    );
+
+    // El listener público nunca puede inyectar publicOrigin
+    assert.deepEqual(
+      parseCapabilities({
         ingress: "public",
         inviteRedeem: true,
         deviceFlow: true,
         manualLogin: true,
         legacyPairing: true,
+        publicOrigin: "https://bootleague.duckdns.org:8443",
       }),
       {
         ingress: "public",
@@ -38,6 +59,28 @@ describe("GET /v1/capabilities y fail-closed en PWA", () => {
         legacyPairing: false,
       },
     );
+
+    // Orígenes malformados en admin se descartan en modo fail-closed
+    for (const badOrigin of [
+      "http://bootleague.duckdns.org:8443",
+      "https://user:pass@bootleague.duckdns.org:8443",
+      "https://bootleague.duckdns.org:8443/app",
+      "https://bootleague.duckdns.org:8443?x=1",
+      "https://bootleague.duckdns.org:8443#frag",
+      "\nhttps://bootleague.duckdns.org:8443",
+      "https://bootleague.duckdns.org:",
+      123,
+    ]) {
+      const parsed = parseCapabilities({
+        ingress: "admin",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: true,
+        legacyPairing: false,
+        publicOrigin: badOrigin,
+      });
+      assert.equal("publicOrigin" in parsed, false, `Debía omitir publicOrigin inválido: ${String(badOrigin)}`);
+    }
 
     assert.deepEqual(parseCapabilities(null), DEFAULT_FAIL_CLOSED_CAPABILITIES);
     assert.deepEqual(parseCapabilities("basura"), DEFAULT_FAIL_CLOSED_CAPABILITIES);

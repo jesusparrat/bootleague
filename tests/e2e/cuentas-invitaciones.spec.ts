@@ -74,4 +74,67 @@ test.describe("Cuentas familiares, invitaciones por #fragment y cookie PWA", () 
       await familyContext.close();
     }
   });
+
+  test("cuando /v1/capabilities en admin expone publicOrigin, el enlace de invitación usa el dominio público y puerto sin edición manual", async ({
+    browser,
+    baseURL,
+  }) => {
+    const origin = baseURL ?? "http://127.0.0.1:8080";
+    const configuredPublicOrigin = "https://bootleague.duckdns.org:8443";
+    const adminContext = await browser.newContext({ baseURL: origin });
+    const familyContext = await browser.newContext({ baseURL: origin });
+    try {
+      const adminPage = await adminContext.newPage();
+      await adminPage.route("**/v1/capabilities", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({
+          response,
+          contentType: "application/json",
+          body: JSON.stringify({ ...body, publicOrigin: configuredPublicOrigin }),
+        });
+      });
+
+      await adminPage.goto("/");
+      await adminPage.locator("#gate-manual-details summary").click();
+      await adminPage.locator("#gate input[name=token]").fill(TOKEN);
+      await adminPage.locator("#gate").getByRole("button", { name: "Entrar" }).click();
+      await expect(adminPage.locator("#app")).toBeVisible();
+
+      await adminPage.locator("#settings-open").click();
+      const accountsSlot = adminPage.locator("#accounts-panel-slot");
+      await expect(accountsSlot).toBeVisible();
+      await accountsSlot.locator("input[name=name]").fill("Familia PublicOrigin");
+      await accountsSlot.getByRole("button", { name: "Crear cuenta" }).click();
+      await expect(accountsSlot.getByText("Familia PublicOrigin", { exact: true })).toBeVisible();
+
+      const row = accountsSlot.locator(".device-row", { hasText: "Familia PublicOrigin" }).first();
+      await row.getByRole("button", { name: "Crear invitación" }).click();
+
+      const inviteUrlEl = accountsSlot.locator(".account-invite-url");
+      await expect(inviteUrlEl).toBeVisible();
+      const inviteUrl = (await inviteUrlEl.textContent())?.trim() ?? "";
+      expect(inviteUrl.startsWith(`${configuredPublicOrigin}/#invite=`)).toBe(true);
+      expect(inviteUrl.includes("?")).toBe(false);
+
+      const originHint = accountsSlot.locator(".account-invite-origin");
+      await expect(originHint).toHaveAttribute("data-origin-kind", "public");
+      await expect(originHint).toContainText(configuredPublicOrigin);
+
+      // Abrir el fragmento en el contexto familiar (contra la URL local de prueba) y canjear manualmente
+      const fragment = inviteUrl.slice(configuredPublicOrigin.length);
+      const familyPage = await familyContext.newPage();
+      await familyPage.goto(`${origin}${fragment}`);
+      await expect(familyPage.locator("#invite-panel")).toBeVisible();
+      await expect(familyPage.locator("#app")).toBeHidden();
+      await familyPage.locator("#invite-redeem-name").fill("Móvil Público");
+      await familyPage.locator("#invite-redeem-submit").click();
+      await expect(familyPage.locator("#app")).toBeVisible();
+      await familyPage.reload();
+      await expect(familyPage.locator("#app")).toBeVisible();
+    } finally {
+      await adminContext.close();
+      await familyContext.close();
+    }
+  });
 });

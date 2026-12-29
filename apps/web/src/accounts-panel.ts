@@ -22,6 +22,7 @@ export type AccountsPanelOptions = {
   container: HTMLElement;
   api: AccountsPanelApi;
   origin?: string;
+  publicOrigin?: string;
   onUnauthorized?: () => void;
   onAccountRevoked?: () => void;
   onAccountPurged?: () => void;
@@ -59,7 +60,10 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
   const { container, api } = opts;
-  const origin = opts.origin ?? (typeof window !== "undefined" ? window.location.origin : "");
+  const configuredPublicOrigin = opts.publicOrigin?.trim() || null;
+  const origin = configuredPublicOrigin
+    ?? opts.origin
+    ?? (typeof window !== "undefined" ? window.location.origin : "");
 
   const root = el("section", "devices-panel accounts-panel");
   root.setAttribute("aria-label", "Cuentas familiares e invitaciones");
@@ -123,6 +127,14 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
       "form-note",
       `Invitación de un solo uso para ${accountName} (caduca el ${formatMadrid(expiresAt)}). Solo se muestra una vez:`,
     );
+    const originNote = el(
+      "p",
+      "form-note account-invite-origin",
+      configuredPublicOrigin
+        ? `Origen público configurado (${configuredPublicOrigin}). Listo para compartir.`
+        : `Usando el origen actual del navegador (${origin}). Configura PUBLIC_ORIGIN si quieres compartir un dominio público.`,
+    );
+    originNote.dataset.originKind = configuredPublicOrigin ? "public" : "fallback";
     const linkOut = el("p", "pair-link account-invite-url", shareUrl);
     const copyBtn = el("button", "btn-outline", "Copiar enlace");
     copyBtn.type = "button";
@@ -132,7 +144,7 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
         setStatus(copied ? "Enlace de invitación copiado." : MANUAL_COPY_HINT, copied ? "ok" : "info");
       });
     });
-    latestInviteBox.append(note, linkOut, copyBtn);
+    latestInviteBox.append(note, originNote, linkOut, copyBtn);
   }
 
   function handleError(error: unknown, fallback: string): void {
