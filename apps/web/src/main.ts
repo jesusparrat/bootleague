@@ -131,6 +131,7 @@ function syncAccountsPanel() {
   accountsPanel = createAccountsPanel({
     container: dom.accountsPanelSlot,
     api: state.api,
+    publicOrigin: serverCapabilities.ingress === "admin" ? serverCapabilities.publicOrigin : undefined,
     onUnauthorized: () => {
       signOutWithMessage("Tu sesión ha caducado o ha sido revocada.");
     },
