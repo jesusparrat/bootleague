@@ -2,6 +2,7 @@ import type {
   CatalogCheckChannelResult,
   CatalogCheckMode,
   CatalogCheckResponse,
+  CatalogCheckSourceResult,
   CatalogCheckStatus,
 } from "@bootleague/domain";
 import { ApiError, type Api } from "./api.ts";
@@ -53,70 +54,131 @@ function statusLabel(status: CatalogCheckStatus, mode: CatalogCheckMode): string
   }
 }
 
-function formatSummary(result: CatalogCheckResponse, mode: CatalogCheckMode): string {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function renderSummary(
+  summaryEl: HTMLElement,
+  result: CatalogCheckResponse,
+  mode: CatalogCheckMode,
+): void {
   const { summary } = result;
   const unavailable = summary.unreachable + summary.timeout + summary.unsupported;
   const skipped = summary.skippedChannels + summary.skippedSources;
-  const parts = [
-    `${MODE_TAG_BY_MODE[mode]}`,
-    `${OK_LABEL_BY_MODE[mode]}: ${summary.ok}`,
-    `No disponibles: ${unavailable}`,
-    `Omitidos: ${skipped}`,
+
+  const head = el("span", "catalog-check-summary-head");
+  head.append(
+    el("span", `catalog-check-mode-tag catalog-check-mode-${mode}`, MODE_TAG_BY_MODE[mode]),
+    el(
+      "span",
+      "catalog-check-summary-scope",
+      `${summary.checkedChannels} canales, ${summary.checkedSources} fuentes comprobadas`,
+    ),
+  );
+
+  const metrics = el("span", "catalog-check-summary-metrics");
+  const metricItems: Array<{ label: string; value: number }> = [
+    { label: OK_LABEL_BY_MODE[mode], value: summary.ok },
+    { label: "No disponibles", value: unavailable },
+    { label: "Omitidos", value: skipped },
   ];
-  let line = `${parts.join(" | ")} (${summary.checkedChannels} canales, ${summary.checkedSources} fuentes comprobadas). ${MODE_NOTE_BY_MODE[mode]}`;
-  if (mode === "real" && result.reordered) {
-    line += " Fuentes reordenadas: las verificadas primero.";
+  for (const item of metricItems) {
+    const metric = el("span", "catalog-check-metric");
+    metric.append(
+      el("span", "catalog-check-metric-label", `${item.label}: `),
+      el("span", "catalog-check-metric-value catalog-check-mono", String(item.value)),
+    );
+    metrics.append(metric);
   }
-  return line;
+
+  const noteText = mode === "real" && result.reordered
+    ? `${MODE_NOTE_BY_MODE[mode]} Fuentes reordenadas: las verificadas primero.`
+    : MODE_NOTE_BY_MODE[mode];
+  const note = el("span", "catalog-check-summary-note", noteText);
+
+  summaryEl.replaceChildren(head, metrics, note);
 }
 
-function formatSourceResult(
-  src: {
-    kind: "hls" | "acestream";
-    status: CatalogCheckStatus;
-    httpStatus: number | null;
-    latencyMs: number;
-    reason: string | null;
-  },
+function buildSourceItem(
+  src: Pick<CatalogCheckSourceResult, "kind" | "status" | "httpStatus" | "latencyMs" | "reason">,
   mode: CatalogCheckMode,
-): string {
-  const pieces: string[] = [src.kind === "hls" ? "HLS" : "AceStream"];
-  pieces.push(statusLabel(src.status, mode));
-  if (src.httpStatus !== null) pieces.push(`HTTP ${src.httpStatus}`);
-  pieces.push(`${src.latencyMs} ms`);
-  if (src.reason) pieces.push(src.reason);
-  return pieces.join(" | ");
+  removedDuringCheck: boolean,
+): HTMLLIElement {
+  const li = el("li", "catalog-check-source-item");
+  li.append(
+    el("span", "catalog-check-source-kind", src.kind === "hls" ? "HLS" : "AceStream"),
+    el(
+      "span",
+      `catalog-check-source-status catalog-check-source-status-${src.status}`,
+      statusLabel(src.status, mode),
+    ),
+  );
+  if (src.httpStatus !== null) {
+    li.append(el("span", "catalog-check-source-http catalog-check-mono", `HTTP ${src.httpStatus}`));
+  }
+  li.append(el("span", "catalog-check-source-latency catalog-check-mono", `${src.latencyMs} ms`));
+  if (src.reason) {
+    li.append(el("span", "catalog-check-source-reason", src.reason));
+  }
+  if (removedDuringCheck) {
+    li.append(el("span", "catalog-check-source-flag", "(eliminada durante la comprobación)"));
+  }
+  return li;
 }
 
-function formatChannelDetail(
+function buildChannelSourcesList(
   channel: CatalogCheckChannelResult,
   mode: CatalogCheckMode,
-): string {
+): HTMLUListElement {
+  const ul = el("ul", "catalog-check-meta catalog-check-sources");
   const finalIds = channel.finalSourceIds;
+
   if (finalIds !== undefined) {
     const byId = new Map(channel.sources.map((src) => [src.sourceId, src]));
-    const parts: string[] = [];
     const seen = new Set<string>();
     for (const id of finalIds) {
       const src = byId.get(id);
       if (src) {
-        parts.push(formatSourceResult(src, mode));
+        ul.append(buildSourceItem(src, mode, false));
         seen.add(id);
       } else {
-        parts.push("Sin comprobar en esta ejecución");
+        const unchecked = el("li", "catalog-check-source-item catalog-check-source-unchecked");
+        unchecked.append(el("span", "catalog-check-source-reason", "Sin comprobar en esta ejecución"));
+        ul.append(unchecked);
       }
     }
     for (const src of channel.sources) {
       if (!seen.has(src.sourceId)) {
-        parts.push(`${formatSourceResult(src, mode)} (eliminada durante la comprobación)`);
+        ul.append(buildSourceItem(src, mode, true));
       }
     }
-    return parts.length > 0 ? parts.join(" / ") : "Sin fuentes comprobadas.";
+    if (ul.children.length === 0) {
+      const empty = el("li", "catalog-check-source-item catalog-check-source-empty");
+      empty.append(el("span", "catalog-check-source-reason", "Sin fuentes comprobadas."));
+      ul.append(empty);
+    }
+    return ul;
   }
+
   if (channel.sources.length === 0) {
-    return "Sin fuentes comprobadas.";
+    const empty = el("li", "catalog-check-source-item catalog-check-source-empty");
+    empty.append(el("span", "catalog-check-source-reason", "Sin fuentes comprobadas."));
+    ul.append(empty);
+    return ul;
   }
-  return channel.sources.map((src) => formatSourceResult(src, mode)).join(" / ");
+
+  for (const src of channel.sources) {
+    ul.append(buildSourceItem(src, mode, false));
+  }
+  return ul;
 }
 
 function errorMessage(error: unknown): string {
@@ -156,7 +218,7 @@ export function initCatalogCheckPanel(opts: CatalogCheckPanelOptions): CatalogCh
 
   function renderResult(result: CatalogCheckResponse): void {
     const mode = effectiveMode(result.mode);
-    opts.summaryEl.textContent = formatSummary(result, mode);
+    renderSummary(opts.summaryEl, result, mode);
     opts.summaryEl.dataset.checkMode = mode;
     opts.summaryEl.hidden = false;
     opts.listEl.replaceChildren();
@@ -182,9 +244,7 @@ export function initCatalogCheckPanel(opts: CatalogCheckPanelOptions): CatalogCh
       modeTag.className = `catalog-check-mode-tag catalog-check-mode-${mode}`;
       modeTag.textContent = MODE_TAG_BY_MODE[mode];
 
-      const detail = document.createElement("span");
-      detail.className = "catalog-check-meta";
-      detail.textContent = formatChannelDetail(channel, mode);
+      const detail = buildChannelSourcesList(channel, mode);
 
       info.append(name, modeTag, detail);
 
@@ -212,7 +272,7 @@ export function initCatalogCheckPanel(opts: CatalogCheckPanelOptions): CatalogCh
     opts.statusEl.textContent = mode === "real"
       ? "Comprobando manifiestos reales en serie..."
       : "Comprobando metadatos del catálogo...";
-    opts.summaryEl.textContent = "";
+    opts.summaryEl.replaceChildren();
     delete opts.summaryEl.dataset.checkMode;
     opts.summaryEl.hidden = true;
     opts.listEl.replaceChildren();
@@ -230,7 +290,7 @@ export function initCatalogCheckPanel(opts: CatalogCheckPanelOptions): CatalogCh
       }
     } catch (error) {
       if (runSeq !== seq) return;
-      opts.summaryEl.textContent = "";
+      opts.summaryEl.replaceChildren();
       delete opts.summaryEl.dataset.checkMode;
       opts.summaryEl.hidden = true;
       opts.listEl.replaceChildren();
@@ -254,7 +314,7 @@ export function initCatalogCheckPanel(opts: CatalogCheckPanelOptions): CatalogCh
       seq += 1;
       setBusy(false);
       opts.statusEl.textContent = "";
-      opts.summaryEl.textContent = "";
+      opts.summaryEl.replaceChildren();
       delete opts.summaryEl.dataset.checkMode;
       opts.summaryEl.hidden = true;
       opts.listEl.replaceChildren();

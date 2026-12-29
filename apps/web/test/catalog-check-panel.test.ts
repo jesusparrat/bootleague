@@ -165,6 +165,24 @@ describe("initCatalogCheckPanel", () => {
     // El payload HTML debe renderizarse como texto plano, nunca como elemento <img>
     assert.equal(dom.listEl.querySelector("img"), null);
     assert.ok(dom.listEl.textContent?.includes("<img src=x onerror=alert(1)>"));
+
+    // Sin cadenas concatenadas con separadores " | " ni " / " y monoespaciada solo en valores técnicos literales
+    assert.equal(dom.summaryEl.textContent?.includes(" | "), false);
+    assert.equal(dom.listEl.textContent?.includes(" | "), false);
+    assert.equal(dom.listEl.textContent?.includes(" / "), false);
+    const secondRow = dom.listEl.children[1] as HTMLElement;
+    const srcItem = secondRow.querySelector(".catalog-check-source-item");
+    assert.ok(srcItem);
+    assert.equal(srcItem.querySelector(".catalog-check-source-kind")?.textContent, "HLS");
+    assert.equal(srcItem.querySelector(".catalog-check-source-status")?.textContent, "No disponible");
+    const httpNode = srcItem.querySelector(".catalog-check-source-http");
+    const latencyNode = srcItem.querySelector(".catalog-check-source-latency");
+    assert.equal(httpNode?.textContent, "HTTP 503");
+    assert.equal(httpNode?.classList.contains("catalog-check-mono"), true);
+    assert.equal(latencyNode?.textContent, "30 ms");
+    assert.equal(latencyNode?.classList.contains("catalog-check-mono"), true);
+    assert.equal(srcItem.querySelector(".catalog-check-source-kind")?.classList.contains("catalog-check-mono"), false);
+    assert.equal(srcItem.querySelector(".catalog-check-source-status")?.classList.contains("catalog-check-mono"), false);
   });
 
   it("muestra 'Manifiesto OK' en modo real, mantiene el orden de la API y llama onCatalogReordered si reordered=true", async () => {
@@ -259,16 +277,17 @@ describe("initCatalogCheckPanel", () => {
     assert.equal(row.querySelector(".catalog-check-badge")?.textContent, "Manifiesto OK");
     assert.equal(row.querySelector(".catalog-check-mode-tag")?.textContent, "Real (HTTP 200 + #EXTM3U)");
 
-    const metaText = row.querySelector(".catalog-check-meta")?.textContent ?? "";
-    const okIdx = metaText.indexOf("Manifiesto OK");
-    const errIdx = metaText.indexOf("No disponible");
-    const timeoutIdx = metaText.indexOf("Tiempo agotado");
-    const uncheckedIdx = metaText.indexOf("Sin comprobar en esta ejecución");
-    assert.ok(
-      okIdx >= 0 && errIdx > okIdx && timeoutIdx > errIdx && uncheckedIdx > timeoutIdx,
-      `orden inesperado: ${metaText}`,
-    );
+    const sourceItems = [...row.querySelectorAll(".catalog-check-source-item")];
+    assert.equal(sourceItems.length, 4);
+    assert.equal(sourceItems[0]?.querySelector(".catalog-check-source-status")?.textContent, "Manifiesto OK");
+    assert.equal(sourceItems[0]?.querySelector(".catalog-check-source-http")?.textContent, "HTTP 200");
+    assert.equal(sourceItems[1]?.querySelector(".catalog-check-source-status")?.textContent, "No disponible");
+    assert.equal(sourceItems[2]?.querySelector(".catalog-check-source-status")?.textContent, "Tiempo agotado");
+    assert.equal(sourceItems[3]?.textContent, "Sin comprobar en esta ejecución");
+    assert.equal(row.textContent?.includes(" | "), false);
+    assert.equal(row.textContent?.includes(" / "), false);
     // La fuente añadida durante el vuelo (G) no recibe un "Manifiesto OK" ficticio
+    const metaText = row.querySelector(".catalog-check-meta")?.textContent ?? "";
     assert.equal(metaText.split("Manifiesto OK").length - 1, 1);
   });
 

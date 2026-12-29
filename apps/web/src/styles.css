@@ -1737,9 +1737,58 @@ textarea {
 
 .catalog-check-summary {
   margin: 0;
+  display: grid;
+  gap: 6px;
   font-size: 13px;
+  color: var(--ink);
+}
+
+.catalog-check-summary[hidden] {
+  display: none;
+}
+
+.catalog-check-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.catalog-check-summary-scope {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.catalog-check-summary-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.catalog-check-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.catalog-check-metric-label {
+  color: var(--ink-2);
+}
+
+.catalog-check-metric-value {
   font-weight: 600;
   color: var(--ink);
+}
+
+.catalog-check-summary-note {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.catalog-check-mono {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .catalog-check-list {
@@ -1760,7 +1809,7 @@ textarea {
 
 .catalog-check-info {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -1773,6 +1822,48 @@ textarea {
   font-size: 12px;
   color: var(--ink-2);
   overflow-wrap: anywhere;
+}
+
+.catalog-check-sources {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.catalog-check-source-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.catalog-check-source-kind {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.catalog-check-source-status-ok {
+  color: var(--tier-ok);
+}
+
+.catalog-check-source-status-timeout {
+  color: var(--tier-warn);
+}
+
+.catalog-check-source-status-unreachable {
+  color: var(--tier-bad);
+}
+
+.catalog-check-source-http,
+.catalog-check-source-latency {
+  color: var(--ink);
+}
+
+.catalog-check-source-reason,
+.catalog-check-source-flag {
+  color: var(--ink-2);
 }
 
 .catalog-check-badge {
