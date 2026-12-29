@@ -497,4 +497,42 @@ describe("Fase 3: Device Flow para vincular TV con código Base32", () => {
       await stack.close();
     }
   });
+
+  it("rechaza con 403 account_mismatch si un lector intenta aprobar una TV para otra cuenta", async () => {
+    const stack = await startDeviceFlowStack();
+    try {
+      const famA = await stack.createFamilyCookie("Cuenta A");
+      const famB = await stack.createFamilyCookie("Cuenta B");
+
+      const started = await (await fetch(`${stack.publicBase}/v1/device-flow/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.88" },
+        body: JSON.stringify({ deviceName: "TV Cross Account" }),
+      })).json() as { userCode: string; pollSecret: string };
+
+      const mismatch = await fetch(`${stack.publicBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: {
+          cookie: famA.cookie,
+          "content-type": "application/json",
+          origin: stack.publicBase,
+          "sec-fetch-site": "same-origin",
+          "x-forwarded-for": "203.0.113.88",
+        },
+        body: JSON.stringify({ code: started.userCode, accountId: famB.account.id }),
+      });
+      assert.equal(mismatch.status, 403);
+      assert.equal((await mismatch.json() as { code: string }).code, "account_mismatch");
+
+      const stillPending = await fetch(`${stack.publicBase}/v1/device-flow/poll`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.88" },
+        body: JSON.stringify({ pollSecret: started.pollSecret }),
+      });
+      assert.equal(stillPending.status, 200);
+      assert.equal((await stillPending.json() as { status: string }).status, "pending");
+    } finally {
+      await stack.close();
+    }
+  });
 });
