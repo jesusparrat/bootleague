@@ -353,4 +353,130 @@ class ServerSwitchIsolationTest {
             serverA.shutdown()
         }
     }
+
+    @Test
+    fun edicionManualDeUrlEjecutaInvalidacionCompletaUnaSolaVezLiberaSesionEIgnoraRespuestaTardiaDeA() = runBlocking {
+        val catalogArrived = CountDownLatch(1)
+        val releaseCatalog = CountDownLatch(1)
+        val sessionReleased = CountDownLatch(1)
+        var releaseAuthHeader: String? = null
+        val serverA = MockWebServer()
+        serverA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "DELETE" && request.path == "/v1/sessions/sid-a/viewers/pid-a") {
+                    releaseAuthHeader = request.getHeader("Authorization")
+                    sessionReleased.countDown()
+                    return MockResponse().setResponseCode(200).setBody("""{"ok":true}""")
+                }
+                if (request.path == "/v1/catalog") {
+                    catalogArrived.countDown()
+                    releaseCatalog.await(5, TimeUnit.SECONDS)
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "version": 1,
+                              "channels": [{"id": "ch-a-late", "name": "Canal Tardío A", "group": "Deportes"}],
+                              "sources": [],
+                              "events": []
+                            }
+                            """.trimIndent(),
+                        )
+                }
+                return MockResponse().setResponseCode(200).setBody("""{"events":[]}""")
+            }
+        }
+        val serverB = MockWebServer()
+        serverA.start(InetAddress.getLoopbackAddress(), 0)
+        serverB.start(InetAddress.getLoopbackAddress(), 0)
+        val urlA = serverA.url("/").toString().trimEnd('/')
+        val urlB = serverB.url("/").toString().trimEnd('/')
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("gateway_url", urlA)
+            .putString("bearer_token", "token-servidor-A")
+            .commit()
+
+        val vm = AppViewModel(app)
+        var invalidations = 0
+        vm.onConnectionInvalidated = {
+            invalidations += 1
+            // Simula parada de reproducción y liberación de sesión remota usando el cliente activo de A.
+            vm.clientOrNull()?.releaseViewerFireAndForget("sid-a", "pid-a")
+        }
+
+        try {
+            val arrived = withContext(Dispatchers.IO) {
+                catalogArrived.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue("reloadHome inicial sobre A tenía que estar en vuelo", arrived)
+
+            // 1. El usuario abre Ajustes y edita la URL manualmente hacia B.
+            vm.openSettings()
+            vm.updateGatewayUrl(urlB)
+
+            // 2. Pulsaciones posteriores ya no repiten la invalidación completa.
+            vm.updateGatewayUrl("$urlB/")
+            vm.updateGatewayUrl("$urlB")
+
+            assertEquals("La invalidación debe ejecutarse una sola vez por cambio de origen", 1, invalidations)
+            val released = withContext(Dispatchers.IO) {
+                sessionReleased.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue("La sesión remota de A debía liberarse al cambiar manualmente de URL", released)
+            assertEquals("Bearer token-servidor-A", releaseAuthHeader)
+
+            // Credenciales persistidas borradas, cliente anulado y token en memoria vacío.
+            assertFalse(vm.hasSavedConnection())
+            assertEquals("", prefs.getString("bearer_token", ""))
+            assertEquals("", prefs.getString("gateway_url", ""))
+            assertNull(vm.clientOrNull())
+            assertEquals("", vm.connection.value.token)
+            assertEquals(urlB, vm.connection.value.gatewayUrl)
+
+            // 3. Respuesta tardía de A no altera el estado de B ni envía peticiones a B.
+            releaseCatalog.countDown()
+            delay(200)
+            assertNull(vm.home.value.catalog)
+            assertFalse(vm.home.value.loading)
+            assertEquals(0, serverB.requestCount)
+        } finally {
+            releaseCatalog.countDown()
+            vm.viewModelScope.cancel()
+            serverA.shutdown()
+            serverB.shutdown()
+        }
+    }
+
+    @Test
+    fun migracionDeUrlGuardadaHttpNoLoopbackNoConvierteAHttpsEnSilencioYMuestraAvisoEnCambiarServidor() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("gateway_url", "http://192.168.1.10:8080")
+            .putString("bearer_token", "token-antiguo")
+            .commit()
+
+        val vm = AppViewModel(app)
+        try {
+            assertEquals(AppScreen.Settings, vm.screen.value)
+            assertFalse(vm.hasSavedConnection())
+            assertNull(vm.clientOrNull())
+            assertEquals(
+                "No debe convertir http:// a https:// en silencio",
+                "http://192.168.1.10:8080",
+                vm.connection.value.gatewayUrl,
+            )
+            assertEquals("", vm.connection.value.token)
+            assertTrue(vm.connection.value.requiresServerChange)
+            val status = vm.connection.value.status.orEmpty()
+            assertTrue(status.contains("HTTPS", ignoreCase = true))
+            assertTrue(status.contains("Cambiar servidor", ignoreCase = true))
+            assertEquals("", prefs.getString("bearer_token", ""))
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
 }

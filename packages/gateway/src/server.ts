@@ -1310,7 +1310,11 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (!isUuid(accountId)) throw new HttpError(400, "Identificador de cuenta no válido.");
       const result = authStore.revokeAccount(accountId, new Date(config.clock.now()).toISOString());
       if (!result.ok) {
-        sendJson(res, result.status, { error: result.error });
+        sendJson(
+          res,
+          result.status,
+          "code" in result ? { error: result.error, code: result.code } : { error: result.error },
+        );
         return true;
       }
       abortStreamsForAccount(accountId);

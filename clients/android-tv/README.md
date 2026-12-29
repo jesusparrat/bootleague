@@ -45,15 +45,13 @@ Tailscale no usa Funnel: el acceso queda dentro del tailnet.
 
 ### LAN doméstica
 
-El `compose.yaml` por defecto publica el gateway en `127.0.0.1`. Para que el televisor llegue por la red local, levanta el stack con `compose.lan.yaml` (misma clave `BOOTLEAGUE_TOKEN`, puerto accesible en la LAN).
-
-Ejemplo de URL en Ajustes: `http://192.168.1.10:8080`.
+La app exige **HTTPS** fuera de `localhost` (`127.0.0.1` / `::1`). Para acceder desde la red local o desde la tailnet, expón el gateway con TLS mediante **Tailscale Serve** (`https://<maquina>.<tailnet>.ts.net`) o un proxy inverso HTTPS (Caddy).
 
 ### Seguridad HTTP y validación en la app
 
-`network_security_config.xml` permite tráfico sin cifrar en Android porque el gateway doméstico suele ir por HTTP en red de confianza.
+`network_security_config.xml` bloquea por defecto el tráfico sin cifrar (`cleartextTrafficPermitted="false"`) y solo permite `http://` hacia `localhost` y `127.0.0.1`.
 
-Además, `GatewayUrl.kt` **solo acepta `http://` en hosts locales o privados**: `localhost`, `127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`, CGNAT Tailscale `100.64.0.0/10`, nombres `*.local` y `*.ts.net`. Cualquier otro host exige `https://`.
+Además, `GatewayUrl.kt` **solo acepta `http://` en loopback local** (`localhost`, `127.0.0.1` y `::1`). Cualquier otro destino (redes privadas RFC1918, `100.64.0.0/10`, `*.local`, `*.ts.net` o dominios públicos) exige `https://`. Si un dispositivo tiene guardada una URL `http://` antigua fuera de loopback, la app no la convierte en silencio a `https://`: abre **Cambiar servidor** con un aviso claro para que indiques la dirección HTTPS.
 
 ### Emparejamiento rápido (Device Flow)
 
@@ -68,7 +66,7 @@ Para administración en red privada también existe el modo **Clave manual**, co
 El workflow `.github/workflows/android-tv.yml` acepta la Repository Variable opcional `BOOTLEAGUE_DEFAULT_SERVER_URL` e inyecta su valor en `BuildConfig.DEFAULT_SERVER_URL`.
 
 - **Dato público:** esta URL queda incrustada en texto plano dentro del APK. Nunca incluyas tokens, credenciales (`user:pass@`) ni rutas privadas.
-- **Validación estricta:** en tiempo de ejecución, la app descarta cualquier valor mal formado, con credenciales embebidas o que use HTTP en un host remoto (solo admite `https://` o loopback en `http://`), volviendo a estado vacío sin fallar.
+- **Validación estricta en compilación y ejecución:** `app/build.gradle.kts` valida `BOOTLEAGUE_DEFAULT_SERVER_URL` **antes** de llamar a `buildConfigField()` y falla la compilación si contiene `userinfo` (`usuario:clave@`), query, fragmento, esquema no HTTP(S) o HTTP fuera de loopback, impidiendo que se empaqueten credenciales en `BuildConfig` ni en el APK. En ejecución, `DefaultServerConfig.sanitize()` vuelve a validar el valor.
 - **Sin autoconexión:** aunque haya servidor por defecto, la app nunca abre conexiones ni inicia el flujo de vinculación automáticamente al arrancar; siempre requiere acción explícita del usuario.
 
 ## Uso con mando
