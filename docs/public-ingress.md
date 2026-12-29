@@ -37,7 +37,7 @@ Both listeners (`admin` and `public`) run inside the **same Node.js process** an
 
 ## Rate limiting and auth semantics
 
-- Client IP is resolved after validating `socket.remoteAddress` against `TRUSTED_PROXY_IPS` (explicit IPs/CIDRs; `*`, `0.0.0.0/0` and `::/0` are rejected at startup). If the peer is not trusted, `X-Forwarded-For` and `X-Forwarded-Proto` are ignored. When trusted, `X-Forwarded-For` is walked right-to-left skipping trusted proxy hops and falling back to `socket.remoteAddress` on malformed entries.
+- Client IP is resolved after validating `socket.remoteAddress` against `TRUSTED_PROXY_IPS` (explicit IPs or CIDRs with minimum prefix length `/8` for IPv4, `/32` for IPv6, and `/104` for IPv4-mapped IPv6; `*`, `0/0`, `0.0.0.0/0`, `::/0`, `::ffff:0:0/96` and overly broad subnets such as IPv4 `< /8` or IPv6 `< /32` are rejected at startup). If the peer is not trusted, `X-Forwarded-For` and `X-Forwarded-Proto` are ignored. When trusted, `X-Forwarded-For` is walked right-to-left skipping trusted proxy hops and falling back to `socket.remoteAddress` on malformed entries.
 - **`unauth` bucket (`PUBLIC_UNAUTH_RATE_LIMIT`, default 30/min):**
   - Keyed by exact IPv4 address or normalized IPv6 `/64` prefix.
   - **Limits noise and unauthenticated DoS, not brute force.** Brute-force resistance for device tokens relies on 256-bit random tokens stored as SHA-256 hashes with constant-time comparison (`authStore.ts`).

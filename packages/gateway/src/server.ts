@@ -1137,7 +1137,8 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return;
       }
       try {
-        await pipeline(Readable.fromWeb(upstream.stream as never), res);
+        const pipeSignal = AbortSignal.any([gone, session.controller.signal, activeStream.controller.signal]);
+        await pipeline(Readable.fromWeb(upstream.stream as never), res, { signal: pipeSignal });
       } catch (error) {
         if (gone.aborted || session.controller.signal.aborted || activeStream.controller.signal.aborted) return;
         throw error;

@@ -178,19 +178,35 @@ describe("trustedProxy y configuración de ingreso público", () => {
     assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "70000" }), /PUBLIC_PORT/);
     assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "abc" }), /PUBLIC_PORT/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "*" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "0/0" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "0.0.0.0/0" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "10.0.0.0/7" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "128.0.0.0/1" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::/0" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "fc00::/7" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "2001:db8::/31" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:0:0/96" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:0.0.0.0/96" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:10.0.0.0/103" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "10.0.0.1/33" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::1/129" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:10.0.0.1/64" }), /TRUSTED_PROXY_IPS/);
     assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "basura" }), /TRUSTED_PROXY_IPS/);
 
-    const ok = loadConfig({ ...base, PUBLIC_PORT: "8081", TRUSTED_PROXY_IPS: "172.18.0.0/16, 127.0.0.1, fc00::/7" });
+    const ok = loadConfig({
+      ...base,
+      PUBLIC_PORT: "8081",
+      TRUSTED_PROXY_IPS: "10.0.0.0/8, 172.18.0.0/16, 127.0.0.1, ::ffff:100.64.0.0/104, 2001:db8::/32",
+    });
     assert.equal(ok.publicPort, 8081);
     assert.equal(ok.publicHost, "127.0.0.1");
+    assert.equal(ok.trustedProxyIps.isTrusted("10.1.2.3"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("172.18.0.5"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("::ffff:172.18.0.5"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("100.64.10.2"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("2001:db8:abcd::1"), true);
     assert.equal(ok.trustedProxyIps.isTrusted("198.51.100.1"), false);
+    assert.equal(ok.trustedProxyIps.isTrusted("2001:db9::1"), false);
   });
 
   it("resuelve X-Forwarded-For de derecha a izquierda solo desde proxies confiables y descarta malformados", () => {
@@ -476,6 +492,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
     try {
       const lector = stack.authStore.createLectorDevice("LogoLector", new Date(stack.clock.now()).toISOString());
       const encodedUrl = encodeURIComponent("https://cdn.example/crests/team%201.png");
+      assert.equal(encodedUrl.startsWith("https%3A%2F%2F"), true);
       const res = await fetch(`${stack.publicBase}/v1/logo?url=${encodedUrl}`, {
         headers: { authorization: `Bearer ${lector.token}` },
       });
@@ -483,6 +500,16 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal(res.headers.get("content-type"), "image/png");
       assert.deepEqual(Buffer.from(await res.arrayBuffer()), fakePng);
       assert.deepEqual(requestedUrls, ["https://cdn.example/crests/team%201.png"]);
+
+      // Petición HTTP cruda con https%3A%2F%2F en query tampoco recibe 404 por el guardián de rutas
+      const rawRes = await rawHttpRequest(
+        stack.publicPort,
+        "GET",
+        "/v1/logo?url=https%3A%2F%2Fcdn.example%2Fcrests%2Fraw.png",
+        { authorization: `Bearer ${lector.token}` },
+      );
+      assert.equal(rawRes.status, 200);
+      assert.equal(requestedUrls[1], "https://cdn.example/crests/raw.png");
     } finally {
       await stack.close();
     }
@@ -887,19 +914,38 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
             },
           };
         }
-        // Segmento lento/colgado que envía un primer trozo y espera al abort de shutdown()
+        // Segmento lento/colgado que envía un paquete MPEG-TS completo (188 bytes) y espera al abort/cancel de shutdown()
+        let closed = false;
+        const onAbort = () => {
+          upstreamAborted = true;
+          if (!closed) {
+            closed = true;
+            try {
+              streamController?.error(new Error("aborted"));
+            } catch {
+              // ignore
+            }
+          }
+        };
+        let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(new Uint8Array([0x47, 0x40, 0x00, 0x10]));
+            streamController = controller;
+            const packet = new Uint8Array(188);
+            packet[0] = 0x47;
+            packet[1] = 0x40;
+            controller.enqueue(packet);
             firstChunkSent();
-            opts?.signal?.addEventListener("abort", () => {
-              upstreamAborted = true;
-              try {
-                controller.error(new Error("aborted"));
-              } catch {
-                // ignore
-              }
-            });
+            if (opts?.signal?.aborted) {
+              onAbort();
+            } else {
+              opts?.signal?.addEventListener("abort", onAbort, { once: true });
+            }
+          },
+          cancel() {
+            closed = true;
+            upstreamAborted = true;
+            opts?.signal?.removeEventListener("abort", onAbort);
           },
         });
         return {
@@ -935,41 +981,45 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       const segLine = (await manifestRes.text()).split("\n").find((l) => l.startsWith("/v1/hls/"));
       assert.ok(segLine);
 
-      // Iniciar streaming HLS y esperar a que el cliente reciba realmente bytes por TCP
+      // Iniciar streaming HLS sin reutilización keep-alive (robusto en Node 22 y 24)
       let clientStreamClosed = false;
       let clientReceivedData!: () => void;
       const clientReceivedPromise = new Promise<void>((resolve) => {
         clientReceivedData = resolve;
       });
       const clientStreamDone = new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clientStreamClosed = true;
+          resolve();
+        };
         const req = httpRequest(
-          { host: "127.0.0.1", port: stack.publicPort, method: "GET", path: segLine, headers: auth },
+          {
+            host: "127.0.0.1",
+            port: stack.publicPort,
+            method: "GET",
+            path: segLine,
+            headers: { ...auth, connection: "close" },
+            agent: false,
+          },
           (res) => {
             res.once("data", () => clientReceivedData());
             res.on("data", () => {});
-            res.on("end", () => {
-              clientStreamClosed = true;
-              resolve();
-            });
-            res.on("close", () => {
-              clientStreamClosed = true;
-              resolve();
-            });
-            res.on("error", () => {
-              clientStreamClosed = true;
-              resolve();
-            });
+            res.once("end", finish);
+            res.once("close", finish);
+            res.once("error", finish);
           },
         );
-        req.on("error", () => {
-          clientStreamClosed = true;
-          resolve();
-        });
+        req.once("error", finish);
+        req.once("close", finish);
         req.end();
       });
 
       await Promise.all([firstChunkPromise, clientReceivedPromise]);
       await stack.app.shutdown();
+      await stack.app.shutdown(); // idempotente
       await clientStreamDone;
 
       assert.equal(upstreamAborted, true, "el fetch upstream debe recibir abort");

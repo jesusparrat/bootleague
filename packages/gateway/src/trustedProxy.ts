@@ -7,6 +7,10 @@ export type TrustedProxyMatcher = {
   isTrusted(remoteAddress: string | null | undefined): boolean;
 };
 
+const MIN_IPV4_PREFIX = 8;
+const MIN_IPV6_PREFIX = 32;
+const MIN_IPV4_MAPPED_PREFIX = 96 + MIN_IPV4_PREFIX;
+
 const IPV4_MAPPED_DOTTED = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i;
 const IPV4_MAPPED_HEX = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
 
@@ -153,19 +157,25 @@ export function parseTrustedProxyIps(raw: string | undefined): TrustedProxyMatch
       }
       const normalizedFamily = isIP(normalized);
       if (rawFamily === 4) {
-        if (prefix < 1 || prefix > 32) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        if (prefix < MIN_IPV4_PREFIX || prefix > 32) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv4 mínimo /${MIN_IPV4_PREFIX}): ${entry}`,
+          );
         }
         blockList.addSubnet(normalized, prefix, "ipv4");
       } else if (normalizedFamily === 4) {
-        // IPv4-mapped IPv6 subnet: exigir rango efectivo sobre los 32 bits IPv4 (97..128)
-        if (prefix < 97 || prefix > 128) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        // IPv4-mapped IPv6 subnet: exigir rango efectivo equivalente a IPv4 >= /8 (104..128)
+        if (prefix < MIN_IPV4_MAPPED_PREFIX || prefix > 128) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv4-mapped mínimo /${MIN_IPV4_MAPPED_PREFIX}): ${entry}`,
+          );
         }
         blockList.addSubnet(normalized, prefix - 96, "ipv4");
       } else {
-        if (prefix < 1 || prefix > 128) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        if (prefix < MIN_IPV6_PREFIX || prefix > 128) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv6 mínimo /${MIN_IPV6_PREFIX}): ${entry}`,
+          );
         }
         blockList.addSubnet(normalized, prefix, "ipv6");
       }
