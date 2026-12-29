@@ -1,0 +1,56 @@
+# Overlay OPCIONAL de Docker Compose para Opcion A (DIGI Conexion Plus + Caddy en casa en puerto 8443).
+# NO se activa por defecto. Solo usar cuando se decida exponer el listener publico:
+#   docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-a.yaml up -d --build
+#
+# El gateway NO publica el puerto 8081 en el host: solo Caddy lo alcanza por la red interna de Docker.
+# La administracion sigue en 127.0.0.1:8080 (exclusivamente via Tailscale).
+
+services:
+  gateway:
+    environment:
+      PUBLIC_HOST: 0.0.0.0
+      PUBLIC_PORT: "8081"
+      # Confia exclusivamente en la IP fija del contenedor caddy en la red dedicada public_edge.
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.30.0.10/32}
+    networks:
+      bootleague: {}
+      public_edge:
+        ipv4_address: 172.30.0.20
+
+  caddy:
+    build:
+      context: ./deploy/public
+      dockerfile: Dockerfile.caddy
+      args:
+        CADDY_DNS_MODULE: ${CADDY_DNS_MODULE:-github.com/caddy-dns/cloudflare}
+    image: bootleague-caddy-dns
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    ports:
+      - "8443:8443/tcp"
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Define ACME_EMAIL}
+      BOOTLEAGUE_PUBLIC_DOMAIN: ${BOOTLEAGUE_PUBLIC_DOMAIN:?Define BOOTLEAGUE_PUBLIC_DOMAIN}
+      CADDY_DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
+      CADDY_DNS_API_TOKEN: ${CADDY_DNS_API_TOKEN:?Define CADDY_DNS_API_TOKEN}
+      BOOTLEAGUE_TV_APK_URL: ${BOOTLEAGUE_TV_APK_URL:-https://github.com/jesusparrat/bootleague/releases/latest}
+    volumes:
+      - ./deploy/public/Caddyfile.option-a:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      public_edge:
+        ipv4_address: 172.30.0.10
+
+networks:
+  public_edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:

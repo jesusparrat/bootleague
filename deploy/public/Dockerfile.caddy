@@ -1,0 +1,11 @@
+# Imagen opcional de Caddy compilada con el proveedor ACME DNS-01 elegido.
+# Ajusta CADDY_DNS_MODULE al proveedor de tu dominio (por ejemplo cloudflare, duckdns, porkbun, route53, hetzner).
+ARG CADDY_VERSION=2.9.1
+ARG CADDY_DNS_MODULE=github.com/caddy-dns/cloudflare
+
+FROM caddy:${CADDY_VERSION}-builder AS builder
+ARG CADDY_DNS_MODULE
+RUN xcaddy build --with ${CADDY_DNS_MODULE}
+
+FROM caddy:${CADDY_VERSION}-alpine
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

@@ -1,0 +1,38 @@
+# Caddyfile de ejemplo para Opcion A: DIGI Conexion Plus + puerto externo 8443 en casa.
+# - Los routers DIGI reservan 443, 80, 21 y 7547; por eso se escucha HTTPS en 8443 y se usa ACME DNS-01.
+# - Sin cache HLS en Caddy (flush_interval -1 para pasar segmentos MPEG-TS directamente).
+# - El limite de peticiones vive en el gateway (Caddy estandar no incluye rate limiting).
+# - Apunta SOLO al listener publico http://gateway:8081 (nunca al puerto admin 8080 ni al motor 6878).
+
+{
+	auto_https disable_redirects
+	email {$ACME_EMAIL}
+}
+
+https://{$BOOTLEAGUE_PUBLIC_DOMAIN}:8443 {
+	# Ajusta el modulo DNS al proveedor compilado en Dockerfile.caddy (ej. cloudflare, duckdns, porkbun).
+	tls {
+		dns {$CADDY_DNS_PROVIDER:cloudflare} {$CADDY_DNS_API_TOKEN}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# URL corta para instalar la app en Fire TV (Downloader) en un paso sin escribir la URL larga de GitHub.
+	# Actualiza BOOTLEAGUE_TV_APK_URL en .env.public cuando publiques una nueva release firmada.
+	@tv_apk path /tv /tv/
+	redir @tv_apk {$BOOTLEAGUE_TV_APK_URL:https://github.com/jesusparrat/bootleague/releases/latest} 302
+
+	# Proxy inverso exclusivamente hacia el listener publico del gateway.
+	# Sobrescribe X-Forwarded-For con la IP real del cliente para los limitadores fail-closed del gateway.
+	reverse_proxy http://gateway:8081 {
+		flush_interval -1
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+}
