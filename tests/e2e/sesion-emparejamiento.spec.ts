@@ -13,7 +13,7 @@ async function openGate(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
-  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await expect(page.locator("#gate-manual-details")).toBeVisible();
 }
 
 async function openManualGate(page: Page) {
@@ -95,12 +95,12 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await page.locator("#settings-open").click();
     await page.getByRole("button", { name: "Salir" }).click();
     await clearAuth;
-    await expect(page.locator("#pair-redeem-form")).toBeVisible();
+    await expect(page.locator("#gate-manual-details")).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBeNull();
     expect(await page.evaluate((k) => sessionStorage.getItem(k), TOKEN_KEY)).toBeNull();
 
     await page.reload();
-    await expect(page.locator("#pair-redeem-form")).toBeVisible();
+    await expect(page.locator("#gate-manual-details")).toBeVisible();
   });
 
   test("sin recordar usa sessionStorage y no deja nada en localStorage", async ({ page }) => {
@@ -140,80 +140,41 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await clearEvents(page);
   });
 
-  test("vincular dispositivo muestra el código, cuenta atrás y copia", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.route("**/v1/pairing", async (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      expect(route.request().headers().authorization).toBe(`Bearer ${TOKEN}`);
+  test("en modo público (GET /v1/capabilities) oculta clave manual y 6 dígitos e ignora parámetros legacy ?pair/#pair", async ({ page }) => {
+    let legacyRedeemCalls = 0;
+    await page.route("**/v1/capabilities", async (route) => {
       await route.fulfill({
-        status: 201,
+        status: 200,
         contentType: "application/json",
-        body: JSON.stringify({ code: "123456", expiresAt: new Date(Date.now() + 5 * 60_000).toISOString() }),
+        headers: { "cache-control": "no-store" },
+        body: JSON.stringify({
+          ingress: "public",
+          inviteRedeem: true,
+          deviceFlow: true,
+          manualLogin: false,
+          legacyPairing: false,
+        }),
       });
     });
-    await openGate(page);
-    await enter(page);
+    await page.route("**/v1/pairing/**", async (route) => {
+      legacyRedeemCalls += 1;
+      await route.fulfill({ status: 404, body: JSON.stringify({ error: "No existe." }) });
+    });
 
-    await page.locator("#settings-open").click();
-    await expect(page.locator("#diagnostics-panel")).toContainText("Sin incidentes recientes.");
-    await page.getByRole("button", { name: "Vincular dispositivo" }).click();
-    await expect(page.locator("#pair-dialog")).toBeVisible();
-    await expect(page.locator("#pair-code")).toHaveText("123456");
-    await expect(page.locator("#pair-countdown")).toContainText(/Caduca en [45]:\d\d/);
+    await page.goto("/?pair=123456");
+    await expect(page.locator("#gate-panel")).toBeVisible();
+    await expect(page.locator("#gate-public-note")).toBeVisible();
+    await expect(page.locator("#gate-manual-details")).toBeHidden();
+    await expect(page.locator("#pair-redeem-form")).toHaveCount(0);
+    expect(legacyRedeemCalls).toBe(0);
 
-    await page.getByRole("button", { name: "Copiar código" }).click();
-    await expect(page.locator("#pair-status")).toContainText("copiado");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("123456");
+    await page.goto("/#pair=654321");
+    await expect(page.locator("#gate-public-note")).toBeVisible();
+    await expect(page.locator("#gate-manual-details")).toBeHidden();
+    expect(legacyRedeemCalls).toBe(0);
 
     const a11y = await new AxeBuilder({ page }).analyze();
     expect(a11y.violations).toEqual([]);
-
-    await page.locator("#pair-close").click();
-    await expect(page.locator("#pair-dialog")).toBeHidden();
-    await page.locator("#settings-close").click();
-  });
-
-  test("canjear un código de 6 dígitos entra y muestra errores 400, 401 y 429", async ({ page }) => {
-    const answers: { status: number; body: unknown }[] = [
-      { status: 400, body: { error: "invalid_code" } },
-      { status: 401, body: { error: "pairing_invalid_or_expired" } },
-      { status: 429, body: { error: "too_many_attempts" } },
-      { status: 200, body: { token: TOKEN } },
-    ];
-    const redeemedPayloads: unknown[] = [];
-    await page.route("**/v1/pairing/redeem", async (route) => {
-      try {
-        redeemedPayloads.push(route.request().postDataJSON());
-      } catch {
-        redeemedPayloads.push(null);
-      }
-      const next = answers.shift() ?? { status: 401, body: { error: "pairing_invalid_or_expired" } };
-      await route.fulfill({ status: next.status, contentType: "application/json", body: JSON.stringify(next.body) });
-    });
-
-    await openGate(page);
-    const form = page.locator("#pair-redeem-form");
-    const nameInput = form.locator('input[name="name"]');
-    await expect(nameInput).toBeVisible();
-    expect((await nameInput.inputValue()).length).toBeGreaterThan(0);
-    await nameInput.fill("Mi portátil E2E");
-
-    const submit = async (code: string) => {
-      await form.locator('input[name="code"]').fill(code);
-      await form.getByRole("button", { name: "Canjear código" }).click();
-    };
-
-    await submit("000000");
-    await expect(page.locator("#pair-redeem-error")).toContainText("6 dígitos");
-    await submit("111111");
-    await expect(page.locator("#pair-redeem-error")).toContainText("caducado");
-    await submit("222222");
-    await expect(page.locator("#pair-redeem-error")).toContainText("Demasiados intentos");
-
-    await submit("333333");
-    await expect(page.locator("#app")).toBeVisible();
-    expect(await page.evaluate((k) => localStorage.getItem(k), TOKEN_KEY)).toBe(TOKEN);
-    expect(redeemedPayloads.at(-1)).toEqual({ code: "333333", name: "Mi portátil E2E" });
   });
 
   test("panel de dispositivos solo visible para admin y Ajustes gestiona scroll lock y foco", async ({ page }) => {

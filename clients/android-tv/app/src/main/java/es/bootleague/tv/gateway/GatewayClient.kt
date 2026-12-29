@@ -9,8 +9,6 @@ import es.bootleague.tv.domain.DeviceFlowStartRequest
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.domain.EventsResponse
 import es.bootleague.tv.domain.OpenSessionRequest
-import es.bootleague.tv.domain.PairingRedeemRequest
-import es.bootleague.tv.domain.PairingRedeemResponse
 import es.bootleague.tv.domain.SessionResponse
 import es.bootleague.tv.domain.SessionStatResponse
 import kotlinx.serialization.json.Json
@@ -110,26 +108,6 @@ class GatewayClient(
             if (error.statusCode == 404 || error.statusCode == 405) return
             throw error
         }
-    }
-
-    suspend fun redeemPairingCode(code: String, deviceName: String = defaultDeviceName()): String {
-        val trimmed = code.trim()
-        if (!PAIRING_CODE_PATTERN.matches(trimmed)) {
-            throw GatewayException("El código tiene que tener exactamente 6 dígitos.")
-        }
-        val cleanName = deviceName.trim().ifBlank { "Android TV" }
-        val payload = json.encodeToString(
-            PairingRedeemRequest.serializer(),
-            PairingRedeemRequest(code = trimmed, name = cleanName),
-        )
-        val request = Request.Builder()
-            .url(GatewayUrl.resolve(baseUrl, "/v1/pairing/redeem"))
-            .post(payload.toRequestBody(JSON))
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .build()
-        val text = executeCancellable(request)
-        return decode(text, PairingRedeemResponse.serializer()).token
     }
 
     suspend fun startDeviceFlow(deviceName: String = defaultDeviceName()): DeviceFlowStartResponse {
@@ -440,7 +418,6 @@ class GatewayClient(
         private const val MAX_LOGO_BYTES = 2 * 1024 * 1024
         private const val HTTP_CACHE_SIZE_BYTES = 10L * 1024L * 1024L
         private val JSON = "application/json; charset=utf-8".toMediaType()
-        private val PAIRING_CODE_PATTERN = Regex("^\\d{6}$")
 
         fun defaultDeviceName(): String {
             val manufacturer = runCatching { Build.MANUFACTURER?.trim().orEmpty() }.getOrDefault("")

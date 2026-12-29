@@ -5,6 +5,7 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
 import "./devices-panel.css";
+import type { CapabilitiesResponse } from "@bootleague/domain";
 import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
 import { initChannelEditor } from "./channel-editor.ts";
@@ -24,7 +25,8 @@ import {
   resetPlaybackRound,
   stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
-import { ApiError, createApi, redeemInviteToken, redeemPairingCode } from "./api.ts";
+import { ApiError, createApi, fetchCapabilities, redeemInviteToken } from "./api.ts";
+import { DEFAULT_FAIL_CLOSED_CAPABILITIES } from "./capabilities.ts";
 import {
   formatTvCodeDisplay,
   isCompleteTvCode,
@@ -46,18 +48,8 @@ import {
 import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { createFullscreenAdapter, restoreAfterFullscreenExit } from "./fullscreen.ts";
-import { applyPairingCodeToDialog, suggestDeviceName } from "./pairing-dialog-flow.ts";
-import {
-  decidePairLanding,
-  dismissIosStandaloneNotice,
-  IOS_STANDALONE_PAIR_NOTE,
-  isIosStandaloneNoticeDismissed,
-  PAIRING_CODE_RE,
-  redeemPairAndEnter,
-  takePairCodeFromLocation,
-  type EnterOutcome,
-} from "./pairing-link.ts";
-import { clearPairingOffer, paintPairingOffer } from "./pairing-offer.ts";
+import { suggestDeviceName } from "./pairing-dialog-flow.ts";
+import { type EnterOutcome } from "./pairing-link.ts";
 import { createPlayerControls } from "./player-controls.ts";
 import { createPlayer, type PlayerState } from "./player.ts";
 import { initAgenda } from "./render-agenda.ts";
@@ -318,7 +310,7 @@ dom.agendaAddFirst.addEventListener("click", () => {
 const dialogReturnFocus = new WeakMap<HTMLDialogElement, HTMLElement>();
 
 function syncModalScrollLock(): boolean {
-  const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.linkTvDialog.open || dom.channelDialog.open;
+  const anyOpen = dom.settingsDialog.open || dom.linkTvDialog.open || dom.channelDialog.open;
   document.documentElement.classList.toggle("modal-open", anyOpen);
   return anyOpen;
 }
@@ -357,7 +349,6 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
 }
 
 bindModalBackdropAndFocus(dom.settingsDialog);
-bindModalBackdropAndFocus(dom.pairDialog);
 bindModalBackdropAndFocus(dom.linkTvDialog);
 bindModalBackdropAndFocus(dom.channelDialog);
 
@@ -485,7 +476,6 @@ let catalogLoadedOnce = false;
 function signOutWithMessage(message?: string) {
   void fullscreen.exit();
   closeSettings();
-  closePairDialog();
   closeLinkTvDialog();
   channelEditor.close();
   agenda.setVisible(false);
@@ -528,25 +518,22 @@ function signOutWithMessage(message?: string) {
         rebufferAnnounced: false,
       };
       dom.gate.reset();
-      dom.pairRedeemForm.reset();
-      prefillPairRedeemName();
-      dom.pairRedeemError.textContent = "";
+      prefillInviteDeviceName();
       showGate();
       if (message) dom.gateError.textContent = message;
     });
 }
 
-function prefillPairRedeemName() {
+function prefillInviteDeviceName() {
   const suggested = suggestDeviceName(navigator.userAgent);
-  if (!dom.pairRedeemName.value.trim()) {
-    dom.pairRedeemName.value = suggested;
-  }
   if (!dom.inviteRedeemName.value.trim()) {
     dom.inviteRedeemName.value = suggested;
   }
 }
 
-prefillPairRedeemName();
+prefillInviteDeviceName();
+
+let serverCapabilities: CapabilitiesResponse = DEFAULT_FAIL_CLOSED_CAPABILITIES;
 
 function currentInviteBrowserContext() {
   const nav = navigator as Navigator & { standalone?: boolean };
@@ -563,15 +550,16 @@ function currentInviteBrowserContext() {
 function renderInvitePanel() {
   if (!pendingInvite) {
     dom.invitePanel.hidden = true;
-    dom.pairRedeemForm.hidden = false;
-    dom.gateManualDetails.hidden = false;
+    const allowManual = serverCapabilities.manualLogin;
+    dom.gateManualDetails.hidden = !allowManual;
+    dom.gatePublicNote.hidden = allowManual;
     return;
   }
   dom.invitePanel.hidden = false;
-  dom.pairRedeemForm.hidden = true;
+  dom.gatePublicNote.hidden = true;
   dom.gateManualDetails.hidden = true;
   dom.inviteRedeemError.textContent = "";
-  prefillPairRedeemName();
+  prefillInviteDeviceName();
 
   const browserCtx = currentInviteBrowserContext();
   const notice = inviteBrowserNotice(browserCtx);
@@ -654,171 +642,6 @@ dom.signoutButton.addEventListener("click", signOut);
 function gateRemember(): boolean {
   const box = dom.gate.elements.namedItem("remember");
   return box instanceof HTMLInputElement ? box.checked : true;
-}
-
-const pairCodeField = dom.pairRedeemForm.elements.namedItem("code");
-if (pairCodeField instanceof HTMLInputElement) {
-  pairCodeField.addEventListener("input", () => {
-    const digits = pairCodeField.value.replace(/\D/g, "").slice(0, 6);
-    if (pairCodeField.value !== digits) {
-      pairCodeField.value = digits;
-    }
-  });
-}
-
-let redeemingPairCode = false;
-
-dom.pairRedeemForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  if (redeemingPairCode) return;
-  const data = new FormData(dom.pairRedeemForm);
-  const code = String(data.get("code") ?? "").replace(/\D/g, "").slice(0, 6);
-  const rawName = String(data.get("name") ?? "").trim();
-  const deviceName = rawName || undefined;
-  dom.pairRedeemError.textContent = "";
-  dom.gateError.textContent = "";
-  redeemingPairCode = true;
-  const submitBtn = dom.pairRedeemForm.querySelector<HTMLButtonElement>('button[type="submit"]');
-  const originalLabel = submitBtn?.textContent ?? "Canjear código";
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Canjeando...";
-  }
-  void redeemPairAndEnter({
-    code,
-    redeem: (c) => redeemPairingCode(c, deviceName),
-    saveToken: (token) => saveToken(token, gateRemember()),
-    enter: (token) => enter(token),
-    userAgent: navigator.userAgent,
-  }).then((result) => {
-    if (result.status === "redeem-error") {
-      dom.pairRedeemError.textContent = result.message;
-      return;
-    }
-    dom.pairRedeemError.textContent = "";
-    if (result.status === "ok" && result.note) {
-      showPairNote(result.note);
-    } else if (result.status === "network-error") {
-      showCatalogRetryNotice(result.token, result.message);
-    }
-  }).finally(() => {
-    redeemingPairCode = false;
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = originalLabel;
-    }
-  });
-});
-
-let pairTimer: number | null = null;
-
-function closePairDialog() {
-  if (pairTimer !== null) {
-    window.clearInterval(pairTimer);
-    pairTimer = null;
-  }
-  if (dom.pairDialog.open) dom.pairDialog.close();
-}
-
-function formatCountdown(ms: number): string {
-  const total = Math.max(0, Math.ceil(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = String(total % 60).padStart(2, "0");
-  return `${minutes}:${seconds}`;
-}
-
-async function openPairDialog() {
-  if (!state.api) return;
-  if (!dom.pairDialog.open) {
-    captureDialogReturnFocus(dom.pairDialog);
-    dom.pairDialog.showModal();
-    syncModalScrollLock();
-    dom.pairClose.focus();
-  }
-  clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
-  dom.pairStatus.textContent = "";
-  dom.pairCountdown.textContent = "Generando el código.";
-  dom.pairCopy.disabled = true;
-  dom.pairCopyLink.disabled = true;
-  dom.pairRenew.hidden = true;
-  if (pairTimer !== null) window.clearInterval(pairTimer);
-  pairTimer = null;
-  try {
-    const result = await state.api.createPairingCode();
-    applyPairingCodeToDialog(dom.pairDialog.open, result, {
-      setCode(code) {
-        paintPairingOffer(
-          { codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink },
-          window.location.origin,
-          code,
-        );
-      },
-      enableCopy() {
-        dom.pairCopy.disabled = false;
-        dom.pairCopyLink.disabled = false;
-      },
-      startCountdown(expiresAtIso) {
-        const expiresAt = Date.parse(expiresAtIso);
-        const tick = () => {
-          const left = expiresAt - Date.now();
-          if (left <= 0) {
-            dom.pairCountdown.textContent = "El código ha caducado.";
-            dom.pairCopy.disabled = true;
-            dom.pairCopyLink.disabled = true;
-            dom.pairRenew.hidden = false;
-            if (pairTimer !== null) window.clearInterval(pairTimer);
-            pairTimer = null;
-            return;
-          }
-          dom.pairCountdown.textContent = `Caduca en ${formatCountdown(left)}.`;
-        };
-        tick();
-        pairTimer = window.setInterval(tick, 1_000);
-      },
-    });
-  } catch (error) {
-    clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
-    dom.pairCountdown.textContent = "";
-    dom.pairStatus.textContent = error instanceof Error ? error.message : "No se ha podido crear el código.";
-    dom.pairRenew.hidden = false;
-  }
-}
-
-dom.pairOpen.addEventListener("click", () => void openPairDialog());
-dom.pairRenew.addEventListener("click", () => void openPairDialog());
-dom.pairClose.addEventListener("click", closePairDialog);
-dom.pairDialog.addEventListener("close", () => {
-  if (pairTimer !== null) window.clearInterval(pairTimer);
-  pairTimer = null;
-  clearPairingOffer({ codeEl: dom.pairCode, qrEl: dom.pairQr, linkEl: dom.pairLink });
-});
-dom.pairCopy.addEventListener("click", () => {
-  const code = dom.pairCode.textContent ?? "";
-  if (!code) return;
-  void copyTextSafe(code, navigator.clipboard).then((outcome) => {
-    dom.pairStatus.textContent = outcome === "copied" ? "Código copiado." : MANUAL_COPY_HINT;
-  });
-});
-dom.pairCopyLink.addEventListener("click", () => {
-  const link = dom.pairLink.textContent ?? "";
-  if (!link) return;
-  void copyTextSafe(link, navigator.clipboard).then((outcome) => {
-    if (outcome === "copied") {
-      dom.pairStatus.textContent = "Enlace copiado.";
-      return;
-    }
-    selectPairLink();
-    dom.pairStatus.textContent = "No se ha podido copiar. El enlace está seleccionado: cópialo a mano.";
-  });
-});
-
-function selectPairLink() {
-  const selection = window.getSelection();
-  if (!selection) return;
-  const range = document.createRange();
-  range.selectNodeContents(dom.pairLink);
-  selection.removeAllRanges();
-  selection.addRange(range);
 }
 
 let enteringManualGate = false;
@@ -906,7 +729,7 @@ dom.stopButton.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
-const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open || dom.linkTvDialog.open;
+const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.linkTvDialog.open;
 
 let unsubscribePlayerSnapshot: (() => void) | null = null;
 
@@ -1026,18 +849,18 @@ bindFocusNavigation(
 );
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open) return;
+  if (event.key !== "Escape" || dom.settingsDialog.open || dom.channelDialog.open || dom.linkTvDialog.open) return;
   if (!state.pendingRemove) return;
   state.pendingRemove = null;
   ui.renderList();
 });
 
 const pendingInviteAtLoad = takeInviteTokenFromLocation(window.location, window.history);
-const pendingPairCode = takePairCodeFromLocation(window.location, window.history);
 
-void bootWithOptionalPair();
+void bootApp();
 
-async function bootWithOptionalPair() {
+async function bootApp() {
+  serverCapabilities = await fetchCapabilities();
   if (pendingInviteAtLoad) {
     pendingInvite = pendingInviteAtLoad;
     showGate();
@@ -1052,100 +875,12 @@ async function bootWithOptionalPair() {
       showGate();
     }
   }
-  await applyPendingPairCode(pendingPairCode);
 }
-
-let iosStandaloneNoticeDismissed = isIosStandaloneNoticeDismissed();
 
 function showPairLandingNotice(message: string) {
   dom.pairLandingNotice.hidden = false;
   dom.pairLandingNotice.classList.remove("is-dismissible");
   dom.pairLandingNotice.replaceChildren(document.createTextNode(message));
-}
-
-function showPairNote(note: string) {
-  if (note !== IOS_STANDALONE_PAIR_NOTE) {
-    showPairLandingNotice(note);
-    return;
-  }
-  if (iosStandaloneNoticeDismissed || isIosStandaloneNoticeDismissed()) {
-    dom.pairLandingNotice.hidden = true;
-    dom.pairLandingNotice.classList.remove("is-dismissible");
-    dom.pairLandingNotice.replaceChildren();
-    return;
-  }
-  dom.pairLandingNotice.hidden = false;
-  dom.pairLandingNotice.classList.add("is-dismissible");
-  const text = document.createElement("span");
-  text.textContent = note;
-  const closeBtn = document.createElement("button");
-  closeBtn.type = "button";
-  closeBtn.className = "pair-notice-close";
-  closeBtn.setAttribute("aria-label", "Cerrar aviso");
-  closeBtn.textContent = "Cerrar";
-  closeBtn.addEventListener("click", () => {
-    iosStandaloneNoticeDismissed = true;
-    dismissIosStandaloneNotice();
-    dom.pairLandingNotice.hidden = true;
-    dom.pairLandingNotice.classList.remove("is-dismissible");
-    dom.pairLandingNotice.replaceChildren();
-  });
-  dom.pairLandingNotice.replaceChildren(text, closeBtn);
-}
-
-function showPairKeepOrReplaceChoice(message: string, code: string) {
-  dom.pairLandingNotice.hidden = false;
-  dom.pairLandingNotice.replaceChildren();
-  const text = document.createElement("span");
-  text.textContent = `${message} `;
-  dom.pairLandingNotice.append(text);
-
-  const keepBtn = document.createElement("button");
-  keepBtn.type = "button";
-  keepBtn.className = "btn-quiet";
-  keepBtn.textContent = "Mantener sesión actual";
-  keepBtn.addEventListener("click", () => {
-    dom.pairLandingNotice.hidden = true;
-    dom.pairLandingNotice.replaceChildren();
-  });
-  dom.pairLandingNotice.append(keepBtn);
-
-  if (PAIRING_CODE_RE.test(code)) {
-    const replaceBtn = document.createElement("button");
-    replaceBtn.type = "button";
-    replaceBtn.className = "btn-quiet";
-    replaceBtn.textContent = "Sustituir por este dispositivo";
-    replaceBtn.addEventListener("click", () => {
-      replaceBtn.disabled = true;
-      keepBtn.disabled = true;
-      void redeemPairAndEnter({
-        code,
-        redeem: redeemPairingCode,
-        saveToken: (token) => saveToken(token, gateRemember()),
-        enter: (token) => enter(token),
-        userAgent: navigator.userAgent,
-      }).then((result) => {
-        if (result.status === "redeem-error") {
-          showPairLandingNotice(result.message);
-          return;
-        }
-        dom.pairRedeemError.textContent = "";
-        if (result.status === "ok") {
-          if (result.note) {
-            showPairNote(result.note);
-          } else {
-            dom.pairLandingNotice.hidden = true;
-            dom.pairLandingNotice.replaceChildren();
-          }
-          return;
-        }
-        if (result.status === "network-error") {
-          showCatalogRetryNotice(result.token, result.message);
-        }
-      });
-    });
-    dom.pairLandingNotice.append(document.createTextNode(" "), replaceBtn);
-  }
 }
 
 function stopCatalogAutoRetry() {
@@ -1241,51 +976,6 @@ function showMeRetryNotice(token: string | null) {
   dom.pairLandingNotice.append(text, retryBtn);
 }
 
-function fillRedeemCode(code: string) {
-  const field = dom.pairRedeemForm.elements.namedItem("code");
-  if (field instanceof HTMLInputElement) field.value = code;
-}
-
-async function applyPendingPairCode(code: string | null) {
-  if (code === null) return;
-  const onGate = !dom.gatePanel.hidden;
-  const decision = decidePairLanding({
-    code,
-    authenticated: !onGate,
-    role: state.sessionRole,
-  });
-  if (decision.kind === "ignore") return;
-  if (decision.kind === "keep-session") {
-    showPairKeepOrReplaceChoice(decision.message, decision.code);
-    return;
-  }
-  fillRedeemCode(code);
-  if (decision.kind === "invalid") {
-    dom.pairRedeemError.textContent = decision.message;
-    return;
-  }
-  dom.pairRedeemError.textContent = "Canjeando el código.";
-  const result = await redeemPairAndEnter({
-    code: decision.code,
-    redeem: redeemPairingCode,
-    saveToken: (token) => saveToken(token, gateRemember()),
-    enter: (token) => enter(token),
-    userAgent: navigator.userAgent,
-  });
-  if (result.status === "redeem-error") {
-    showGate();
-    fillRedeemCode(code);
-    dom.pairRedeemError.textContent = result.message;
-    return;
-  }
-  dom.pairRedeemError.textContent = "";
-  if (result.status === "ok" && result.note) {
-    showPairNote(result.note);
-  } else if (result.status === "network-error") {
-    showCatalogRetryNotice(result.token, result.message);
-  }
-}
-
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js");
 }
@@ -1300,7 +990,6 @@ async function enter(
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
   dom.linkTvOpen.hidden = true;
-  dom.pairOpen.hidden = true;
   dom.signoutButton.hidden = true;
   dom.gateError.textContent = "";
 
@@ -1326,7 +1015,6 @@ async function enter(
     addForm: dom.addForm,
     importSection: dom.importSection,
     manageSection: dom.manageChannelsSection,
-    pairOpen: dom.pairOpen,
     agendaCreateDetails: dom.agendaCreateDetails,
     agendaImportDetails: dom.agendaImportDetails,
   };
@@ -1417,7 +1105,6 @@ function showGate() {
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
   dom.linkTvOpen.hidden = true;
-  dom.pairOpen.hidden = true;
   dom.signoutButton.hidden = true;
   renderInvitePanel();
 }

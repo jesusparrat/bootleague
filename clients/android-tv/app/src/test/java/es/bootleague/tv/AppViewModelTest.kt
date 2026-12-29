@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import es.bootleague.tv.domain.DeviceFlowStartResponse
+import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.update.MainDispatcherRule
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -123,40 +125,7 @@ class AppViewModelTest {
     }
 
     @Test
-    fun redeemPairingAndSave_cancelacionDejaBusyFalseSinErrorFalso() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
-        server.start()
-        try {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            val vm = AppViewModel(app)
-            vm.setConnectionAuthMode(ConnectionAuthMode.Pairing)
-            vm.updateGatewayUrl(server.url("/").toString().trimEnd('/'))
-            vm.updatePairingCode("123456")
-            vm.redeemPairingAndSave()
-            withTimeout(5_000) {
-                while (!vm.connection.value.busy) {
-                    delay(10)
-                }
-            }
-            withContext(Dispatchers.IO) {
-                server.takeRequest(5, TimeUnit.SECONDS)
-            }
-            vm.viewModelScope.coroutineContext.cancelChildren()
-            withTimeout(5_000) {
-                while (vm.connection.value.busy) {
-                    delay(10)
-                }
-            }
-            assertFalse(vm.connection.value.busy)
-            assertNull(vm.connection.value.status)
-        } finally {
-            server.shutdown()
-        }
-    }
-
-    @Test
-    fun redeemPairingAndSave_falloDeCatalogoConservaTokenYBusyFalse() {
+    fun deviceFlowApproved_falloDeCatalogoConservaTokenYBusyFalse() {
         val mainScheduler = TestCoroutineScheduler()
         val ioScheduler = TestCoroutineScheduler()
         val mainDispatcher = StandardTestDispatcher(mainScheduler)
@@ -166,17 +135,20 @@ class AppViewModelTest {
             val app = ApplicationProvider.getApplicationContext<Application>()
             val vm = AppViewModel(app)
             vm.ioDispatcher = ioDispatcher
-            vm.redeemPairingOverride = { _, _ -> "token-de-prueba" }
+            vm.deviceFlowPollDelayMsOverride = 0L
+            vm.startDeviceFlowOverride = {
+                DeviceFlowStartResponse("K7M9-P4X2", "secret-1", "2026-12-29T01:10:00Z", 600, 5)
+            }
+            vm.pollDeviceFlowOverride = { _, _ ->
+                DeviceFlowPollOutcome.Approved("token-de-prueba", "TV Test")
+            }
             vm.pairingCatalogCheckOverride = { _, _ -> throw IOException("sin red") }
-            vm.setConnectionAuthMode(ConnectionAuthMode.Pairing)
             vm.updateGatewayUrl("http://127.0.0.1:8080")
-            vm.updatePairingCode("123456")
-            vm.redeemPairingAndSave()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
+            vm.startDeviceFlow()
+            repeat(8) {
+                mainScheduler.advanceUntilIdle()
+                ioScheduler.advanceUntilIdle()
+            }
 
             val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
             assertEquals("token-de-prueba", stored.getString("bearer_token", ""))
@@ -198,7 +170,7 @@ class AppViewModelTest {
     }
 
     @Test
-    fun redeemPairingAndSave_cancelacionDuranteCatalogoConservaTokenYBusyFalse() {
+    fun deviceFlowApproved_cancelacionDuranteCatalogoConservaTokenYBusyFalse() {
         val mainScheduler = TestCoroutineScheduler()
         val ioScheduler = TestCoroutineScheduler()
         val mainDispatcher = StandardTestDispatcher(mainScheduler)
@@ -208,16 +180,21 @@ class AppViewModelTest {
             val app = ApplicationProvider.getApplicationContext<Application>()
             val vm = AppViewModel(app)
             vm.ioDispatcher = ioDispatcher
+            vm.deviceFlowPollDelayMsOverride = 0L
             val catalogHang = CompletableDeferred<Unit>()
-            vm.redeemPairingOverride = { _, _ -> "token-de-prueba" }
+            vm.startDeviceFlowOverride = {
+                DeviceFlowStartResponse("K7M9-P4X2", "secret-2", "2026-12-29T01:10:00Z", 600, 5)
+            }
+            vm.pollDeviceFlowOverride = { _, _ ->
+                DeviceFlowPollOutcome.Approved("token-de-prueba", "TV Test")
+            }
             vm.pairingCatalogCheckOverride = { _, _ -> catalogHang.await() }
-            vm.setConnectionAuthMode(ConnectionAuthMode.Pairing)
             vm.updateGatewayUrl("http://127.0.0.1:8080")
-            vm.updatePairingCode("123456")
-            vm.redeemPairingAndSave()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
+            vm.startDeviceFlow()
+            repeat(6) {
+                mainScheduler.advanceUntilIdle()
+                ioScheduler.advanceUntilIdle()
+            }
 
             val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
             assertEquals(
@@ -239,65 +216,6 @@ class AppViewModelTest {
                 vm.connection.value.busy,
             )
             catalogHang.complete(Unit)
-        } finally {
-            Dispatchers.resetMain()
-            Dispatchers.setMain(UnconfinedTestDispatcher())
-        }
-    }
-
-    @Test
-    fun redeemPairingAndSave_conservaUrlValidadaAunqueElInputCambieDuranteCatalogo() {
-        val mainScheduler = TestCoroutineScheduler()
-        val ioScheduler = TestCoroutineScheduler()
-        val mainDispatcher = StandardTestDispatcher(mainScheduler)
-        val ioDispatcher = StandardTestDispatcher(ioScheduler)
-        Dispatchers.setMain(mainDispatcher)
-        try {
-            val app = ApplicationProvider.getApplicationContext<Application>()
-            val vm = AppViewModel(app)
-            vm.ioDispatcher = ioDispatcher
-            val catalogHang = CompletableDeferred<Unit>()
-            val catalogUrls = mutableListOf<String>()
-            vm.redeemPairingOverride = { _, _ -> "token-de-prueba" }
-            vm.pairingCatalogCheckOverride = { gatewayUrl, _ ->
-                catalogUrls += gatewayUrl
-                catalogHang.await()
-            }
-            vm.setConnectionAuthMode(ConnectionAuthMode.Pairing)
-            vm.updateGatewayUrl("http://127.0.0.1:8080")
-            vm.updatePairingCode("123456")
-            vm.redeemPairingAndSave()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
-
-            val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
-            assertEquals("token-de-prueba", stored.getString("bearer_token", ""))
-            assertEquals("http://127.0.0.1:8080", stored.getString("gateway_url", ""))
-            assertTrue(vm.connection.value.busy)
-            assertEquals(listOf("http://127.0.0.1:8080"), catalogUrls)
-
-            vm.updateGatewayUrl("http://192.168.1.50:9090")
-            assertEquals("http://192.168.1.50:9090", vm.connection.value.gatewayUrl)
-
-            catalogHang.complete(Unit)
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
-            ioScheduler.advanceUntilIdle()
-            mainScheduler.advanceUntilIdle()
-
-            assertEquals("http://127.0.0.1:8080", stored.getString("gateway_url", ""))
-            assertEquals("token-de-prueba", stored.getString("bearer_token", ""))
-            assertEquals("http://127.0.0.1:8080", vm.connection.value.gatewayUrl)
-            assertEquals("token-de-prueba", vm.connection.value.token)
-            assertFalse(
-                "busy=${vm.connection.value.busy} status=${vm.connection.value.status}",
-                vm.connection.value.busy,
-            )
-            assertEquals(AppScreen.Home, vm.screen.value)
         } finally {
             Dispatchers.resetMain()
             Dispatchers.setMain(UnconfinedTestDispatcher())

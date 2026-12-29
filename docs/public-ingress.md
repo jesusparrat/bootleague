@@ -24,13 +24,15 @@ Both listeners (`admin` and `public`) run inside the **same Node.js process** an
 ### Private / admin listener (`HOST`, `PORT`)
 
 - Default `127.0.0.1:8080` (`compose.yaml` binds `0.0.0.0:8080` inside Docker and publishes only `127.0.0.1:8080:8080` on the host for `tailscale serve`).
-- Keeps full administrative API, `BOOTLEAGUE_TOKEN`, device management, catalog mutations, M3U sources, `/health`, `/health/ready`, legacy pairing and configured CORS origins.
+- Keeps full administrative API, `BOOTLEAGUE_TOKEN`, device management, catalog mutations, M3U sources, `/health`, `/health/ready`, `GET /v1/capabilities` (`manualLogin: true`, `legacyPairing: false`) and configured CORS origins.
+- **Retired 6-digit legacy pairing:** `POST /v1/pairing` and `POST /v1/pairing/redeem` return `410 Gone` (`legacy_pairing_retired`) on the private listener and `404` on the public listener. Existing legacy devices with `account_id = NULL` already stored in `auth.db` continue working on the **private listener** until manually revoked, are always rejected (`401`) on the **public listener**, and are **never** automatically migrated to an account.
 
 ### Public listener (`PUBLIC_HOST`, `PUBLIC_PORT`)
 
 - Disabled unless `PUBLIC_PORT` is set to an integer in `1..65535` strictly different from `PORT`.
 - Uses a strict **positive allowlist** of `(method, path)`:
   - `GET /health/live` (returns `200 {"status":"live"}` without probing AceStream).
+  - `GET /v1/capabilities` (unauthenticated, `Cache-Control: no-store`, no secrets: returns `{ ingress: "public", inviteRedeem: true, deviceFlow: true, manualLogin: false, legacyPairing: false }`).
   - Unauthenticated onboarding/session routes (strictly rate-limited fail-closed): `POST /v1/invites/redeem`, `POST /v1/device-flow/start`, `POST /v1/device-flow/poll`, `POST /v1/auth/logout`.
   - Authenticated account-bound `lector` routes: `GET /v1/me`, `GET /v1/stats`, `GET /v1/catalog`, `GET /v1/events`, `GET /v1/logo`, `POST /v1/device-flow/approve`, `POST /v1/sessions`, `GET /v1/sessions/:id/stat`, `DELETE /v1/sessions/:id/viewers/:playbackId`, `POST /v1/sources/:id/health`, `GET /v1/hls/:id/index.m3u8`, `GET /v1/hls/:id/media`, `DELETE /v1/hls/auth`.
   - Static PWA assets via `GET` when `WEB_ROOT` is configured (never `/v1`, `/v1/*`, `/health`, `/health/*`).

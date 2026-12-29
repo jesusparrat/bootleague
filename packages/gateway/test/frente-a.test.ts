@@ -17,7 +17,7 @@ import { loadConfig } from "../src/config.ts";
 import type { Engine } from "../src/engine.ts";
 import { HttpError } from "../src/errors.ts";
 import { createApp } from "../src/server.ts";
-import { ace, headers, openSession, startStack, TOKEN } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, openSession, startStack, TOKEN } from "./stack.ts";
 
 const MISSING_UUID = "11111111-1111-4111-8111-111111111111";
 
@@ -701,17 +701,5 @@ describe("API de Agenda /v1/events", () => {
 });
 
 async function redeemReader(base: string): Promise<string> {
-  const issuedRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: headers(),
-  });
-  assert.equal(issuedRes.status, 201);
-  const issued = await issuedRes.json() as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code: issued.code, name: "Lector" }),
-  });
-  assert.equal(redeemRes.status, 201);
-  return ((await redeemRes.json()) as { token: string }).token;
+  return (await createLectorDeviceViaDeviceFlow(base, "Lector")).token;
 }

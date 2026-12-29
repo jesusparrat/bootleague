@@ -13,7 +13,7 @@ async function openGate(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
-  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await expect(page.locator("#gate-manual-details")).toBeVisible();
 }
 
 async function loginManual(page: Page) {
@@ -56,44 +56,35 @@ test.describe("Ola 9.1 regresiones PWA", () => {
     await clearCatalog(page).catch(() => undefined);
   });
 
-  test("sanitiza '123 456' al escribir o pegar y evita doble envío al canjear código", async ({ page }) => {
+  test("evita doble envío al canjear una invitación #invite", async ({ page }) => {
     let redeemCalls = 0;
-    let lastCode = "";
     let releaseRedeem!: () => void;
     const redeemGate = new Promise<void>((resolve) => {
       releaseRedeem = resolve;
     });
 
-    await page.route("**/v1/pairing/redeem", async (route) => {
+    await page.route("**/v1/invites/redeem", async (route) => {
       redeemCalls += 1;
-      const body = route.request().postDataJSON() as { code?: string };
-      lastCode = body?.code ?? "";
       await redeemGate;
       await route.fulfill({
-        status: 200,
+        status: 401,
         contentType: "application/json",
-        body: JSON.stringify({ token: TOKEN }),
+        body: JSON.stringify({ error: "La invitación no es válida.", code: "invite_invalid_or_expired" }),
       });
     });
 
-    await openGate(page);
-    const form = page.locator("#pair-redeem-form");
-    const codeInput = form.locator('input[name="code"]');
-    await codeInput.fill("123 456");
-    await expect(codeInput).toHaveValue("123456");
-
-    const submitBtn = form.locator('button[type="submit"]');
+    await page.goto("/#invite=tok-double-submit-test");
+    await expect(page.locator("#invite-panel")).toBeVisible();
+    const submitBtn = page.locator("#invite-redeem-submit");
     await submitBtn.click();
     await expect(submitBtn).toBeDisabled();
-    await expect(submitBtn).toHaveText("Canjeando...");
-    // Intento de doble clic mientras la petición sigue en curso: no debe enviar otra petición.
+    await expect(submitBtn).toHaveText("Activando...");
     await submitBtn.click({ force: true });
     await page.waitForTimeout(100);
     expect(redeemCalls).toBe(1);
-    expect(lastCode).toBe("123456");
 
     releaseRedeem();
-    await expect(page.locator("#app")).toBeVisible();
+    await expect(page.locator("#invite-redeem-error")).toContainText("no es válida");
     expect(redeemCalls).toBe(1);
   });
 

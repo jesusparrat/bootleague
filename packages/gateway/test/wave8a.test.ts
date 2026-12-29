@@ -6,7 +6,7 @@ import { createPairingManager } from "../src/pairing.ts";
 import { filterEvents } from "../src/payloads.ts";
 import { pairingClientKey } from "../src/server.ts";
 import type { AgendaEvent } from "@bootleague/domain";
-import { ace, headers, startStack } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, startStack } from "./stack.ts";
 
 function makeEvent(id: string, startsAt: string): AgendaEvent {
   return {
@@ -26,20 +26,7 @@ function makeEvent(id: string, startsAt: string): AgendaEvent {
 }
 
 async function pairLector(base: string, name: string): Promise<string> {
-  const issuedRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: headers(),
-  });
-  assert.equal(issuedRes.status, 201);
-  const { code } = (await issuedRes.json()) as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, name }),
-  });
-  assert.equal(redeemRes.status, 201);
-  const { token } = (await redeemRes.json()) as { token: string };
-  return token;
+  return (await createLectorDeviceViaDeviceFlow(base, name)).token;
 }
 
 describe("Ola 8A gateway (endurecimiento Astra)", () => {
@@ -239,51 +226,6 @@ describe("Ola 8A gateway (endurecimiento Astra)", () => {
     assert.equal(pairingClientKey(fakeReq("::ffff:127.0.0.1", "carol@example.com")), "ts:carol@example.com");
     assert.equal(pairingClientKey(fakeReq("127.0.0.1")), "127.0.0.1");
     assert.equal(pairingClientKey(fakeReq("203.0.113.10", "spoofed@example.com")), "203.0.113.10");
-
-    // Integración HTTP sobre loopback: 10 fallos de alice no bloquean el canje válido de bob.
-    const stack = await startStack();
-    try {
-      const issuedRes = await fetch(`${stack.base}/v1/pairing`, {
-        method: "POST",
-        headers: headers(),
-      });
-      assert.equal(issuedRes.status, 201);
-      const { code } = (await issuedRes.json()) as { code: string };
-
-      for (let i = 0; i < 10; i += 1) {
-        const failRes = await fetch(`${stack.base}/v1/pairing/redeem`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            "tailscale-user-login": "alice@example.com",
-          },
-          body: JSON.stringify({ code: String(900_000 + i), name: "Alice" }),
-        });
-        assert.equal(failRes.status, 401);
-      }
-
-      const aliceBlocked = await fetch(`${stack.base}/v1/pairing/redeem`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "tailscale-user-login": "alice@example.com",
-        },
-        body: JSON.stringify({ code, name: "Alice" }),
-      });
-      assert.equal(aliceBlocked.status, 429);
-
-      const bobAllowed = await fetch(`${stack.base}/v1/pairing/redeem`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "tailscale-user-login": "bob@example.com",
-        },
-        body: JSON.stringify({ code, name: "Bob" }),
-      });
-      assert.equal(bobAllowed.status, 201);
-    } finally {
-      await stack.close();
-    }
   });
 
   it("filterEvents incluye eventos de día completo YYYY-MM-DD (timeKnown: false) en Europe/Madrid y fechas DST", () => {

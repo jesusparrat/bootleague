@@ -1133,38 +1133,63 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal(pubHlsMediaRes.status, 401);
       assert.match(pubHlsMediaRes.headers.get("set-cookie") ?? "", /bootleague_hls=.*Max-Age=0.*Secure/i);
 
-      // 2. Dispositivo creado por pairing legacy (/v1/pairing + /v1/pairing/redeem) tampoco entra en el listener público
-      const issuePair = await fetch(`${stack.adminBase}/v1/pairing`, {
+      // 2. Pairing legacy de 6 dígitos está retirado (410 en privado, 404 en público)
+      const issuePairAdmin = await fetch(`${stack.adminBase}/v1/pairing`, {
         method: "POST",
         headers: { authorization: `Bearer ${TOKEN}` },
       });
-      assert.equal(issuePair.status, 201);
-      const { code } = await issuePair.json() as { code: string };
-      const redeemPair = await fetch(`${stack.adminBase}/v1/pairing/redeem`, {
+      assert.equal(issuePairAdmin.status, 410);
+      assert.equal((await issuePairAdmin.json() as { code: string }).code, "legacy_pairing_retired");
+
+      const redeemPairAdmin = await fetch(`${stack.adminBase}/v1/pairing/redeem`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, name: "Legacy Pairing" }),
+        body: JSON.stringify({ code: "123456", name: "Legacy Pairing" }),
       });
-      assert.equal(redeemPair.status, 201);
-      const paired = await redeemPair.json() as { token: string };
+      assert.equal(redeemPairAdmin.status, 410);
+      assert.equal((await redeemPairAdmin.json() as { code: string }).code, "legacy_pairing_retired");
 
-      // Funciona en privado, pero rechazado en público
-      assert.equal(
-        (await fetch(`${stack.adminBase}/v1/me`, { headers: { authorization: `Bearer ${paired.token}` } })).status,
-        200,
-      );
-      assert.equal(
-        (await fetch(`${stack.publicBase}/v1/me`, { headers: { authorization: `Bearer ${paired.token}` } })).status,
-        401,
-      );
-      assert.equal(
-        (await fetch(`${stack.publicBase}/v1/sessions`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${paired.token}`, "content-type": "application/json" },
-          body: JSON.stringify({ aceId }),
-        })).status,
-        401,
-      );
+      const issuePairPub = await fetch(`${stack.publicBase}/v1/pairing`, { method: "POST" });
+      assert.equal(issuePairPub.status, 404);
+      const redeemPairPub = await fetch(`${stack.publicBase}/v1/pairing/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: "123456" }),
+      });
+      assert.equal(redeemPairPub.status, 404);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("expone GET /v1/capabilities sin secretos ni caché diferenciando listener público y privado", async () => {
+    const stack = await startDualStack();
+    try {
+      const pubRes = await fetch(`${stack.publicBase}/v1/capabilities`);
+      assert.equal(pubRes.status, 200);
+      assert.equal(pubRes.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await pubRes.json(), {
+        ingress: "public",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: false,
+        legacyPairing: false,
+      });
+
+      const adminRes = await fetch(`${stack.adminBase}/v1/capabilities`);
+      assert.equal(adminRes.status, 200);
+      assert.equal(adminRes.headers.get("cache-control"), "no-store");
+      assert.deepEqual(await adminRes.json(), {
+        ingress: "admin",
+        inviteRedeem: true,
+        deviceFlow: true,
+        manualLogin: true,
+        legacyPairing: false,
+      });
+
+      // En público HEAD y OPTIONS siguen rechazados con 404
+      assert.equal((await rawHttpRequest(stack.publicPort, "HEAD", "/v1/capabilities")).status, 404);
+      assert.equal((await rawHttpRequest(stack.publicPort, "OPTIONS", "/v1/capabilities")).status, 404);
     } finally {
       await stack.close();
     }

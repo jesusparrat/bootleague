@@ -14,7 +14,7 @@ async function openGate(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
-  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await expect(page.locator("#gate-manual-details")).toBeVisible();
 }
 
 async function login(page: Page) {

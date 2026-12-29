@@ -47,7 +47,6 @@ enum class AppScreen {
 
 enum class ConnectionAuthMode {
     DeviceFlow,
-    Pairing,
     Token,
 }
 
@@ -62,7 +61,6 @@ data class DeviceFlowUi(
 data class ConnectionUi(
     val gatewayUrl: String = "",
     val token: String = "",
-    val pairingCode: String = "",
     val authMode: ConnectionAuthMode = ConnectionAuthMode.DeviceFlow,
     val deviceFlow: DeviceFlowUi = DeviceFlowUi(),
     val status: String? = null,
@@ -182,12 +180,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     /**
-     * Sustituye el canje HTTP en tests JVM.
-     */
-    @VisibleForTesting
-    internal var redeemPairingOverride: (suspend (gatewayUrl: String, pairingCode: String) -> String)? = null
-
-    /**
      * Sustituye la comprobación de catálogo posterior al canje en tests JVM.
      */
     @VisibleForTesting
@@ -241,7 +233,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ConnectionUi(
             gatewayUrl = "",
             token = "",
-            pairingCode = "",
             authMode = ConnectionAuthMode.DeviceFlow,
             deviceFlow = DeviceFlowUi(),
             status = null,
@@ -265,11 +256,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateToken(value: String) {
         _connection.value = _connection.value.copy(token = value, status = null)
-    }
-
-    fun updatePairingCode(value: String) {
-        val digits = value.filter { it.isDigit() }.take(6)
-        _connection.value = _connection.value.copy(pairingCode = digits, status = null)
     }
 
     fun setConnectionAuthMode(mode: ConnectionAuthMode) {
@@ -401,7 +387,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 _connection.value = currentUi.copy(
                                     gatewayUrl = saved.gatewayUrl,
                                     token = saved.token,
-                                    pairingCode = "",
                                     authMode = ConnectionAuthMode.Token,
                                     deviceFlow = DeviceFlowUi(),
                                     busy = false,
@@ -413,7 +398,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 currentUi.copy(
                                     gatewayUrl = saved.gatewayUrl,
                                     token = saved.token,
-                                    pairingCode = "",
                                     authMode = ConnectionAuthMode.Token,
                                     deviceFlow = DeviceFlowUi(),
                                 ),
@@ -475,27 +459,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return error?.message ?: "No se ha podido conectar."
     }
 
-    private fun pairingFailureMessage(error: Throwable?): String {
-        if (error is GatewayException) {
-            return when (error.statusCode) {
-                401 -> "El código ha caducado o la sesión de emparejamiento no es válida."
-                429 -> "Demasiados intentos. Espera un momento antes de volver a probar."
-                400 -> pairingCodeErrorDetail(error.message)
-                else -> error.message ?: "No se ha podido canjear el código."
-            }
-        }
-        return error?.message ?: "No se ha podido canjear el código."
-    }
-
-    private fun pairingCodeErrorDetail(apiError: String?): String {
-        return when (apiError) {
-            "invalid_code" -> "Código incorrecto. Comprueba los 6 dígitos."
-            "pairing_invalid_or_expired" -> "El código ha caducado o la sesión de emparejamiento no es válida."
-            "too_many_attempts" -> "Demasiados intentos. Espera un momento antes de volver a probar."
-            else -> apiError ?: "Código incorrecto."
-        }
-    }
-
     fun testConnection() {
         val ui = _connection.value
         if (ui.authMode != ConnectionAuthMode.Token) return
@@ -522,72 +485,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun redeemPairingAndSave() {
-        val ui = _connection.value
-        viewModelScope.launch {
-            _connection.value = ui.copy(busy = true, status = null)
-            try {
-                val redeem = withContext(ioDispatcher) {
-                    runSuspendCatchingSuspend { redeemTokenForPairing(ui) }
-                }
-                val tokenResult = redeem.fold(
-                    onSuccess = { token -> Result.success(token) },
-                    onFailure = { error -> Result.failure(error) },
-                )
-                if (tokenResult.isFailure) {
-                    _connection.value = ui.copy(
-                        busy = false,
-                        status = pairingFailureMessage(tokenResult.exceptionOrNull()),
-                    )
-                    return@launch
-                }
-                val token = tokenResult.getOrThrow()
-                val saved = persistPairedConnection(ui, token) ?: return@launch
-                val verify = withContext(ioDispatcher) {
-                    runSuspendCatchingSuspend {
-                        checkCatalogAfterPairing(saved.gatewayUrl, saved.token)
-                    }
-                }
-                if (verify.isFailure) {
-                    _connection.value = ui.copy(
-                        gatewayUrl = saved.gatewayUrl,
-                        token = saved.token,
-                        pairingCode = "",
-                        authMode = ConnectionAuthMode.Token,
-                        busy = false,
-                        status = pairingCatalogCheckFailureMessage(verify.exceptionOrNull()),
-                    )
-                    return@launch
-                }
-                applySavedConnection(
-                    ui.copy(
-                        gatewayUrl = saved.gatewayUrl,
-                        token = saved.token,
-                        pairingCode = "",
-                        authMode = ConnectionAuthMode.Token,
-                    ),
-                    saved.token,
-                )
-            } finally {
-                clearBusyIfStillSet()
-            }
-        }
-    }
-
     private fun clearBusyIfStillSet() {
         if (_connection.value.busy) {
             _connection.value = _connection.value.copy(busy = false)
         }
-    }
-
-    private suspend fun redeemTokenForPairing(ui: ConnectionUi): String {
-        val override = redeemPairingOverride
-        if (override != null) {
-            return override(ui.gatewayUrl, ui.pairingCode)
-        }
-        val normalized = GatewayUrl.normalize(ui.gatewayUrl)
-        val pairingClient = GatewayClient(normalized, "", sharedHttpClient)
-        return pairingClient.redeemPairingCode(ui.pairingCode)
     }
 
     private suspend fun checkCatalogAfterPairing(gatewayUrl: String, token: String) {
@@ -620,7 +521,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
-            pairingCode = "",
             authMode = ConnectionAuthMode.Token,
             busy = true,
             status = null,
@@ -650,7 +550,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
             token = saved.token,
-            pairingCode = "",
             busy = false,
             status = "Guardado en este dispositivo.",
         )

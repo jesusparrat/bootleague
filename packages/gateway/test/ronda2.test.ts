@@ -93,7 +93,7 @@ describe("emparejamiento de 6 dígitos", () => {
     });
   });
 
-  it("HTTP: POST /v1/pairing exige Bearer y no loguea el token; POST /v1/pairing/redeem canjea sin Bearer", async () => {
+  it("HTTP: POST /v1/pairing exige Bearer, devuelve 410 retirado sin loguear el token y /v1/pairing/redeem devuelve 410", async () => {
     const stack = await startStack();
     const logs: string[] = [];
     const originalLog = console.log;
@@ -116,36 +116,16 @@ describe("emparejamiento de 6 dígitos", () => {
         method: "POST",
         headers: headers(),
       });
-      assert.equal(issuedRes.status, 201);
-      const issued = await issuedRes.json() as { code: string; expiresAt: string };
-      assert.match(issued.code, /^\d{6}$/);
-      assert.ok(!Number.isNaN(Date.parse(issued.expiresAt)));
+      assert.equal(issuedRes.status, 410);
+      assert.equal((await issuedRes.json() as { code: string }).code, "legacy_pairing_retired");
 
-      const badFormat = await fetch(`${stack.base}/v1/pairing/redeem`, {
+      const redeemRes = await fetch(`${stack.base}/v1/pairing/redeem`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: "12" }),
+        body: JSON.stringify({ code: "123456" }),
       });
-      assert.equal(badFormat.status, 400);
-      assert.deepEqual(await badFormat.json(), { error: "invalid_code" });
-
-      const redeemOk = await fetch(`${stack.base}/v1/pairing/redeem`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: issued.code }),
-      });
-      assert.equal(redeemOk.status, 201);
-      const redeemed = await redeemOk.json() as { token: string };
-      assert.match(redeemed.token, /^[A-Za-z0-9_-]{43}$/);
-      assert.notEqual(redeemed.token, TOKEN);
-
-      const redeemAgain = await fetch(`${stack.base}/v1/pairing/redeem`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code: issued.code }),
-      });
-      assert.equal(redeemAgain.status, 401);
-      assert.deepEqual(await redeemAgain.json(), { error: "pairing_invalid_or_expired" });
+      assert.equal(redeemRes.status, 410);
+      assert.equal((await redeemRes.json() as { code: string }).code, "legacy_pairing_retired");
 
       assert.equal(logs.some((line) => line.includes(TOKEN)), false);
     } finally {

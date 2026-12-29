@@ -12,7 +12,7 @@ import { loadConfig } from "../src/config.ts";
 import { canonicalPairingHost, pairingOriginAllowed } from "../src/cors.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
 import { createSessions } from "../src/sessions.ts";
-import { ace, headers, startStack } from "./stack.ts";
+import { ace, startStack } from "./stack.ts";
 
 const TOKEN_ENV = { BOOTLEAGUE_TOKEN: "x" };
 
@@ -140,34 +140,34 @@ describe("Host y Origin IPv6 en pairing", () => {
     assert.equal(pairingOriginAllowed(fakeReq("[::1]", "https://[::1]:443"), []), true);
   });
 
-  it("POST /v1/pairing/redeem con IPv6: mismo puerto ok, puerto distinto 403, :80 y :443 equivalentes", async () => {
+  it("POST /v1/pairing/redeem devuelve 410 retirado en el listener privado", async () => {
     const stack = await startStack();
     try {
       const listenPort = Number(new URL(stack.base).port);
-
-      const same = await redeemWithHost(stack.base, listenPort, {
-        host: "[::1]:8080",
-        origin: "http://[::1]:8080",
+      const res = await new Promise<{ status: number }>((resolve, reject) => {
+        const body = JSON.stringify({ code: "123456" });
+        const req = httpRequest(
+          {
+            hostname: "127.0.0.1",
+            port: listenPort,
+            path: "/v1/pairing/redeem",
+            method: "POST",
+            headers: {
+              host: "[::1]:8080",
+              origin: "http://[::1]:8080",
+              "content-type": "application/json",
+              "content-length": Buffer.byteLength(body),
+            },
+          },
+          (resp) => {
+            resp.resume();
+            resp.on("end", () => resolve({ status: resp.statusCode ?? 0 }));
+          },
+        );
+        req.on("error", reject);
+        req.end(body);
       });
-      assert.equal(same.status, 201);
-
-      const otherPort = await redeemWithHost(stack.base, listenPort, {
-        host: "[::1]:8080",
-        origin: "http://[::1]:9090",
-      });
-      assert.equal(otherPort.status, 403);
-
-      const defaultHttp = await redeemWithHost(stack.base, listenPort, {
-        host: "[::1]:80",
-        origin: "http://[::1]",
-      });
-      assert.equal(defaultHttp.status, 201);
-
-      const defaultHttps = await redeemWithHost(stack.base, listenPort, {
-        host: "[::1]:443",
-        origin: "https://[::1]",
-      });
-      assert.equal(defaultHttps.status, 201);
+      assert.equal(res.status, 410);
     } finally {
       await stack.close();
     }
@@ -186,37 +186,4 @@ function makeHandle(aceId: string): PlaybackHandle {
     commandPath: `/ace/cmd/${aceId}/tok`,
     statPath: `/ace/stat/${aceId}/tok`,
   };
-}
-
-async function redeemWithHost(
-  base: string,
-  listenPort: number,
-  opts: { host: string; origin: string },
-): Promise<{ status: number }> {
-  const issuedRes = await fetch(`${base}/v1/pairing`, { method: "POST", headers: headers() });
-  assert.equal(issuedRes.status, 201);
-  const issued = await issuedRes.json() as { code: string };
-  const body = JSON.stringify({ code: issued.code });
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        hostname: "127.0.0.1",
-        port: listenPort,
-        path: "/v1/pairing/redeem",
-        method: "POST",
-        headers: {
-          host: opts.host,
-          origin: opts.origin,
-          "content-type": "application/json",
-          "content-length": Buffer.byteLength(body),
-        },
-      },
-      (res) => {
-        res.resume();
-        res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
-      },
-    );
-    req.on("error", reject);
-    req.end(body);
-  });
 }

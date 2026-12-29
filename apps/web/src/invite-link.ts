@@ -1,4 +1,7 @@
-import type { HistoryLike } from "./pairing-link.ts";
+export type HistoryLike = {
+  state: unknown;
+  replaceState(data: unknown, unused: string, url?: string | URL | null): void;
+};
 
 export const INVITE_HASH_KEY = "invite";
 

@@ -97,3 +97,54 @@ export async function stats(base: string) {
 export function engineLeaked(snapshot: MockSnapshot, body: string): boolean {
   return body.includes(":6878") || body.includes("acestream");
 }
+
+/**
+ * Crea un dispositivo lector ligado a una cuenta familiar activa usando Device Flow
+ * (sustituye al emparejamiento legacy de 6 dígitos retirado en PR 1).
+ */
+export async function createLectorDeviceViaDeviceFlow(
+  base: string,
+  name = "Lector Test",
+  adminToken = TOKEN,
+): Promise<{ token: string; deviceId: string; accountId: string }> {
+  const auth = { authorization: `Bearer ${adminToken}`, "content-type": "application/json" };
+  const accRes = await fetch(`${base}/v1/accounts`, {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ name: `Cuenta ${name}` }),
+  });
+  if (accRes.status !== 201) {
+    throw new Error(`No se pudo crear cuenta de test (${accRes.status})`);
+  }
+  const { account } = (await accRes.json()) as { account: { id: string } };
+
+  const startRes = await fetch(`${base}/v1/device-flow/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ deviceName: name }),
+  });
+  if (startRes.status !== 201) {
+    throw new Error(`No se pudo iniciar device-flow (${startRes.status})`);
+  }
+  const started = (await startRes.json()) as { userCode: string; pollSecret: string };
+
+  const approveRes = await fetch(`${base}/v1/device-flow/approve`, {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ code: started.userCode, accountId: account.id, deviceName: name }),
+  });
+  if (approveRes.status !== 200) {
+    throw new Error(`No se pudo aprobar device-flow (${approveRes.status})`);
+  }
+
+  const pollRes = await fetch(`${base}/v1/device-flow/poll`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pollSecret: started.pollSecret }),
+  });
+  if (pollRes.status !== 200) {
+    throw new Error(`No se pudo recoger token device-flow (${pollRes.status})`);
+  }
+  const polled = (await pollRes.json()) as { status: string; token: string; deviceId: string; accountId: string };
+  return { token: polled.token, deviceId: polled.deviceId, accountId: polled.accountId };
+}

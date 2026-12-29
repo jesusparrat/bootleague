@@ -163,7 +163,6 @@ function makeApi(statFn: () => Promise<{ available: boolean; stat: SessionTeleme
     addEvent: async () => { throw new Error("unused"); },
     removeEvent: async () => ({ catalog: emptyCatalog() }),
     importEvents: async () => { throw new Error("unused"); },
-    createPairingCode: async () => ({ code: "123456", expiresAt: new Date().toISOString() }),
     clearHlsAuth: async () => undefined,
   };
 }
