@@ -128,7 +128,7 @@ class Wave9UiBehaviorTest {
         assertEquals(AppScreen.Settings, vm.screen.value)
         assertEquals("", vm.connection.value.gatewayUrl)
         assertEquals("", vm.connection.value.token)
-        assertEquals(ConnectionAuthMode.Pairing, vm.connection.value.authMode)
+        assertEquals(ConnectionAuthMode.DeviceFlow, vm.connection.value.authMode)
         assertNull(vm.clientOrNull())
 
         // El tema guardado se conserva intacto

@@ -330,3 +330,48 @@ export type RedeemInviteResponse = {
   role: "lector";
 };
 
+export type DeviceFlowStartRequest = {
+  deviceName?: string;
+};
+
+export type DeviceFlowStartResponse = {
+  userCode: string;
+  pollSecret: string;
+  expiresAt: string;
+  expiresInSec: number;
+  intervalSec: number;
+};
+
+export type DeviceFlowApproveRequest = {
+  code: string;
+  deviceName?: string;
+};
+
+export type DeviceFlowApproveResponse = {
+  ok: true;
+  deviceId: string;
+  deviceName: string;
+  role: "lector";
+  accountId: string | null;
+};
+
+export type DeviceFlowPollRequest = {
+  pollSecret: string;
+};
+
+export type DeviceFlowPollResponse =
+  | {
+    status: "pending";
+    expiresAt: string;
+    intervalSec: number;
+  }
+  | {
+    status: "approved";
+    token: string;
+    deviceId: string;
+    deviceName: string;
+    role: "lector";
+    accountId: string | null;
+  };
+
+

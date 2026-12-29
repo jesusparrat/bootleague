@@ -9,12 +9,14 @@ import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.ChannelOrdering
+import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.domain.EventMatching
 import es.bootleague.tv.domain.ServiceDayGroup
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.domain.SourceOrdering
 import es.bootleague.tv.connection.ConnectionInput
 import es.bootleague.tv.connection.ValidatedConnection
+import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.gateway.GatewayException
 import es.bootleague.tv.gateway.GatewayUrl
@@ -26,6 +28,8 @@ import es.bootleague.tv.ui.components.ChannelLogoCache
 import es.bootleague.tv.ui.theme.BootLeaguePalette
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,15 +46,25 @@ enum class AppScreen {
 }
 
 enum class ConnectionAuthMode {
+    DeviceFlow,
     Pairing,
     Token,
 }
+
+data class DeviceFlowUi(
+    val userCode: String? = null,
+    val expiresAt: String? = null,
+    val intervalSec: Int = 5,
+    val polling: Boolean = false,
+    val expired: Boolean = false,
+)
 
 data class ConnectionUi(
     val gatewayUrl: String = "",
     val token: String = "",
     val pairingCode: String = "",
-    val authMode: ConnectionAuthMode = ConnectionAuthMode.Pairing,
+    val authMode: ConnectionAuthMode = ConnectionAuthMode.DeviceFlow,
+    val deviceFlow: DeviceFlowUi = DeviceFlowUi(),
     val status: String? = null,
     val busy: Boolean = false,
 )
@@ -140,7 +154,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             authMode = if (prefs.isConfigured()) {
                 ConnectionAuthMode.Token
             } else {
-                ConnectionAuthMode.Pairing
+                ConnectionAuthMode.DeviceFlow
             },
         ),
     )
@@ -156,6 +170,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var client: GatewayClient? = null
     private var lastHomeReloadAtMs: Long = 0L
+    private var deviceFlowJob: Job? = null
 
     /**
      * Hook registrado por [MainActivity] para detener [es.bootleague.tv.playback.PlaybackViewModel]
@@ -177,6 +192,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @VisibleForTesting
     internal var pairingCatalogCheckOverride: (suspend (gatewayUrl: String, token: String) -> Unit)? = null
 
+    @VisibleForTesting
+    internal var startDeviceFlowOverride: (suspend (gatewayUrl: String) -> DeviceFlowStartResponse)? = null
+
+    @VisibleForTesting
+    internal var pollDeviceFlowOverride: (suspend (gatewayUrl: String, pollSecret: String) -> DeviceFlowPollOutcome)? = null
+
+    @VisibleForTesting
+    internal var deviceFlowPollDelayMsOverride: Long? = null
+
     init {
         if (prefs.isConfigured()) {
             reloadHome()
@@ -193,6 +217,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun backFromSettings() {
+        cancelDeviceFlow()
         if (prefs.isConfigured()) {
             _screen.value = AppScreen.Home
             if (_home.value.catalog == null && !_home.value.loading) {
@@ -204,6 +229,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun hasSavedConnection(): Boolean = prefs.isConfigured()
 
     fun unlinkDevice() {
+        cancelDeviceFlow()
         onConnectionInvalidated?.invoke()
         prefs.clear()
         client = null
@@ -215,7 +241,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             gatewayUrl = "",
             token = "",
             pairingCode = "",
-            authMode = ConnectionAuthMode.Pairing,
+            authMode = ConnectionAuthMode.DeviceFlow,
+            deviceFlow = DeviceFlowUi(),
             status = null,
             busy = false,
         )
@@ -223,6 +250,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateGatewayUrl(value: String) {
+        if (_connection.value.deviceFlow.polling) {
+            cancelDeviceFlow()
+        }
         _connection.value = _connection.value.copy(gatewayUrl = value, status = null)
     }
 
@@ -236,7 +266,164 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setConnectionAuthMode(mode: ConnectionAuthMode) {
+        if (mode != ConnectionAuthMode.DeviceFlow) {
+            cancelDeviceFlow()
+        }
         _connection.value = _connection.value.copy(authMode = mode, status = null)
+    }
+
+    fun cancelDeviceFlow() {
+        deviceFlowJob?.cancel()
+        deviceFlowJob = null
+        if (_connection.value.deviceFlow.polling || _connection.value.deviceFlow.userCode != null) {
+            _connection.value = _connection.value.copy(
+                deviceFlow = DeviceFlowUi(),
+                busy = false,
+            )
+        }
+    }
+
+    fun startDeviceFlow() {
+        val gatewayUrl = _connection.value.gatewayUrl.trim()
+        if (gatewayUrl.isEmpty()) {
+            _connection.value = _connection.value.copy(
+                status = "Escribe primero la dirección del servidor.",
+            )
+            return
+        }
+        deviceFlowJob?.cancel()
+        deviceFlowJob = viewModelScope.launch {
+            _connection.value = _connection.value.copy(
+                authMode = ConnectionAuthMode.DeviceFlow,
+                busy = true,
+                status = "Solicitando código de vinculación...",
+                deviceFlow = DeviceFlowUi(),
+            )
+            try {
+                val startResult = withContext(ioDispatcher) {
+                    runSuspendCatchingSuspend {
+                        val override = startDeviceFlowOverride
+                        if (override != null) {
+                            override(gatewayUrl)
+                        } else {
+                            val normalized = GatewayUrl.normalize(gatewayUrl)
+                            GatewayClient(normalized, "", sharedHttpClient).startDeviceFlow()
+                        }
+                    }
+                }
+                if (startResult.isFailure) {
+                    _connection.value = _connection.value.copy(
+                        busy = false,
+                        deviceFlow = DeviceFlowUi(),
+                        status = connectionFailureMessage(startResult.exceptionOrNull()),
+                    )
+                    return@launch
+                }
+
+                val started = startResult.getOrThrow()
+                var nextIntervalSec = started.intervalSec.coerceAtLeast(3)
+                _connection.value = _connection.value.copy(
+                    busy = false,
+                    status = "Introduce este código en BootLeague desde tu móvil (Ajustes > Vincular TV).",
+                    deviceFlow = DeviceFlowUi(
+                        userCode = started.userCode,
+                        expiresAt = started.expiresAt,
+                        intervalSec = nextIntervalSec,
+                        polling = true,
+                        expired = false,
+                    ),
+                )
+
+                while (true) {
+                    val waitMs = deviceFlowPollDelayMsOverride ?: (nextIntervalSec.toLong() * 1_000L)
+                    if (waitMs > 0L) delay(waitMs)
+
+                    val pollResult = withContext(ioDispatcher) {
+                        runSuspendCatchingSuspend {
+                            val override = pollDeviceFlowOverride
+                            if (override != null) {
+                                override(gatewayUrl, started.pollSecret)
+                            } else {
+                                val normalized = GatewayUrl.normalize(gatewayUrl)
+                                GatewayClient(normalized, "", sharedHttpClient).pollDeviceFlow(started.pollSecret)
+                            }
+                        }
+                    }
+                    if (pollResult.isFailure) {
+                        // Error transitorio de red: seguimos intentando sin descartar el código
+                        nextIntervalSec = (nextIntervalSec + 2).coerceAtMost(15)
+                        continue
+                    }
+
+                    when (val outcome = pollResult.getOrThrow()) {
+                        is DeviceFlowPollOutcome.Pending -> {
+                            nextIntervalSec = outcome.intervalSec.coerceAtLeast(3)
+                        }
+                        is DeviceFlowPollOutcome.SlowDown -> {
+                            nextIntervalSec = outcome.retryAfterSec.coerceAtLeast(nextIntervalSec + 2).coerceAtMost(20)
+                        }
+                        is DeviceFlowPollOutcome.Expired -> {
+                            _connection.value = _connection.value.copy(
+                                deviceFlow = _connection.value.deviceFlow.copy(polling = false, expired = true),
+                                status = outcome.message,
+                            )
+                            return@launch
+                        }
+                        is DeviceFlowPollOutcome.Failed -> {
+                            _connection.value = _connection.value.copy(
+                                deviceFlow = _connection.value.deviceFlow.copy(polling = false),
+                                status = outcome.message,
+                            )
+                            return@launch
+                        }
+                        is DeviceFlowPollOutcome.Approved -> {
+                            val currentUi = _connection.value
+                            val saved = persistPairedConnection(currentUi, outcome.token) ?: return@launch
+                            val verify = withContext(ioDispatcher) {
+                                runSuspendCatchingSuspend {
+                                    checkCatalogAfterPairing(saved.gatewayUrl, saved.token)
+                                }
+                            }
+                            if (verify.isFailure) {
+                                _connection.value = currentUi.copy(
+                                    gatewayUrl = saved.gatewayUrl,
+                                    token = saved.token,
+                                    pairingCode = "",
+                                    authMode = ConnectionAuthMode.Token,
+                                    deviceFlow = DeviceFlowUi(),
+                                    busy = false,
+                                    status = pairingCatalogCheckFailureMessage(verify.exceptionOrNull()),
+                                )
+                                return@launch
+                            }
+                            applySavedConnection(
+                                currentUi.copy(
+                                    gatewayUrl = saved.gatewayUrl,
+                                    token = saved.token,
+                                    pairingCode = "",
+                                    authMode = ConnectionAuthMode.Token,
+                                    deviceFlow = DeviceFlowUi(),
+                                ),
+                                saved.token,
+                            )
+                            return@launch
+                        }
+                    }
+                }
+            } finally {
+                clearBusyIfStillSet()
+                if (_connection.value.deviceFlow.polling) {
+                    _connection.value = _connection.value.copy(
+                        deviceFlow = _connection.value.deviceFlow.copy(polling = false),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        deviceFlowJob?.cancel()
+        super.onCleared()
     }
 
     fun saveConnection() {

@@ -401,6 +401,7 @@
           <div id="theme-swatches" class="theme-swatches" role="group" aria-label="Temas de color"></div>
           <div class="settings-actions">
             <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
+            <button type="button" id="link-tv-open" class="btn-outline" hidden>Vincular TV</button>
             <button type="button" id="pair-open" class="btn-outline" hidden>Vincular dispositivo</button>
             <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
             <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
@@ -409,6 +410,26 @@
 
         <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
         <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
+      </div>
+    </dialog>
+
+    <dialog id="link-tv-dialog" class="settings-dialog pair-dialog" aria-labelledby="link-tv-dialog-title">
+      <div class="settings-head">
+        <h2 id="link-tv-dialog-title">Vincular TV</h2>
+        <button type="button" id="link-tv-close" class="btn-outline">Cerrar</button>
+      </div>
+      <div class="settings-body">
+        <p class="session-note">Abre BootLeague en tu Android TV o Fire TV y escribe aquí el código de 8 caracteres que aparece en la pantalla.</p>
+        <form id="link-tv-form" class="gate">
+          <label>Código de la TV (8 caracteres)
+            <input id="link-tv-code" name="code" type="text" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="K7M9-P4X2" required />
+          </label>
+          <label>Nombre de la tele (opcional)
+            <input id="link-tv-name" name="deviceName" type="text" maxlength="80" autocomplete="off" placeholder="TV Salón" />
+          </label>
+          <button type="submit" id="link-tv-submit" class="btn-solid">Vincular TV</button>
+          <p id="link-tv-status" class="form-note" role="status" aria-live="polite"></p>
+        </form>
       </div>
     </dialog>
 

@@ -2,7 +2,18 @@ import type { Clock } from "./clock.ts";
 
 export type PublicRouteMatch =
   | { allowed: false }
-  | { allowed: true; kind: "health_live" | "invite_redeem" | "auth_logout" | "api" | "hls" | "static" };
+  | {
+    allowed: true;
+    kind:
+      | "health_live"
+      | "invite_redeem"
+      | "auth_logout"
+      | "device_flow_start"
+      | "device_flow_poll"
+      | "api"
+      | "hls"
+      | "static";
+  };
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -40,6 +51,7 @@ const PUBLIC_API_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
   { method: "GET", pattern: /^\/v1\/sessions\/[^/]+\/stat$/ },
   { method: "DELETE", pattern: /^\/v1\/sessions\/[^/]+\/viewers\/[^/]+$/ },
   { method: "POST", pattern: /^\/v1\/sources\/[^/]+\/health$/ },
+  { method: "POST", pattern: /^\/v1\/device-flow\/approve$/ },
   { method: "DELETE", pattern: /^\/v1\/hls\/auth$/ },
 ];
 
@@ -66,6 +78,12 @@ export function classifyPublicRoute(
   }
   if (method === "POST" && pathname === "/v1/auth/logout") {
     return { allowed: true, kind: "auth_logout" };
+  }
+  if (method === "POST" && pathname === "/v1/device-flow/start") {
+    return { allowed: true, kind: "device_flow_start" };
+  }
+  if (method === "POST" && pathname === "/v1/device-flow/poll") {
+    return { allowed: true, kind: "device_flow_poll" };
   }
   for (const route of PUBLIC_HLS_ROUTES) {
     if (method === route.method && route.pattern.test(pathname)) {

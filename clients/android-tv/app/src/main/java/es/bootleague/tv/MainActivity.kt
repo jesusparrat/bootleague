@@ -117,6 +117,8 @@ class MainActivity : ComponentActivity() {
                             onTest = viewModel::testConnection,
                             onSave = viewModel::saveConnection,
                             onRedeemPairingAndSave = viewModel::redeemPairingAndSave,
+                            onStartDeviceFlow = viewModel::startDeviceFlow,
+                            onCancelDeviceFlow = viewModel::cancelDeviceFlow,
                             onUnlink = viewModel::unlinkDevice,
                             onBack = if (isConfigured) viewModel::backFromSettings else null,
                             onCheckUpdate = updateViewModel::checkForUpdate,

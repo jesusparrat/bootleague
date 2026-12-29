@@ -32,6 +32,13 @@ export type Config = {
   inviteIpRateLimit: number;
   inviteTokenRateLimit: number;
   inviteRateWindowMs: number;
+  deviceFlowStartIpRateLimit: number;
+  deviceFlowApproveIpRateLimit: number;
+  deviceFlowApproveCodeRateLimit: number;
+  deviceFlowPollIpRateLimit: number;
+  deviceFlowPollSecretRateLimit: number;
+  deviceFlowRateWindowMs: number;
+  deviceFlowPollRateWindowMs: number;
   sessionCookieTtlSec: number;
   sessionOpenRateLimit: number;
   sessionOpenRateWindowMs: number;
@@ -100,6 +107,13 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     inviteIpRateLimit: positive(env.INVITE_IP_RATE_LIMIT, 5),
     inviteTokenRateLimit: positive(env.INVITE_TOKEN_RATE_LIMIT, 5),
     inviteRateWindowMs: positive(env.INVITE_RATE_WINDOW_MS, 900_000, MAX_TIMER_MS),
+    deviceFlowStartIpRateLimit: positive(env.DEVICE_FLOW_START_IP_RATE_LIMIT, 10),
+    deviceFlowApproveIpRateLimit: positive(env.DEVICE_FLOW_APPROVE_IP_RATE_LIMIT, 5),
+    deviceFlowApproveCodeRateLimit: positive(env.DEVICE_FLOW_APPROVE_CODE_RATE_LIMIT, 5),
+    deviceFlowPollIpRateLimit: positive(env.DEVICE_FLOW_POLL_IP_RATE_LIMIT, 60),
+    deviceFlowPollSecretRateLimit: positive(env.DEVICE_FLOW_POLL_SECRET_RATE_LIMIT, 25),
+    deviceFlowRateWindowMs: positive(env.DEVICE_FLOW_RATE_WINDOW_MS, 900_000, MAX_TIMER_MS),
+    deviceFlowPollRateWindowMs: positive(env.DEVICE_FLOW_POLL_RATE_WINDOW_MS, 60_000, MAX_TIMER_MS),
     sessionCookieTtlSec: positive(env.SESSION_COOKIE_TTL_SEC, 2_592_000, MAX_HLS_COOKIE_TTL_SEC),
     sessionOpenRateLimit: positive(env.SESSION_OPEN_RATE_LIMIT, 15),
     sessionOpenRateWindowMs: positive(env.SESSION_OPEN_RATE_WINDOW_MS, 60_000, MAX_TIMER_MS),

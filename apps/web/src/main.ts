@@ -24,7 +24,13 @@ import {
   resetPlaybackRound,
   stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
-import { createApi, redeemInviteToken, redeemPairingCode } from "./api.ts";
+import { ApiError, createApi, redeemInviteToken, redeemPairingCode } from "./api.ts";
+import {
+  formatTvCodeDisplay,
+  isCompleteTvCode,
+  sanitizeTvCodeInput,
+  tvApproveErrorMessage,
+} from "./device-flow.ts";
 import {
   detectInviteBrowserContext,
   inviteBrowserNotice,
@@ -312,7 +318,7 @@ dom.agendaAddFirst.addEventListener("click", () => {
 const dialogReturnFocus = new WeakMap<HTMLDialogElement, HTMLElement>();
 
 function syncModalScrollLock(): boolean {
-  const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.channelDialog.open;
+  const anyOpen = dom.settingsDialog.open || dom.pairDialog.open || dom.linkTvDialog.open || dom.channelDialog.open;
   document.documentElement.classList.toggle("modal-open", anyOpen);
   return anyOpen;
 }
@@ -352,7 +358,74 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
 
 bindModalBackdropAndFocus(dom.settingsDialog);
 bindModalBackdropAndFocus(dom.pairDialog);
+bindModalBackdropAndFocus(dom.linkTvDialog);
 bindModalBackdropAndFocus(dom.channelDialog);
+
+function openLinkTvDialog() {
+  if (!state.api) return;
+  dom.linkTvForm.reset();
+  dom.linkTvStatus.textContent = "";
+  if (!dom.linkTvDialog.open) {
+    captureDialogReturnFocus(dom.linkTvDialog);
+    dom.linkTvDialog.showModal();
+    syncModalScrollLock();
+    dom.linkTvCode.focus();
+  }
+}
+
+function closeLinkTvDialog() {
+  if (dom.linkTvDialog.open) dom.linkTvDialog.close();
+}
+
+dom.linkTvOpen.addEventListener("click", openLinkTvDialog);
+dom.linkTvClose.addEventListener("click", closeLinkTvDialog);
+
+dom.linkTvCode.addEventListener("input", () => {
+  const clean = sanitizeTvCodeInput(dom.linkTvCode.value);
+  const formatted = formatTvCodeDisplay(clean);
+  if (dom.linkTvCode.value !== formatted) {
+    dom.linkTvCode.value = formatted;
+  }
+});
+
+let approvingTv = false;
+
+dom.linkTvForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (approvingTv || !state.api) return;
+  const cleanCode = sanitizeTvCodeInput(dom.linkTvCode.value);
+  if (!isCompleteTvCode(cleanCode)) {
+    dom.linkTvStatus.textContent = tvApproveErrorMessage(400, "invalid_code");
+    return;
+  }
+  const deviceName = dom.linkTvName.value.trim() || undefined;
+  approvingTv = true;
+  dom.linkTvSubmit.disabled = true;
+  const originalLabel = dom.linkTvSubmit.textContent ?? "Vincular TV";
+  dom.linkTvSubmit.textContent = "Vinculando...";
+  dom.linkTvStatus.textContent = "";
+
+  void state.api.approveDeviceFlow(cleanCode, deviceName).then((res) => {
+    dom.linkTvForm.reset();
+    dom.linkTvStatus.textContent = `TV "${res.deviceName}" vinculada como lector. Ya puedes abrir los canales en la tele.`;
+    void devicesPanel?.refresh();
+    void accountsPanel?.refresh();
+  }).catch((error: unknown) => {
+    if (error instanceof ApiError) {
+      if (error.status === 401 && error.code !== "device_flow_invalid_or_expired") {
+        signOutWithMessage("Tu sesión ha caducado o ha sido revocada.");
+        return;
+      }
+      dom.linkTvStatus.textContent = tvApproveErrorMessage(error.status, error.code, error.message);
+    } else {
+      dom.linkTvStatus.textContent = "No se ha podido vincular la TV.";
+    }
+  }).finally(() => {
+    approvingTv = false;
+    dom.linkTvSubmit.disabled = false;
+    dom.linkTvSubmit.textContent = originalLabel;
+  });
+});
 
 dom.settingsOpen.addEventListener("click", openSettings);
 dom.overlaySettings.addEventListener("click", openSettings);
@@ -364,6 +437,7 @@ function signOutWithMessage(message?: string) {
   void fullscreen.exit();
   closeSettings();
   closePairDialog();
+  closeLinkTvDialog();
   channelEditor.close();
   agenda.setVisible(false);
   disposeLogoLoader();
@@ -775,7 +849,7 @@ dom.stopButton.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
-const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open;
+const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.pairDialog.open || dom.linkTvDialog.open;
 
 let unsubscribePlayerSnapshot: (() => void) | null = null;
 
@@ -1168,6 +1242,7 @@ async function enter(
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.linkTvOpen.hidden = true;
   dom.pairOpen.hidden = true;
   dom.signoutButton.hidden = true;
   dom.gateError.textContent = "";
@@ -1255,6 +1330,7 @@ async function enter(
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
+  dom.linkTvOpen.hidden = false;
   dom.signoutButton.hidden = false;
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");
@@ -1280,6 +1356,7 @@ function showGate() {
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.linkTvOpen.hidden = true;
   dom.pairOpen.hidden = true;
   dom.signoutButton.hidden = true;
   renderInvitePanel();
