@@ -1182,6 +1182,19 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 200, { devices: authStore.listDevices() });
       return true;
     }
+    const devicePurgeMatch = /^\/v1\/devices\/([^/]+)\/purge$/.exec(url.pathname);
+    if (req.method === "DELETE" && devicePurgeMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const result = authStore.purgeDevice(devicePurgeMatch[1]);
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error, code: result.code });
+        return true;
+      }
+      publicApiLimiter.deleteKey(devicePurgeMatch[1]);
+      publicHlsLimiter.deleteKey(devicePurgeMatch[1]);
+      sendJson(res, 200, { ok: true, purged: true });
+      return true;
+    }
     const deviceMatch = /^\/v1\/devices\/([^/]+)$/.exec(url.pathname);
     if (req.method === "PATCH" && deviceMatch?.[1]) {
       if (!requireAdmin(ctx, res)) return true;
@@ -1267,6 +1280,28 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         });
         return true;
       }
+    }
+    const accountPurgeMatch = /^\/v1\/accounts\/([^/]+)\/purge$/.exec(url.pathname);
+    if (req.method === "DELETE" && accountPurgeMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const accountId = accountPurgeMatch[1];
+      if (!isUuid(accountId)) throw new HttpError(400, "Identificador de cuenta no válido.");
+      const result = authStore.purgeAccount(accountId);
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error, code: result.code });
+        return true;
+      }
+      for (const deviceId of result.purgedDeviceIds) {
+        publicApiLimiter.deleteKey(deviceId);
+        publicHlsLimiter.deleteKey(deviceId);
+      }
+      sendJson(res, 200, {
+        ok: true,
+        purged: true,
+        purgedDevices: result.purgedDevices,
+        purgedInvites: result.purgedInvites,
+      });
+      return true;
     }
     const accountMatch = /^\/v1\/accounts\/([^/]+)$/.exec(url.pathname);
     if (req.method === "DELETE" && accountMatch?.[1]) {

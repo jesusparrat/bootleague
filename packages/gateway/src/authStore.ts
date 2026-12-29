@@ -104,6 +104,17 @@ export type RevokeAccountResult =
   | { ok: true; status: 200; revokedDeviceIds: string[] }
   | { ok: false; status: 404; error: string };
 
+export type PurgeDeviceResult =
+  | { ok: true; status: 200 }
+  | { ok: false; status: 400; error: string; code: "master_protected" }
+  | { ok: false; status: 404; error: string; code: "device_not_found" }
+  | { ok: false; status: 409; error: string; code: "device_not_revoked" };
+
+export type PurgeAccountResult =
+  | { ok: true; status: 200; purgedDevices: number; purgedInvites: number; purgedDeviceIds: string[] }
+  | { ok: false; status: 404; error: string; code: "account_not_found" }
+  | { ok: false; status: 409; error: string; code: "account_not_revoked" | "account_has_active_devices" };
+
 export type CreateInviteResult =
   | { ok: true; status: 201; invite: PublicInvite; token: string }
   | { ok: false; status: 404; error: string }
@@ -181,12 +192,14 @@ export type AuthStore = {
   createLectorDevice(name: string, createdAtIso: string, accountId?: string | null): CreateDeviceResult;
   listDevices(): PublicDevice[];
   revokeDevice(id: string, revokedAtIso: string, opts?: DeviceAdminMutationOptions): RevokeDeviceResult;
+  purgeDevice(id: string): PurgeDeviceResult;
   updateDevice(id: string, patch: DevicePatch, opts?: DeviceAdminMutationOptions): UpdateDeviceResult;
   activeDeviceRole(deviceId: string): DeviceRole | null;
   activeDeviceInfo(deviceId: string): ActiveDeviceInfo | null;
   createAccount(name: string, createdAtIso: string): PublicAccount;
   listAccounts(): PublicAccount[];
   revokeAccount(accountId: string, revokedAtIso: string): RevokeAccountResult;
+  purgeAccount(accountId: string): PurgeAccountResult;
   createInvite(accountId: string, createdAtIso: string, expiresAtIso: string): CreateInviteResult;
   listInvites(accountId: string): PublicInvite[] | null;
   revokeInvite(inviteId: string, revokedAtIso: string): RevokeInviteResult;
@@ -602,6 +615,56 @@ export function createAuthStore(opts: {
       }
     },
 
+    purgeDevice(id) {
+      if (id === "master") {
+        return {
+          ok: false,
+          status: 400,
+          error: "No se puede eliminar el dispositivo maestro.",
+          code: "master_protected",
+        };
+      }
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const current = db
+          .prepare("SELECT id, revoked_at FROM devices WHERE id = ? LIMIT 1")
+          .get(id) as { id: string; revoked_at: string | null } | undefined;
+        if (!current) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 404,
+            error: "No existe ese dispositivo.",
+            code: "device_not_found",
+          };
+        }
+        if (!current.revoked_at) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "Revoca el dispositivo antes de eliminarlo definitivamente.",
+            code: "device_not_revoked",
+          };
+        }
+        db.prepare(
+          "DELETE FROM device_flow_requests WHERE issued_device_id = ? OR approved_by_device_id = ?",
+        ).run(id, id);
+        db.prepare("DELETE FROM invites WHERE used_device_id = ?").run(id);
+        db.prepare("DELETE FROM devices WHERE id = ?").run(id);
+        lastSeenWrites.delete(id);
+        db.exec("COMMIT");
+        return { ok: true, status: 200 };
+      } catch {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // La transacción ya fue revertida por SQLite.
+        }
+        throw new Error("No se ha podido eliminar definitivamente el dispositivo.");
+      }
+    },
+
     updateDevice(id, patch, opts) {
       if (id === "master") {
         return { ok: false, status: 400, error: "No se puede editar el dispositivo maestro." };
@@ -760,6 +823,81 @@ export function createAuthStore(opts: {
       } catch {
         db.exec("ROLLBACK");
         throw new Error("No se ha podido revocar la cuenta.");
+      }
+    },
+
+    purgeAccount(accountId) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const account = db
+          .prepare("SELECT id, revoked_at FROM accounts WHERE id = ? LIMIT 1")
+          .get(accountId) as { id: string; revoked_at: string | null } | undefined;
+        if (!account) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 404,
+            error: "No existe esa cuenta.",
+            code: "account_not_found",
+          };
+        }
+        if (!account.revoked_at) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "Revoca la cuenta antes de eliminarla definitivamente.",
+            code: "account_not_revoked",
+          };
+        }
+        const activeRow = db
+          .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND revoked_at IS NULL")
+          .get(accountId) as { n: number };
+        if (activeRow.n > 0) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "La cuenta todavía tiene dispositivos activos.",
+            code: "account_has_active_devices",
+          };
+        }
+        const devices = db
+          .prepare("SELECT id FROM devices WHERE account_id = ?")
+          .all(accountId) as Array<{ id: string }>;
+        const deviceIds = devices.map((d) => d.id);
+
+        db.prepare(
+          `DELETE FROM device_flow_requests
+           WHERE issued_device_id IN (SELECT id FROM devices WHERE account_id = ?)
+              OR approved_by_device_id IN (SELECT id FROM devices WHERE account_id = ?)`,
+        ).run(accountId, accountId);
+        const invRes = db.prepare(
+          `DELETE FROM invites
+           WHERE account_id = ?
+              OR used_device_id IN (SELECT id FROM devices WHERE account_id = ?)`,
+        ).run(accountId, accountId);
+        const devRes = db.prepare("DELETE FROM devices WHERE account_id = ?").run(accountId);
+        db.prepare("DELETE FROM accounts WHERE id = ?").run(accountId);
+
+        for (const deviceId of deviceIds) {
+          lastSeenWrites.delete(deviceId);
+        }
+        db.exec("COMMIT");
+        return {
+          ok: true,
+          status: 200,
+          purgedDevices: Number(devRes.changes),
+          purgedInvites: Number(invRes.changes),
+          purgedDeviceIds: deviceIds,
+        };
+      } catch {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // La transacción ya fue revertida por SQLite.
+        }
+        throw new Error("No se ha podido eliminar definitivamente la cuenta.");
       }
     },
 

@@ -249,4 +249,40 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await sweepAxe(page, true);
   });
+
+  test("revocar una cuenta la mueve a Revocadas plegada y purgarla en dos pasos la elimina definitivamente", async ({ page }) => {
+    await openGate(page);
+    await enter(page);
+    await page.locator("#settings-open").click();
+
+    const accountsPanel = page.locator("#accounts-panel-slot .accounts-panel");
+    await expect(accountsPanel).toBeVisible();
+    await accountsPanel.locator('input[name="name"]').fill("Cuenta Temporal E2E");
+    await accountsPanel.getByRole("button", { name: "Crear cuenta" }).click();
+    await expect(accountsPanel).toContainText("Cuenta Temporal E2E");
+
+    // Revocar en dos pasos.
+    const row = accountsPanel.locator(".devices-list > li", { hasText: "Cuenta Temporal E2E" });
+    await row.getByRole("button", { name: "Revocar" }).click();
+    await row.getByRole("button", { name: "Confirmar revocación" }).click();
+
+    // Pasa a sección <details class="revoked-section"> plegada con contador.
+    const revokedSection = accountsPanel.locator(".revoked-section");
+    await expect(revokedSection).toBeVisible();
+    await expect(revokedSection).not.toHaveAttribute("open", "");
+    await expect(revokedSection.locator(".revoked-summary")).toContainText("Revocadas (");
+
+    // Expandir y purgar en dos pasos.
+    await revokedSection.locator(".revoked-summary").click();
+    const revokedRow = revokedSection.locator(".revoked-list > li", { hasText: "Cuenta Temporal E2E" });
+    await expect(revokedRow).toBeVisible();
+    await revokedRow.getByRole("button", { name: "Eliminar definitivamente" }).click();
+    await revokedRow.getByRole("button", { name: "Confirmar eliminación" }).click();
+    await expect(accountsPanel).toContainText("eliminada definitivamente");
+    await expect(accountsPanel.locator("li", { hasText: "Cuenta Temporal E2E" })).toHaveCount(0);
+
+    const a11y = await new AxeBuilder({ page }).analyze();
+    expect(a11y.violations).toEqual([]);
+    await page.locator("#settings-close").click();
+  });
 });

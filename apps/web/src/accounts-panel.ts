@@ -1,4 +1,11 @@
-import type { AccountRecord, CreateAccountResponse, CreateInviteResponse, ListAccountsResponse, RevokeAccountResponse } from "@bootleague/domain";
+import type {
+  AccountRecord,
+  CreateAccountResponse,
+  CreateInviteResponse,
+  ListAccountsResponse,
+  PurgeAccountResponse,
+  RevokeAccountResponse,
+} from "@bootleague/domain";
 import { ApiError } from "./api.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { inviteShareUrl } from "./invite-link.ts";
@@ -7,6 +14,7 @@ export type AccountsPanelApi = {
   listAccounts: () => Promise<ListAccountsResponse>;
   createAccount: (name: string) => Promise<CreateAccountResponse>;
   revokeAccount: (id: string) => Promise<RevokeAccountResponse>;
+  purgeAccount: (id: string) => Promise<PurgeAccountResponse>;
   createInvite: (accountId: string, ttlHours?: number) => Promise<CreateInviteResponse>;
 };
 
@@ -16,6 +24,7 @@ export type AccountsPanelOptions = {
   origin?: string;
   onUnauthorized?: () => void;
   onAccountRevoked?: () => void;
+  onAccountPurged?: () => void;
 };
 
 export type AccountsPanel = {
@@ -84,13 +93,20 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
 
   const list = el("ul", "devices-list");
 
-  root.append(header, createForm, statusLine, latestInviteBox, list);
+  const revokedDetails = el("details", "revoked-section");
+  revokedDetails.hidden = true;
+  const revokedSummary = el("summary", "revoked-summary");
+  const revokedList = el("ul", "devices-list revoked-list");
+  revokedDetails.append(revokedSummary, revokedList);
+
+  root.append(header, createForm, statusLine, latestInviteBox, list, revokedDetails);
   container.replaceChildren(root);
 
   let destroyed = false;
   let busy = false;
   let accounts: AccountRecord[] = [];
   let pendingRevokeId: string | null = null;
+  let pendingPurgeId: string | null = null;
 
   function setStatus(message: string, kind: "info" | "error" | "ok" = "info"): void {
     statusLine.textContent = message;
@@ -132,67 +148,126 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
     setStatus(fallback, "error");
   }
 
+  function buildAccountRow(account: AccountRecord): HTMLLIElement {
+    const revoked = Boolean(account.revokedAt);
+    const item = el("li", revoked ? "device-row device-row--revoked" : "device-row");
+    const info = el("div", "device-info");
+    const head = el("div", "device-head");
+    head.append(el("span", "device-name", account.name));
+    const badge = el(
+      "span",
+      revoked ? "device-badge device-badge--revoked" : "device-badge",
+      revoked ? "Revocada" : "Activa",
+    );
+    head.append(badge);
+    const meta = el(
+      "p",
+      "device-meta",
+      revoked
+        ? `Revocada el ${formatMadrid(account.revokedAt!)}`
+        : `${account.activeDevices} dispositivos activos · ${account.pendingInvites} invitaciones pendientes`,
+    );
+    info.append(head, meta);
+    item.append(info);
+
+    const actions = el("div", "device-actions");
+    if (!revoked) {
+      const inviteBtn = el("button", "devices-btn", "Crear invitación");
+      inviteBtn.type = "button";
+      inviteBtn.disabled = busy;
+      inviteBtn.addEventListener("click", () => {
+        void handleCreateInvite(account);
+      });
+
+      const confirming = pendingRevokeId === account.id;
+      const revokeBtn = el(
+        "button",
+        confirming ? "devices-btn devices-btn--danger" : "devices-btn devices-btn--ghost",
+        confirming ? "Confirmar revocación" : "Revocar",
+      );
+      revokeBtn.type = "button";
+      revokeBtn.disabled = busy;
+      revokeBtn.addEventListener("click", () => {
+        if (pendingRevokeId !== account.id) {
+          pendingRevokeId = account.id;
+          pendingPurgeId = null;
+          render();
+          return;
+        }
+        pendingRevokeId = null;
+        void handleRevokeAccount(account);
+      });
+
+      actions.append(inviteBtn, revokeBtn);
+    } else {
+      const confirmingPurge = pendingPurgeId === account.id;
+      const purgeBtn = el(
+        "button",
+        confirmingPurge ? "devices-btn devices-btn--danger" : "devices-btn devices-btn--ghost",
+        confirmingPurge ? "Confirmar eliminación" : "Eliminar definitivamente",
+      );
+      purgeBtn.type = "button";
+      purgeBtn.disabled = busy;
+      purgeBtn.addEventListener("click", () => {
+        if (pendingPurgeId !== account.id) {
+          pendingPurgeId = account.id;
+          pendingRevokeId = null;
+          render();
+          return;
+        }
+        pendingPurgeId = null;
+        void handlePurgeAccount(account);
+      });
+      actions.append(purgeBtn);
+      if (confirmingPurge) {
+        const cancelBtn = el("button", "devices-btn devices-btn--ghost", "Cancelar");
+        cancelBtn.type = "button";
+        cancelBtn.disabled = busy;
+        cancelBtn.addEventListener("click", () => {
+          pendingPurgeId = null;
+          render();
+        });
+        actions.append(cancelBtn);
+      }
+    }
+
+    item.append(actions);
+    return item;
+  }
+
   function render(): void {
     if (destroyed) return;
     list.replaceChildren();
-    if (accounts.length === 0) {
-      list.append(el("li", "devices-empty", "Todavía no hay cuentas familiares."));
-      return;
-    }
-    for (const account of accounts) {
-      const revoked = Boolean(account.revokedAt);
-      const item = el("li", revoked ? "device-row device-row--revoked" : "device-row");
-      const info = el("div", "device-info");
-      const head = el("div", "device-head");
-      head.append(el("span", "device-name", account.name));
-      const badge = el(
-        "span",
-        revoked ? "device-badge device-badge--revoked" : "device-badge",
-        revoked ? "Revocada" : "Activa",
+    revokedList.replaceChildren();
+
+    const activeAccounts = accounts.filter((account) => !account.revokedAt);
+    const revokedAccounts = accounts.filter((account) => Boolean(account.revokedAt));
+
+    if (activeAccounts.length === 0) {
+      list.append(
+        el(
+          "li",
+          "devices-empty",
+          revokedAccounts.length === 0
+            ? "Todavía no hay cuentas familiares."
+            : "No hay cuentas activas.",
+        ),
       );
-      head.append(badge);
-      const meta = el(
-        "p",
-        "device-meta",
-        revoked
-          ? `Revocada el ${formatMadrid(account.revokedAt!)}`
-          : `${account.activeDevices} dispositivos activos · ${account.pendingInvites} invitaciones pendientes`,
-      );
-      info.append(head, meta);
-      item.append(info);
-
-      if (!revoked) {
-        const actions = el("div", "device-actions");
-        const inviteBtn = el("button", "devices-btn", "Crear invitación");
-        inviteBtn.type = "button";
-        inviteBtn.disabled = busy;
-        inviteBtn.addEventListener("click", () => {
-          void handleCreateInvite(account);
-        });
-
-        const confirming = pendingRevokeId === account.id;
-        const revokeBtn = el(
-          "button",
-          confirming ? "devices-btn devices-btn--danger" : "devices-btn devices-btn--ghost",
-          confirming ? "Confirmar revocación" : "Revocar",
-        );
-        revokeBtn.type = "button";
-        revokeBtn.disabled = busy;
-        revokeBtn.addEventListener("click", () => {
-          if (pendingRevokeId !== account.id) {
-            pendingRevokeId = account.id;
-            render();
-            return;
-          }
-          pendingRevokeId = null;
-          void handleRevokeAccount(account);
-        });
-
-        actions.append(inviteBtn, revokeBtn);
-        item.append(actions);
+    } else {
+      for (const account of activeAccounts) {
+        list.append(buildAccountRow(account));
       }
+    }
 
-      list.append(item);
+    if (revokedAccounts.length === 0) {
+      revokedDetails.hidden = true;
+      revokedDetails.open = false;
+    } else {
+      revokedDetails.hidden = false;
+      revokedSummary.textContent = `Revocadas (${revokedAccounts.length})`;
+      for (const account of revokedAccounts) {
+        revokedList.append(buildAccountRow(account));
+      }
     }
   }
 
@@ -205,6 +280,7 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
       if (destroyed) return;
       accounts = response.accounts;
       pendingRevokeId = null;
+      pendingPurgeId = null;
       render();
     } catch (error) {
       if (!destroyed) handleError(error, "No se han podido cargar las cuentas.");
@@ -247,6 +323,24 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
       await refresh();
     } catch (error) {
       if (!destroyed) handleError(error, "No se ha podido revocar la cuenta.");
+    } finally {
+      busy = false;
+      if (!destroyed) render();
+    }
+  }
+
+  async function handlePurgeAccount(account: AccountRecord): Promise<void> {
+    if (busy || destroyed) return;
+    busy = true;
+    render();
+    try {
+      await api.purgeAccount(account.id);
+      if (destroyed) return;
+      setStatus(`Cuenta ${account.name} eliminada definitivamente.`, "ok");
+      opts.onAccountPurged?.();
+      await refresh();
+    } catch (error) {
+      if (!destroyed) handleError(error, "No se ha podido eliminar definitivamente la cuenta.");
     } finally {
       busy = false;
       if (!destroyed) render();

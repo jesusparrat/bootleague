@@ -117,6 +117,9 @@ function syncAccountsPanel() {
     onAccountRevoked: () => {
       void devicesPanel?.refresh();
     },
+    onAccountPurged: () => {
+      void devicesPanel?.refresh();
+    },
   });
 }
 
