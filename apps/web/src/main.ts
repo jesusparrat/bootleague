@@ -361,19 +361,58 @@ bindModalBackdropAndFocus(dom.pairDialog);
 bindModalBackdropAndFocus(dom.linkTvDialog);
 bindModalBackdropAndFocus(dom.channelDialog);
 
+let linkTvAccountsLoadGen = 0;
+
 function openLinkTvDialog() {
   if (!state.api) return;
   dom.linkTvForm.reset();
   dom.linkTvStatus.textContent = "";
+  dom.linkTvSubmit.disabled = false;
+
+  const needsAccountChoice = state.sessionRole === "admin" && !state.currentAccountId;
+  dom.linkTvAccountWrap.hidden = !needsAccountChoice;
+  dom.linkTvAccount.required = needsAccountChoice;
+  dom.linkTvAccount.replaceChildren();
+
   if (!dom.linkTvDialog.open) {
     captureDialogReturnFocus(dom.linkTvDialog);
     dom.linkTvDialog.showModal();
     syncModalScrollLock();
     dom.linkTvCode.focus();
   }
+
+  if (needsAccountChoice) {
+    const loadGen = ++linkTvAccountsLoadGen;
+    dom.linkTvSubmit.disabled = true;
+    dom.linkTvStatus.textContent = "Cargando cuentas familiares...";
+    void state.api.listAccounts().then((res) => {
+      if (loadGen !== linkTvAccountsLoadGen || !dom.linkTvDialog.open) return;
+      const active = res.accounts.filter((acc) => !acc.revokedAt);
+      dom.linkTvAccount.replaceChildren();
+      if (active.length === 0) {
+        dom.linkTvSubmit.disabled = true;
+        dom.linkTvStatus.textContent =
+          "Crea primero una cuenta familiar en Ajustes > Cuentas e invitaciones para vincular una TV.";
+        return;
+      }
+      for (const acc of active) {
+        const opt = document.createElement("option");
+        opt.value = acc.id;
+        opt.textContent = acc.name;
+        dom.linkTvAccount.append(opt);
+      }
+      dom.linkTvSubmit.disabled = false;
+      dom.linkTvStatus.textContent = "";
+    }).catch(() => {
+      if (loadGen !== linkTvAccountsLoadGen || !dom.linkTvDialog.open) return;
+      dom.linkTvSubmit.disabled = true;
+      dom.linkTvStatus.textContent = "No se han podido cargar las cuentas familiares.";
+    });
+  }
 }
 
 function closeLinkTvDialog() {
+  linkTvAccountsLoadGen += 1;
   if (dom.linkTvDialog.open) dom.linkTvDialog.close();
 }
 
@@ -398,6 +437,12 @@ dom.linkTvForm.addEventListener("submit", (event) => {
     dom.linkTvStatus.textContent = tvApproveErrorMessage(400, "invalid_code");
     return;
   }
+  const needsAccountChoice = state.sessionRole === "admin" && !state.currentAccountId;
+  const selectedAccountId = needsAccountChoice ? dom.linkTvAccount.value.trim() : undefined;
+  if (needsAccountChoice && !selectedAccountId) {
+    dom.linkTvStatus.textContent = tvApproveErrorMessage(400, "account_required");
+    return;
+  }
   const deviceName = dom.linkTvName.value.trim() || undefined;
   approvingTv = true;
   dom.linkTvSubmit.disabled = true;
@@ -405,8 +450,12 @@ dom.linkTvForm.addEventListener("submit", (event) => {
   dom.linkTvSubmit.textContent = "Vinculando...";
   dom.linkTvStatus.textContent = "";
 
-  void state.api.approveDeviceFlow(cleanCode, deviceName).then((res) => {
+  void state.api.approveDeviceFlow(cleanCode, deviceName, selectedAccountId).then((res) => {
+    const preservedAccountId = selectedAccountId;
     dom.linkTvForm.reset();
+    if (needsAccountChoice && preservedAccountId) {
+      dom.linkTvAccount.value = preservedAccountId;
+    }
     dom.linkTvStatus.textContent = `TV "${res.deviceName}" vinculada como lector. Ya puedes abrir los canales en la tele.`;
     void devicesPanel?.refresh();
     void accountsPanel?.refresh();
@@ -463,6 +512,7 @@ function signOutWithMessage(message?: string) {
       state.api = null;
       state.sessionRole = null;
       state.currentDeviceId = null;
+      state.currentAccountId = null;
       resetPlaybackRound(state, false);
       state.activeChannelId = null;
       state.activeSourceId = null;
@@ -525,10 +575,13 @@ function renderInvitePanel() {
 
   const browserCtx = currentInviteBrowserContext();
   const notice = inviteBrowserNotice(browserCtx);
+  const blockRedeemInWebView = browserCtx.needsOpenInSafari;
+  dom.inviteRedeemSubmit.disabled = blockRedeemInWebView;
+  dom.inviteRedeemName.disabled = blockRedeemInWebView;
   if (notice) {
     dom.inviteBrowserNotice.hidden = false;
     dom.inviteBrowserNoticeText.textContent = notice;
-    dom.inviteCopyLink.hidden = !browserCtx.needsOpenInSafari;
+    dom.inviteCopyLink.hidden = !blockRedeemInWebView;
   } else {
     dom.inviteBrowserNotice.hidden = true;
     dom.inviteBrowserNoticeText.textContent = "";
@@ -556,6 +609,10 @@ let redeemingInvite = false;
 dom.inviteRedeemForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (redeemingInvite || !pendingInvite) return;
+  if (currentInviteBrowserContext().needsOpenInSafari) {
+    dom.inviteRedeemError.textContent = "Abre primero este enlace en Safari para no gastar la invitación en un navegador integrado.";
+    return;
+  }
   const activeInvite = pendingInvite;
   const deviceName = dom.inviteRedeemName.value.trim() || undefined;
   dom.inviteRedeemError.textContent = "";
@@ -1291,6 +1348,7 @@ async function enter(
     loadMe: async () => {
       const me = await state.api!.me();
       state.currentDeviceId = typeof me.deviceId === "string" && me.deviceId ? me.deviceId : null;
+      state.currentAccountId = typeof me.accountId === "string" && me.accountId ? me.accountId : null;
       return me;
     },
   });
@@ -1302,6 +1360,7 @@ async function enter(
       destroyAccountsPanel();
       destroyDevicesPanel();
       state.currentDeviceId = null;
+      state.currentAccountId = null;
       clearToken();
       showGate();
       if (!opts.silentUnauthorized) {
@@ -1319,6 +1378,7 @@ async function enter(
     destroyAccountsPanel();
     destroyDevicesPanel();
     state.currentDeviceId = null;
+    state.currentAccountId = null;
     showGate();
     if (!opts.silentUnauthorized) {
       dom.gateError.textContent = message;

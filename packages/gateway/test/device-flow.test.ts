@@ -361,7 +361,7 @@ describe("Fase 3: Device Flow para vincular TV con código Base32", () => {
     }
   });
 
-  it("cuando un admin aprueba una TV, el dispositivo resultante es siempre lector (nunca admin)", async () => {
+  it("rechaza aprobación administrativa sin cuenta y vincula la TV a la cuenta elegida cuando se indica accountId", async () => {
     const stack = await startDeviceFlowStack();
     try {
       const started = await (await fetch(`${stack.adminBase}/v1/device-flow/start`, {
@@ -370,26 +370,129 @@ describe("Fase 3: Device Flow para vincular TV con código Base32", () => {
         body: JSON.stringify({ deviceName: "TV Admin Test" }),
       })).json() as { userCode: string; pollSecret: string };
 
-      const approved = await fetch(`${stack.adminBase}/v1/device-flow/approve`, {
+      // 1. El administrador maestro NO puede aprobar una TV sin cuenta (evita lectores públicos sin cuenta)
+      const missingAccount = await fetch(`${stack.adminBase}/v1/device-flow/approve`, {
         method: "POST",
         headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
         body: JSON.stringify({ code: started.userCode }),
       });
-      assert.equal(approved.status, 200);
-      assert.equal((await approved.json() as { role: string }).role, "lector");
+      assert.equal(missingAccount.status, 400);
+      assert.equal((await missingAccount.json() as { code: string }).code, "account_required");
 
+      // La solicitud sigue pending (no se creó ningún dispositivo huérfano)
+      const stillPending = await fetch(`${stack.adminBase}/v1/device-flow/poll`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pollSecret: started.pollSecret }),
+      });
+      assert.equal(stillPending.status, 200);
+      assert.equal((await stillPending.json() as { status: string }).status, "pending");
+
+      // 2. Con una cuenta explícita activa, el admin sí aprueba la TV como lector ligado a esa cuenta
+      const accRes = await fetch(`${stack.adminBase}/v1/accounts`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: "Cuenta Salón" }),
+      });
+      assert.equal(accRes.status, 201);
+      const { account } = await accRes.json() as { account: { id: string } };
+
+      const approved = await fetch(`${stack.adminBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ code: started.userCode, accountId: account.id }),
+      });
+      assert.equal(approved.status, 200);
+      const approvedBody = await approved.json() as { role: string; accountId: string };
+      assert.equal(approvedBody.role, "lector");
+      assert.equal(approvedBody.accountId, account.id);
+
+      stack.clock.advance(5_000);
       const polled = await (await fetch(`${stack.adminBase}/v1/device-flow/poll`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pollSecret: started.pollSecret }),
-      })).json() as { status: string; token: string; role: string };
+      })).json() as { status: string; token: string; role: string; accountId: string };
       assert.equal(polled.status, "approved");
       assert.equal(polled.role, "lector");
+      assert.equal(polled.accountId, account.id);
 
-      const adminEndpoint = await fetch(`${stack.adminBase}/v1/accounts`, {
-        headers: { authorization: `Bearer ${polled.token}` },
+      // Puede acceder al listener público, pero nunca a endpoints admin
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${polled.token}` } })).status,
+        200,
+      );
+      assert.equal(
+        (await fetch(`${stack.adminBase}/v1/accounts`, { headers: { authorization: `Bearer ${polled.token}` } })).status,
+        403,
+      );
+
+      // Al revocar la cuenta elegida, la TV pierde inmediatamente el acceso público
+      const rev = await fetch(`${stack.adminBase}/v1/accounts/${account.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
       });
-      assert.equal(adminEndpoint.status, 403);
+      assert.equal(rev.status, 200);
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${polled.token}` } })).status,
+        401,
+      );
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("limpia issued_token_enc de solicitudes aprobadas caducadas al ejecutar mantenimiento en startDeviceFlow", async () => {
+    const stack = await startDeviceFlowStack();
+    try {
+      const fam = await stack.createFamilyCookie("Cuenta Caducada");
+      const started = await (await fetch(`${stack.publicBase}/v1/device-flow/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.77" },
+        body: JSON.stringify({ deviceName: "TV Abandonada" }),
+      })).json() as { userCode: string; pollSecret: string };
+
+      const approved = await fetch(`${stack.publicBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: {
+          cookie: fam.cookie,
+          "content-type": "application/json",
+          origin: stack.publicBase,
+          "sec-fetch-site": "same-origin",
+          "x-forwarded-for": "203.0.113.77",
+        },
+        body: JSON.stringify({ code: started.userCode }),
+      });
+      assert.equal(approved.status, 200);
+
+      // Caduca tras 10 min + 1 s (antes de la poda de 1 hora): otro startDeviceFlow limpia issued_token_enc
+      stack.clock.advance(10 * 60 * 1_000 + 1_000);
+      const trigger = await fetch(`${stack.publicBase}/v1/device-flow/start`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.78" },
+        body: JSON.stringify({ deviceName: "TV Nueva" }),
+      });
+      assert.equal(trigger.status, 201);
+
+      const db = new DatabaseSync(stack.authDbPath, { readOnly: true });
+      try {
+        const row = db
+          .prepare("SELECT status, issued_token_enc FROM device_flow_requests WHERE device_name = ?")
+          .get("TV Abandonada") as { status: string; issued_token_enc: string | null } | undefined;
+        assert.ok(row);
+        assert.equal(row.status, "expired");
+        assert.equal(row.issued_token_enc, null);
+      } finally {
+        db.close();
+      }
+
+      const pollAfter = await fetch(`${stack.publicBase}/v1/device-flow/poll`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.77" },
+        body: JSON.stringify({ pollSecret: started.pollSecret }),
+      });
+      assert.equal(pollAfter.status, 410);
+      assert.equal((await pollAfter.json() as { code: string }).code, "device_flow_expired");
     } finally {
       await stack.close();
     }

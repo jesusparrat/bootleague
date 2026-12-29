@@ -30,6 +30,12 @@ export function isCompleteTvCode(raw: string): boolean {
 }
 
 export function tvApproveErrorMessage(status: number, code?: string, fallback?: string): string {
+  if (code === "account_required") {
+    return "Selecciona una cuenta familiar activa para vincular la TV.";
+  }
+  if (code === "account_mismatch") {
+    return "Solo puedes vincular televisiones a tu propia cuenta.";
+  }
   if (status === 400 || code === "invalid_code") {
     return "Escribe el código de 8 caracteres exactamente como aparece en la tele (sin 0, O, 1 ni I).";
   }

@@ -6,6 +6,8 @@
 
 {
 	email {$ACME_EMAIL}
+	# ACME DNS-01 no usa puerto 80; desactivar redirecciones evita enlazar :80 en el VPS.
+	auto_https disable_redirects
 }
 
 {$BOOTLEAGUE_PUBLIC_DOMAIN} {

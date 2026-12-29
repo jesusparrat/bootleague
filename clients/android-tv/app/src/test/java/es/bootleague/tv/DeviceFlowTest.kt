@@ -241,4 +241,62 @@ class DeviceFlowTest {
             Dispatchers.setMain(UnconfinedTestDispatcher())
         }
     }
+
+    @Test
+    fun appViewModelChangingGatewayUrlDuringStartCancelsStaleResponseAndPreventsPolling() {
+        val scheduler = TestCoroutineScheduler()
+        val testDispatcher = StandardTestDispatcher(scheduler)
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            vm.ioDispatcher = testDispatcher
+            vm.updateGatewayUrl("http://old-server.invalid:8080")
+            vm.deviceFlowPollDelayMsOverride = 0L
+
+            val pendingStart = CompletableDeferred<DeviceFlowStartResponse>()
+            var pollCalls = 0
+            vm.startDeviceFlowOverride = { pendingStart.await() }
+            vm.pollDeviceFlowOverride = { _, _ ->
+                pollCalls += 1
+                DeviceFlowPollOutcome.Pending("2026-12-29T01:10:00Z", 5)
+            }
+
+            // 1. Inicia /start y queda bloqueado antes de recibir respuesta (busy=true, polling=false)
+            vm.startDeviceFlow()
+            scheduler.runCurrent()
+            assertTrue(vm.connection.value.busy)
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertNull(vm.connection.value.deviceFlow.userCode)
+
+            // 2. El usuario cambia la URL del servidor mientras /start sigue en curso
+            vm.updateGatewayUrl("http://new-server.invalid:8080")
+            scheduler.runCurrent()
+            assertEquals("http://new-server.invalid:8080", vm.connection.value.gatewayUrl)
+            assertFalse(vm.connection.value.busy)
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertNull(vm.connection.value.deviceFlow.userCode)
+
+            // 3. Llega la respuesta tardía del servidor anterior: no debe mostrar código ni iniciar polling
+            pendingStart.complete(
+                DeviceFlowStartResponse(
+                    userCode = "OLD2-CODE",
+                    pollSecret = "stale-secret",
+                    expiresAt = "2026-12-29T01:10:00Z",
+                    expiresInSec = 600,
+                    intervalSec = 5,
+                ),
+            )
+            scheduler.runCurrent()
+
+            assertEquals(0, pollCalls)
+            assertEquals("http://new-server.invalid:8080", vm.connection.value.gatewayUrl)
+            assertNull(vm.connection.value.deviceFlow.userCode)
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertFalse(vm.connection.value.busy)
+        } finally {
+            Dispatchers.resetMain()
+            Dispatchers.setMain(UnconfinedTestDispatcher())
+        }
+    }
 }

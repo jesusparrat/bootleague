@@ -18,6 +18,8 @@ describe("device-flow helpers en PWA", () => {
   });
 
   it("mapea códigos de error HTTP a mensajes claros en castellano", () => {
+    assert.match(tvApproveErrorMessage(400, "account_required"), /cuenta familiar activa/i);
+    assert.match(tvApproveErrorMessage(403, "account_mismatch"), /tu propia cuenta/i);
     assert.match(tvApproveErrorMessage(400, "invalid_code"), /8 caracteres/i);
     assert.match(tvApproveErrorMessage(401, "device_flow_invalid_or_expired"), /caducado/i);
     assert.match(tvApproveErrorMessage(409, "account_device_quota"), /límite de dispositivos/i);

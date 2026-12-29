@@ -417,7 +417,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const info = authStore.activeDeviceInfo(verified.deviceId);
     if (!info) return null;
     if (!tokenHashMatchesPrefix(info.tokenHash, verified.tokenHashPrefix)) return null;
-    if (ingress === "public" && info.role !== "lector") return null;
+    if (ingress === "public" && (info.role !== "lector" || !info.accountId)) return null;
     const applySideEffects = () => {
       authStore.touchLastSeen(info.deviceId, now);
       if (sessionCookies.shouldRenew(cookieHeader, now, config.sessionCookieTtlSec)) {
@@ -669,6 +669,34 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
 
+    const requestedAccountId = optionalString(body.accountId);
+    let targetAccountId: string;
+    if (ctx.accountId) {
+      if (requestedAccountId && requestedAccountId !== ctx.accountId) {
+        sendJson(res, 403, {
+          error: "Solo puedes vincular televisiones a tu propia cuenta.",
+          code: "account_mismatch",
+        });
+        return;
+      }
+      targetAccountId = ctx.accountId;
+    } else if (ctx.role === "admin") {
+      if (!requestedAccountId) {
+        sendJson(res, 400, {
+          error: "Debes seleccionar una cuenta familiar activa para vincular la TV.",
+          code: "account_required",
+        });
+        return;
+      }
+      targetAccountId = requestedAccountId;
+    } else {
+      sendJson(res, 403, {
+        error: "Tu dispositivo no está vinculado a ninguna cuenta familiar.",
+        code: "account_required",
+      });
+      return;
+    }
+
     // Límite fail-closed por código antes de consultar SQLite: bloquea aunque se acierte tras agotarse.
     const codeKey = createHash("sha256").update(normalizedCode, "utf8").digest("hex");
     const codeHit = deviceFlowApproveCodeLimiter.consume(codeKey);
@@ -686,7 +714,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const approved = authStore.approveDeviceFlow({
       normalizedCode,
       approverDeviceId: ctx.deviceId,
-      accountId: ctx.accountId ?? null,
+      accountId: targetAccountId,
       requestedDeviceName,
       nowMs: config.clock.now(),
       maxDevicesPerAccount: config.maxDevicesPerAccount,
@@ -1028,11 +1056,16 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     let applyCookieSideEffects: (() => void) | null = null;
     if (hasAuthHeader) {
       const authResult = authStore.resolveBearer(authHeader, config.token);
-      if (authResult.ok && !authResult.ctx.isMaster && authResult.ctx.role === "lector") {
+      if (
+        authResult.ok &&
+        !authResult.ctx.isMaster &&
+        authResult.ctx.role === "lector" &&
+        Boolean(authResult.ctx.accountId)
+      ) {
         ctx = authResult.ctx;
         authStore.touchLastSeen(ctx.deviceId, config.clock.now());
       } else if (authResult.ok) {
-        // Credencial maestra o de administrador prohibida en la entrada pública.
+        // Credencial maestra, de administrador o lector legacy sin cuenta prohibida en la entrada pública.
         sendPublicUnauth();
         return;
       }
@@ -1053,7 +1086,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const verified = hlsCookies.verify(cookieHeader, config.clock.now());
       if (verified.ok && verified.deviceId !== "master") {
         const info = authStore.activeDeviceInfo(verified.deviceId);
-        if (info && info.role === "lector") {
+        if (info && info.role === "lector" && Boolean(info.accountId)) {
           ctx = {
             deviceId: info.deviceId,
             role: "lector",

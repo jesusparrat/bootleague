@@ -345,6 +345,7 @@ export type DeviceFlowStartResponse = {
 export type DeviceFlowApproveRequest = {
   code: string;
   deviceName?: string;
+  accountId?: string;
 };
 
 export type DeviceFlowApproveResponse = {
@@ -352,7 +353,7 @@ export type DeviceFlowApproveResponse = {
   deviceId: string;
   deviceName: string;
   role: "lector";
-  accountId: string | null;
+  accountId: string;
 };
 
 export type DeviceFlowPollRequest = {
@@ -371,7 +372,7 @@ export type DeviceFlowPollResponse =
     deviceId: string;
     deviceName: string;
     role: "lector";
-    accountId: string | null;
+    accountId: string;
   };
 
 

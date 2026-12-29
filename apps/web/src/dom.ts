@@ -10,6 +10,8 @@ export const dom = {
   linkTvDialog: must<HTMLDialogElement>("#link-tv-dialog"),
   linkTvClose: must<HTMLButtonElement>("#link-tv-close"),
   linkTvForm: must<HTMLFormElement>("#link-tv-form"),
+  linkTvAccountWrap: must<HTMLElement>("#link-tv-account-wrap"),
+  linkTvAccount: must<HTMLSelectElement>("#link-tv-account"),
   linkTvCode: must<HTMLInputElement>("#link-tv-code"),
   linkTvName: must<HTMLInputElement>("#link-tv-name"),
   linkTvSubmit: must<HTMLButtonElement>("#link-tv-submit"),

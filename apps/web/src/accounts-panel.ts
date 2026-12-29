@@ -105,7 +105,7 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
     const note = el(
       "p",
       "form-note",
-      `Invitación de un solo uso para ${accountName} (caduca el ${formatMadrid(expiresAt)}, 72 h). Solo se muestra una vez:`,
+      `Invitación de un solo uso para ${accountName} (caduca el ${formatMadrid(expiresAt)}). Solo se muestra una vez:`,
     );
     const linkOut = el("p", "pair-link account-invite-url", shareUrl);
     const copyBtn = el("button", "btn-outline", "Copiar enlace");
