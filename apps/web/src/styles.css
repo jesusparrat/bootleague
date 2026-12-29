@@ -561,17 +561,6 @@ textarea {
   gap: 7px;
 }
 
-@keyframes livePulse {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.8);
-  }
-}
-
 .kicker[data-phase="playing"]::before {
   content: "";
   width: 7px;
@@ -579,7 +568,6 @@ textarea {
   border-radius: 50%;
   background: var(--primary);
   flex-shrink: 0;
-  animation: livePulse 1.8s ease-in-out infinite;
 }
 
 .kicker[data-phase="connecting"]::before {
@@ -589,7 +577,6 @@ textarea {
   border-radius: 50%;
   background: var(--secondary);
   flex-shrink: 0;
-  animation: livePulse 1.2s ease-in-out infinite;
 }
 
 .stage-peers {
@@ -1313,8 +1300,9 @@ textarea {
   color: var(--ink-2);
   padding: 0 10px;
   font-size: 13px;
+  font-weight: 550;
   white-space: nowrap;
-  transition: border-color 140ms ease;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .sections-bar button:hover,
@@ -1328,14 +1316,52 @@ textarea {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
-  font-weight: 650;
+  font-weight: 550;
 }
 
-.empty,
-.boot {
+.empty {
   margin: 16px 0;
   max-width: 42ch;
   color: var(--ink-2);
+}
+
+.boot {
+  margin: 18px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 380px);
+  gap: 24px;
+}
+
+.boot[hidden] {
+  display: none;
+}
+
+.boot-skeleton-stage {
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.boot-skeleton-list {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.boot-skeleton-row,
+.agenda-skeleton-row {
+  display: block;
+  height: 52px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+@media (max-width: 960px) {
+  .boot {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* FILAS DE CANAL: SUPERFICIE SOLIDA FLUIDA + LOGO OPCIONAL LIMPIO + SEÑAL HONESTA */
@@ -1345,7 +1371,29 @@ textarea {
   padding: 0;
   max-height: 62vh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   border-top: 1px solid var(--line);
+}
+
+.channels::-webkit-scrollbar,
+.agenda-list::-webkit-scrollbar,
+.settings-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.channels::-webkit-scrollbar-thumb,
+.agenda-list::-webkit-scrollbar-thumb,
+.settings-body::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.channels::-webkit-scrollbar-track,
+.agenda-list::-webkit-scrollbar-track,
+.settings-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .channels li {
@@ -1399,7 +1447,6 @@ textarea {
 
 .channel.is-on .channel-play {
   background: var(--glass-base);
-  box-shadow: inset 3px 0 0 var(--primary);
 }
 
 .channel.is-on .channel-fav {
@@ -1572,6 +1619,8 @@ textarea {
   padding: 20px;
   display: grid;
   gap: 24px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 .settings-body h3 {
@@ -2195,7 +2244,15 @@ label.check {
   padding: 0;
   max-height: 48vh;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
   border-top: 1px solid var(--line);
+}
+
+.agenda-skeleton {
+  padding: 12px 0;
+  display: grid;
+  gap: 8px;
 }
 
 .agenda-day-heading {

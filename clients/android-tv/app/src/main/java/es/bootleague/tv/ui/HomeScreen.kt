@@ -259,27 +259,35 @@ fun HomeScreen(
         )
 
         when {
-            ui.loading -> {
+            ui.loading && ui.catalog == null -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .padding(top = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    BootLeagueMark(
-                        palette = palette,
-                        barWidth = 7.dp,
-                        barGap = 4.dp,
-                        shortBarHeight = 16.dp,
-                        tallBarHeight = 30.dp,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Abriendo la mesa.",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.ink,
+                        text = "Cargando canales...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.ink2,
                     )
+                    repeat(2) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            repeat(3) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(104.dp)
+                                        .clip(TvShape)
+                                        .background(palette.surface)
+                                        .border(1.dp, palette.line, TvShape),
+                                )
+                            }
+                        }
+                    }
                 }
             }
             ui.error != null -> {
