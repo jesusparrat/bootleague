@@ -16,7 +16,6 @@ export type AdminChromeTargets = {
   addForm: HTMLElement;
   importSection: HTMLElement;
   manageSection: HTMLElement;
-  pairOpen: HTMLButtonElement;
   agendaCreateDetails: HTMLElement;
   agendaImportDetails: HTMLElement;
 };
@@ -26,7 +25,6 @@ export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeT
   targets.addForm.hidden = !show;
   targets.importSection.hidden = !show;
   targets.manageSection.hidden = !show;
-  targets.pairOpen.hidden = !show;
   targets.agendaCreateDetails.hidden = !show;
   targets.agendaImportDetails.hidden = !show;
 }

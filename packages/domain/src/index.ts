@@ -3,6 +3,7 @@ export type {
   AddChannelSourceRequest,
   AddChannelSourceResponse,
   ApiErrorResponse,
+  CapabilitiesResponse,
   CatalogCheckChannelResult,
   CatalogCheckMode,
   CatalogCheckRequest,

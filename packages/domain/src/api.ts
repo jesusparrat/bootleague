@@ -1,5 +1,13 @@
 import type { AgendaEvent, Catalog, Channel, Quality, Source, SourceKind, Sport } from "./types.ts";
 
+export type CapabilitiesResponse = {
+  ingress: "public" | "admin";
+  inviteRedeem: boolean;
+  deviceFlow: boolean;
+  manualLogin: boolean;
+  legacyPairing: false;
+};
+
 export type ApiErrorResponse = {
   error: string;
 };

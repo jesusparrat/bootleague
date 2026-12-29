@@ -6,6 +6,7 @@ export type PublicRouteMatch =
     allowed: true;
     kind:
       | "health_live"
+      | "capabilities"
       | "invite_redeem"
       | "auth_logout"
       | "device_flow_start"
@@ -72,6 +73,9 @@ export function classifyPublicRoute(
   if (!method) return { allowed: false };
   if (method === "GET" && pathname === "/health/live") {
     return { allowed: true, kind: "health_live" };
+  }
+  if (method === "GET" && pathname === "/v1/capabilities") {
+    return { allowed: true, kind: "capabilities" };
   }
   if (method === "POST" && pathname === "/v1/invites/redeem") {
     return { allowed: true, kind: "invite_redeem" };

@@ -2,6 +2,7 @@ import type {
   AccountRecord,
   AddChannelSourceRequest,
   AddChannelSourceResponse,
+  CapabilitiesResponse,
   Catalog,
   CatalogCheckRequest,
   CatalogCheckResponse,
@@ -38,6 +39,7 @@ import type {
   UpsertM3uSourceRequest,
 } from "@bootleague/domain";
 
+import { DEFAULT_FAIL_CLOSED_CAPABILITIES, parseCapabilities } from "./capabilities.ts";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   fetchWithTimeout,
@@ -66,8 +68,6 @@ export class ApiError extends Error {
     this.name = "ApiError";
   }
 }
-
-export type PairingCode = { code: string; expiresAt: string };
 
 export type MeResponse = {
   role: "admin" | "lector";
@@ -106,81 +106,26 @@ const STAT_TIMEOUT_MS = 10_000;
 const LONG_OP_TIMEOUT_MS = 45_000;
 const CATALOG_CHECK_TIMEOUT_MS = 120_000;
 
-export async function createPairingCode(token: string): Promise<PairingCode> {
-  let response: Response;
+export async function fetchCapabilities(
+  fetchImpl: FetchLike = (input, init) => fetch(input, init),
+): Promise<CapabilitiesResponse> {
   try {
-    response = await fetchWithTimeout(
-      (input, init) => fetch(input, init),
-      "/v1/pairing",
+    const response = await fetchWithTimeout(
+      fetchImpl,
+      "/v1/capabilities",
       {
-        method: "POST",
-        headers: { authorization: `Bearer ${token}` },
+        method: "GET",
+        cache: "no-store",
         credentials: "same-origin",
       },
       DEFAULT_REQUEST_TIMEOUT_MS,
     );
-  } catch (error) {
-    if (isTimeoutError(error)) {
-      throw new ApiError("El servidor ha tardado demasiado en responder.", 0, "timeout");
-    }
-    throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
-  }
-  const text = await response.text();
-  let data: Partial<PairingCode> & { error?: string } = {};
-  try {
-    data = text ? JSON.parse(text) as typeof data : {};
+    if (!response.ok) return DEFAULT_FAIL_CLOSED_CAPABILITIES;
+    const text = await response.text();
+    return parseCapabilities(text ? (JSON.parse(text) as unknown) : null);
   } catch {
-    data = {};
+    return DEFAULT_FAIL_CLOSED_CAPABILITIES;
   }
-  if (response.status === 201 && data.code && data.expiresAt) {
-    return { code: data.code, expiresAt: data.expiresAt };
-  }
-  throw new ApiError(
-    response.status === 404 ? "Este servidor todavía no admite códigos." : data.error ?? "No se ha podido crear el código.",
-    response.status,
-  );
-}
-
-export async function redeemPairingCode(code: string, name?: string): Promise<string> {
-  let response: Response;
-  const payload: { code: string; name?: string } = { code };
-  const trimmedName = typeof name === "string" ? name.trim() : "";
-  if (trimmedName) payload.name = trimmedName;
-  try {
-    response = await fetchWithTimeout(
-      (input, init) => fetch(input, init),
-      "/v1/pairing/redeem",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-        credentials: "same-origin",
-      },
-      DEFAULT_REQUEST_TIMEOUT_MS,
-    );
-  } catch (error) {
-    if (isTimeoutError(error)) {
-      throw new ApiError("El servidor ha tardado demasiado en responder.", 0, "timeout");
-    }
-    throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
-  }
-  const text = await response.text();
-  let data: { token?: string; error?: string } = {};
-  try {
-    data = text ? JSON.parse(text) as typeof data : {};
-  } catch {
-    data = {};
-  }
-  if (response.ok && data.token) return data.token;
-  throw new ApiError(pairingErrorMessage(response.status, data.error), response.status);
-}
-
-export function pairingErrorMessage(status: number, error?: string): string {
-  if (status === 400 || error === "invalid_code") return "El código debe tener 6 dígitos.";
-  if (status === 401 || error === "pairing_invalid_or_expired") return "El código no vale o ha caducado.";
-  if (status === 429 || error === "too_many_attempts") return "Demasiados intentos. Espera un poco y prueba de nuevo.";
-  if (status === 404) return "Este servidor todavía no admite códigos.";
-  return "No se ha podido canjear el código.";
 }
 
 export function inviteErrorMessage(status: number, code?: string, fallback?: string): string {
@@ -403,10 +348,6 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
         { method: "POST", body: JSON.stringify({ aceId }) },
         { timeoutMs: LONG_OP_TIMEOUT_MS },
       ),
-    createPairingCode: () => {
-      if (!token) return Promise.reject(new ApiError("Solo disponible con sesión de administración.", 403));
-      return createPairingCode(token);
-    },
     listAccounts: () =>
       send<ListAccountsResponse>("/v1/accounts", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
     createAccount: (name: string) =>

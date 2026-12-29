@@ -26,7 +26,7 @@ import { loadConfig } from "../src/config.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
 import { HttpError } from "../src/errors.ts";
 import { createApp } from "../src/server.ts";
-import { ace, headers, TOKEN } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, TOKEN } from "./stack.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -174,20 +174,7 @@ async function startCheckStack(opts: {
 }
 
 async function createLectorToken(base: string): Promise<string> {
-  const pairRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: headers(),
-  });
-  assert.equal(pairRes.status, 201);
-  const { code } = await pairRes.json() as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, name: "Lector TV" }),
-  });
-  assert.equal(redeemRes.status, 201);
-  const { token } = await redeemRes.json() as { token: string };
-  return token;
+  return (await createLectorDeviceViaDeviceFlow(base, "Lector TV")).token;
 }
 
 describe("POST /v1/catalog/check", () => {

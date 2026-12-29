@@ -144,7 +144,8 @@ describe("wave 8b3: integración PWA y cierre P2", () => {
     assert.match(mainTs, /querySelector<HTMLElement>\("\.pc-btn-label"\)/);
 
     assert.match(indexHtml, /id="devices-panel-slot"/);
-    assert.match(indexHtml, /id="pair-redeem-name"/);
+    assert.match(indexHtml, /id="invite-redeem-name"/);
+    assert.doesNotMatch(indexHtml, /id="pair-redeem-form"/);
     assert.equal(pkgJson.dependencies?.["@fontsource-variable/doto"], undefined);
   });
 });

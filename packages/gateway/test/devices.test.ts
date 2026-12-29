@@ -5,23 +5,10 @@ import { describe, it } from "node:test";
 import { createAuthStore } from "../src/authStore.ts";
 import { loadConfig } from "../src/config.ts";
 import { createApp } from "../src/server.ts";
-import { ace, headers, openSession, startStack, TOKEN } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, openSession, startStack, TOKEN } from "./stack.ts";
 
 async function redeemLector(base: string, name?: string): Promise<string> {
-  const issuedRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: headers(),
-  });
-  assert.equal(issuedRes.status, 201);
-  const issued = await issuedRes.json() as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(name ? { code: issued.code, name } : { code: issued.code }),
-  });
-  assert.equal(redeemRes.status, 201);
-  const body = await redeemRes.json() as { token: string };
-  return body.token;
+  return (await createLectorDeviceViaDeviceFlow(base, name ?? "Dispositivo")).token;
 }
 
 function lectorHeaders(token: string, extra: Record<string, string> = {}): Record<string, string> {
@@ -331,7 +318,9 @@ describe("PATCH /v1/devices/:id", () => {
 
       const asAdmin = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(readerToken) });
       assert.equal(asAdmin.status, 200);
-      assert.deepEqual(await asAdmin.json(), { role: "admin", deviceId });
+      const asAdminBody = await asAdmin.json() as { role: string; deviceId: string };
+      assert.equal(asAdminBody.role, "admin");
+      assert.equal(asAdminBody.deviceId, deviceId);
 
       await stack.shutdown();
       const config = loadConfig({
@@ -509,7 +498,9 @@ describe("PATCH /v1/devices/:id", () => {
       }
 
       const me = await fetch(`${stack.base}/v1/me`, { headers: lectorHeaders(tokenA) });
-      assert.deepEqual(await me.json(), { role: "lector", deviceId: idA });
+      const meBody = await me.json() as { role: string; deviceId: string };
+      assert.equal(meBody.role, "lector");
+      assert.equal(meBody.deviceId, idA);
     } finally {
       await stack.close();
     }

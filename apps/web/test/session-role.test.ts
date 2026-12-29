@@ -39,21 +39,18 @@ describe("session-role", () => {
       addForm: { hidden: false },
       importSection: { hidden: false },
       manageSection: { hidden: false },
-      pairOpen: { hidden: false },
       agendaCreateDetails: { hidden: false },
       agendaImportDetails: { hidden: false },
     } as {
       addForm: HTMLElement;
       importSection: HTMLElement;
       manageSection: HTMLElement;
-      pairOpen: HTMLButtonElement;
       agendaCreateDetails: HTMLElement;
       agendaImportDetails: HTMLElement;
     };
 
     applyAdminChrome("admin", targets);
     assert.equal(targets.addForm.hidden, false);
-    assert.equal(targets.pairOpen.hidden, false);
     assert.equal(targets.agendaCreateDetails.hidden, false);
     assert.equal(targets.agendaImportDetails.hidden, false);
 
@@ -61,7 +58,6 @@ describe("session-role", () => {
     assert.equal(targets.addForm.hidden, true);
     assert.equal(targets.importSection.hidden, true);
     assert.equal(targets.manageSection.hidden, true);
-    assert.equal(targets.pairOpen.hidden, true);
     assert.equal(targets.agendaCreateDetails.hidden, true);
     assert.equal(targets.agendaImportDetails.hidden, true);
 
@@ -98,7 +94,6 @@ describe("session-role", () => {
       addForm: { hidden: false } as HTMLElement,
       importSection: { hidden: false } as HTMLElement,
       manageSection: { hidden: false } as HTMLElement,
-      pairOpen: { hidden: false } as HTMLButtonElement,
       agendaCreateDetails: { hidden: false } as HTMLElement,
       agendaImportDetails: { hidden: false } as HTMLElement,
     });
@@ -115,7 +110,6 @@ describe("session-role", () => {
     assert.equal(res1.status, "catalog-error");
     assert.equal(role, null);
     assert.equal(targets.addForm.hidden, true);
-    assert.equal(targets.pairOpen.hidden, true);
 
     // admin -> lector con fallo temporal de /v1/me
     role = "admin";
@@ -133,7 +127,6 @@ describe("session-role", () => {
     }
     assert.equal(role, null);
     assert.equal(targets.addForm.hidden, true);
-    assert.equal(targets.pairOpen.hidden, true);
 
     // lector -> admin con catálogo 503 (reintento fallido tampoco restaura ni habilita admin)
     role = "lector";
@@ -147,6 +140,5 @@ describe("session-role", () => {
     assert.equal(res3.status, "catalog-error");
     assert.equal(role, null);
     assert.equal(targets.addForm.hidden, true);
-    assert.equal(targets.pairOpen.hidden, true);
   });
 });

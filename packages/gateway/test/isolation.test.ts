@@ -5,23 +5,10 @@ import { loadConfig } from "../src/config.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
 import { HttpError } from "../src/errors.ts";
 import { createSessions } from "../src/sessions.ts";
-import { ace, headers, startStack, TOKEN } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, startStack, TOKEN } from "./stack.ts";
 
 async function redeemLector(base: string, name?: string): Promise<string> {
-  const issuedRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: headers(),
-  });
-  assert.equal(issuedRes.status, 201);
-  const issued = await issuedRes.json() as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(name ? { code: issued.code, name } : { code: issued.code }),
-  });
-  assert.equal(redeemRes.status, 201);
-  const body = await redeemRes.json() as { token: string };
-  return body.token;
+  return (await createLectorDeviceViaDeviceFlow(base, name ?? "Lector")).token;
 }
 
 function bearer(token: string, extra: Record<string, string> = {}): Record<string, string> {

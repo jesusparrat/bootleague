@@ -17,7 +17,7 @@ async function openGate(page: Page) {
     localStorage.clear();
   });
   await page.goto("/");
-  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await expect(page.locator("#gate-manual-details")).toBeVisible();
 }
 
 async function login(page: Page) {
@@ -53,7 +53,7 @@ async function signOut(page: Page) {
   await page.locator("#settings-open").click();
   await expect(page.locator("#settings-dialog")).toBeVisible();
   await page.getByRole("button", { name: "Salir" }).click();
-  await expect(page.locator("#pair-redeem-form")).toBeVisible();
+  await expect(page.locator("#gate-manual-details")).toBeVisible();
 }
 
 test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión", async ({ page }) => {

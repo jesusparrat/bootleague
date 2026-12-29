@@ -16,6 +16,7 @@ import {
   replaceEventsBySource,
   updateChannel,
   updateSource,
+  type CapabilitiesResponse,
   type Catalog,
 } from "@bootleague/domain";
 import {
@@ -49,7 +50,6 @@ import type { Config } from "./config.ts";
 import {
   applyCors,
   isApplicationJsonContentType,
-  rejectDisallowedPairingOrigin,
 } from "./cors.ts";
 import { normalizeDeviceUserCode } from "./deviceFlow.ts";
 import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
@@ -66,7 +66,6 @@ import { createLogoProxy, type LogoProxy, type LogoProxyOptions } from "./logoPr
 import { createM3uSourcesManager, type M3uSourceFetcher, type M3uSourcesManager } from "./m3uSourcesManager.ts";
 import { createM3uSourcesStore, type M3uSourcesStore } from "./m3uSourcesStore.ts";
 import { isSafeMediaPath, isUuid } from "./paths.ts";
-import { createPairingManager, type PairingManager, type PairingOptions } from "./pairing.ts";
 import {
   filterEvents,
   parseAddSource,
@@ -104,8 +103,6 @@ export type AppDeps = {
   catalog?: CatalogStore;
   health?: HealthTracker;
   healthOptions?: Omit<HealthTrackerOptions, "catalog" | "clock">;
-  pairing?: PairingManager;
-  pairingOptions?: Omit<PairingOptions, "clock">;
   authStore?: AuthStore;
   healthReportThrottle?: HealthReportThrottle;
   healthReportThrottleMs?: number;
@@ -140,10 +137,6 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const authStore = deps.authStore ?? createAuthStore({
     dbPath: config.authDbPath,
     clock: config.clock,
-  });
-  const pairing = deps.pairing ?? createPairingManager({
-    clock: config.clock,
-    ...deps.pairingOptions,
   });
   const sessions = deps.sessions ?? createSessions({
     engine,
@@ -826,6 +819,16 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return probeValue;
   }
 
+  function capabilitiesFor(ingress: IngressKind): CapabilitiesResponse {
+    return {
+      ingress,
+      inviteRedeem: true,
+      deviceFlow: true,
+      manualLogin: ingress === "admin",
+      legacyPairing: false,
+    };
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse, ingress: IngressKind) {
     security(res);
     let url: URL;
@@ -867,22 +870,16 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/v1/capabilities") {
+      sendJson(res, 200, capabilitiesFor("admin"));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/v1/pairing/redeem") {
-      if (rejectDisallowedPairingOrigin(req, res, config.corsOrigins)) return;
-      if (!isApplicationJsonContentType(req.headers["content-type"])) {
-        sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
-        return;
-      }
-      const body = await readJson(req);
-      const clientKey = pairingClientKey(req);
-      const result = pairing.redeem(body.code, clientKey);
-      if (!result.ok) {
-        sendJson(res, result.status, { error: result.error });
-        return;
-      }
-      const name = sanitizeDeviceName(body.name);
-      const { token } = authStore.createLectorDevice(name, new Date(config.clock.now()).toISOString());
-      sendJson(res, 201, { token });
+      sendJson(res, 410, {
+        error: "El emparejamiento por código de 6 dígitos ha sido retirado. Pide un enlace de invitación o vincula tu TV con código de 8 caracteres.",
+        code: "legacy_pairing_retired",
+      });
       return;
     }
 
@@ -993,6 +990,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (route.kind === "health_live") {
       sendJson(res, 200, { status: "live" });
+      return;
+    }
+    if (route.kind === "capabilities") {
+      sendJson(res, 200, capabilitiesFor("public"));
       return;
     }
     if (route.kind === "invite_redeem") {
@@ -1166,7 +1167,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (req.method === "POST" && url.pathname === "/v1/pairing") {
       if (!requireAdmin(ctx, res)) return true;
-      sendJson(res, 201, pairing.issue());
+      sendJson(res, 410, {
+        error: "El emparejamiento por código de 6 dígitos ha sido retirado. Usa Cuentas e invitaciones o Vincular TV.",
+        code: "legacy_pairing_retired",
+      });
       return true;
     }
     if (req.method === "POST" && url.pathname === "/v1/device-flow/approve") {

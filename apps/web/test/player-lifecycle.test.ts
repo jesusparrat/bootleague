@@ -111,7 +111,6 @@ function makeApi(overrides: Partial<Api> = {}): Api {
     addEvent: async () => { throw new Error("unused"); },
     removeEvent: async () => ({ catalog: emptyCatalog() }),
     importEvents: async () => { throw new Error("unused"); },
-    createPairingCode: async () => ({ code: "123456", expiresAt: new Date().toISOString() }),
     clearHlsAuth: async () => undefined,
     ...overrides,
   };

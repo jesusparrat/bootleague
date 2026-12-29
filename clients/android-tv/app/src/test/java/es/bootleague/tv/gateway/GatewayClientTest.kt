@@ -98,98 +98,6 @@ class GatewayClientTest {
     }
 
     @Test
-    fun redeemPairingDevuelveToken() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody("""{"token":"token-desde-pairing"}"""),
-        )
-        server.start()
-        val base = server.url("/").toString().trimEnd('/')
-        val client = GatewayClient(base, "")
-        val token = client.redeemPairingCode("123456")
-        assertEquals("token-desde-pairing", token)
-        val request = server.takeRequest()
-        assertEquals("/v1/pairing/redeem", request.path)
-        assertEquals("POST", request.method)
-        assertEquals(null, request.getHeader("Authorization"))
-        assertTrue(request.body.readUtf8().contains("123456"))
-        server.shutdown()
-    }
-
-    @Test
-    fun redeemPairingRechazaCodigoCorto() = runBlocking {
-        val client = GatewayClient("http://127.0.0.1:8080", "")
-        try {
-            client.redeemPairingCode("12345")
-            fail("Se esperaba GatewayException")
-        } catch (caught: GatewayException) {
-            assertTrue(caught.message!!.contains("6 dígitos"))
-        }
-    }
-
-    @Test
-    fun redeemPairingPropaga400() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(400)
-                .setBody("""{"error":"invalid_code"}"""),
-        )
-        server.start()
-        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
-        try {
-            client.redeemPairingCode("000000")
-            fail("Se esperaba GatewayException")
-        } catch (caught: GatewayException) {
-            assertEquals(400, caught.statusCode)
-            assertEquals("invalid_code", caught.message)
-        }
-        server.shutdown()
-    }
-
-    @Test
-    fun redeemPairingPropaga401() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(401)
-                .setBody("""{"error":"pairing_invalid_or_expired"}"""),
-        )
-        server.start()
-        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
-        try {
-            client.redeemPairingCode("111111")
-            fail("Se esperaba GatewayException")
-        } catch (caught: GatewayException) {
-            assertEquals(401, caught.statusCode)
-            assertEquals("pairing_invalid_or_expired", caught.message)
-        }
-        server.shutdown()
-    }
-
-    @Test
-    fun redeemPairingPropaga429() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(429)
-                .setBody("""{"error":"too_many_attempts"}"""),
-        )
-        server.start()
-        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
-        try {
-            client.redeemPairingCode("222222")
-            fail("Se esperaba GatewayException")
-        } catch (caught: GatewayException) {
-            assertEquals(429, caught.statusCode)
-            assertEquals("too_many_attempts", caught.message)
-        }
-        server.shutdown()
-    }
-
-    @Test
     fun parseaCatalogoConFuenteHlsSinAcestreamId() = runBlocking {
         val server = MockWebServer()
         server.enqueue(
@@ -231,25 +139,6 @@ class GatewayClientTest {
         assertTrue(hls.isDirectHls())
         assertTrue(hls.isPlayable())
         assertEquals(false, empty.isPlayable())
-        server.shutdown()
-    }
-
-    @Test
-    fun redeemPairingEnviaNombreDeDispositivo() = runBlocking {
-        val server = MockWebServer()
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody("""{"token":"tok-tv"}"""),
-        )
-        server.start()
-        val client = GatewayClient(server.url("/").toString().trimEnd('/'), "")
-        val token = client.redeemPairingCode("654321", deviceName = "Google Chromecast")
-        assertEquals("tok-tv", token)
-        val req = server.takeRequest()
-        val body = req.body.readUtf8()
-        assertTrue(body.contains("\"code\":\"654321\""))
-        assertTrue(body.contains("\"name\":\"Google Chromecast\""))
         server.shutdown()
     }
 

@@ -9,6 +9,7 @@ import { createAuthStore, normalizeDeviceName } from "../src/authStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
 import { createApp } from "../src/server.ts";
+import { createLectorDeviceViaDeviceFlow } from "./stack.ts";
 
 const MASTER_TOKEN = "master-token-wave8b1-devices-00000";
 
@@ -48,25 +49,8 @@ async function startGateway() {
 }
 
 async function pairDevice(base: string, name: string): Promise<{ token: string; id: string }> {
-  const issueRes = await fetch(`${base}/v1/pairing`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${MASTER_TOKEN}` },
-  });
-  assert.equal(issueRes.status, 201);
-  const { code } = (await issueRes.json()) as { code: string };
-  const redeemRes = await fetch(`${base}/v1/pairing/redeem`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, name }),
-  });
-  assert.equal(redeemRes.status, 201);
-  const { token } = (await redeemRes.json()) as { token: string };
-  const meRes = await fetch(`${base}/v1/me`, {
-    headers: { authorization: `Bearer ${token}` },
-  });
-  assert.equal(meRes.status, 200);
-  const { deviceId } = (await meRes.json()) as { deviceId: string };
-  return { token, id: deviceId };
+  const created = await createLectorDeviceViaDeviceFlow(base, name, MASTER_TOKEN);
+  return { token: created.token, id: created.deviceId };
 }
 
 const BARRIER_TIMEOUT_MS = 5_000;

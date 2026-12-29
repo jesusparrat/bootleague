@@ -20,7 +20,7 @@ import { createM3uSourcesManager, type M3uSourceFetcher } from "../src/m3uSource
 import { createM3uSourcesStore } from "../src/m3uSourcesStore.ts";
 import { SafeFetchError, type SafeFetchTransport } from "../src/safeFetch.ts";
 import { createApp } from "../src/server.ts";
-import { ace, headers, TOKEN } from "./stack.ts";
+import { ace, createLectorDeviceViaDeviceFlow, headers, TOKEN } from "./stack.ts";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -281,21 +281,7 @@ describe("endpoints /v1/m3u-sources", () => {
       throw new Error("no debería llamarse");
     });
     try {
-      // Emitir código de emparejamiento y canjear como lector
-      const pairRes = await fetch(`${stack.base}/v1/pairing`, {
-        method: "POST",
-        headers: headers(),
-      });
-      assert.equal(pairRes.status, 201);
-      const { code } = await pairRes.json() as { code: string };
-
-      const redeemRes = await fetch(`${stack.base}/v1/pairing/redeem`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ code, name: "Lector Test" }),
-      });
-      assert.equal(redeemRes.status, 201);
-      const { token: lectorToken } = await redeemRes.json() as { token: string };
+      const { token: lectorToken } = await createLectorDeviceViaDeviceFlow(stack.base, "Lector Test");
       const lectorHeaders = { authorization: `Bearer ${lectorToken}`, "content-type": "application/json" };
 
       assert.equal((await fetch(`${stack.base}/v1/m3u-sources`, { headers: lectorHeaders })).status, 403);

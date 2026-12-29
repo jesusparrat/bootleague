@@ -51,17 +51,8 @@
             <p id="invite-redeem-error" class="form-note" role="alert"></p>
           </form>
         </section>
-        <form id="pair-redeem-form" class="gate">
-          <label>Código de 6 dígitos
-            <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="16" autocomplete="one-time-code" required />
-          </label>
-          <label>Nombre de este dispositivo (opcional)
-            <input id="pair-redeem-name" name="name" type="text" maxlength="80" autocomplete="off" />
-          </label>
-          <button type="submit" class="btn-solid">Canjear código</button>
-          <p id="pair-redeem-error" class="form-note" role="alert"></p>
-        </form>
-        <details id="gate-manual-details" class="gate-code">
+        <p id="gate-public-note" class="form-note" hidden>Para entrar desde este móvil necesitas un enlace de invitación. Pídeselo a quien gestiona BootLeague y ábrelo en Safari o Chrome.</p>
+        <details id="gate-manual-details" class="gate-code" hidden>
           <summary>Clave manual</summary>
           <form id="gate" class="gate">
             <label>Clave del servidor
@@ -402,7 +393,6 @@
           <div class="settings-actions">
             <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
             <button type="button" id="link-tv-open" class="btn-outline" hidden>Vincular TV</button>
-            <button type="button" id="pair-open" class="btn-outline" hidden>Vincular dispositivo</button>
             <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
             <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
           </div>
@@ -433,26 +423,6 @@
           <button type="submit" id="link-tv-submit" class="btn-solid">Vincular TV</button>
           <p id="link-tv-status" class="form-note" role="status" aria-live="polite"></p>
         </form>
-      </div>
-    </dialog>
-
-    <dialog id="pair-dialog" class="settings-dialog pair-dialog" aria-labelledby="pair-dialog-title">
-      <div class="settings-head">
-        <h2 id="pair-dialog-title">Vincular dispositivo</h2>
-        <button type="button" id="pair-close" class="btn-outline">Cerrar</button>
-      </div>
-      <div class="settings-body">
-        <p class="session-note">Escribe este código, abre el enlace o apunta la cámara al QR en el otro dispositivo.</p>
-        <p id="pair-code" class="pair-code" aria-live="polite"></p>
-        <div id="pair-qr" class="pair-qr" hidden></div>
-        <p id="pair-link" class="pair-link"></p>
-        <p id="pair-countdown" class="form-note" role="timer"></p>
-        <div class="pair-actions">
-          <button type="button" id="pair-copy" class="btn-solid">Copiar código</button>
-          <button type="button" id="pair-copy-link" class="btn-outline" disabled>Copiar enlace</button>
-          <button type="button" id="pair-renew" class="btn-outline" hidden>Generar otro</button>
-        </div>
-        <p id="pair-status" class="form-note" role="status"></p>
       </div>
     </dialog>
 

@@ -58,11 +58,9 @@ fun SettingsScreen(
     onSelectPalette: (BootLeaguePalette) -> Unit,
     onGatewayChange: (String) -> Unit,
     onTokenChange: (String) -> Unit,
-    onPairingCodeChange: (String) -> Unit,
     onAuthModeChange: (ConnectionAuthMode) -> Unit,
     onTest: () -> Unit,
     onSave: () -> Unit,
-    onRedeemPairingAndSave: () -> Unit,
     onStartDeviceFlow: () -> Unit,
     onCancelDeviceFlow: () -> Unit,
     onUnlink: () -> Unit,
@@ -226,20 +224,6 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    ConnectionAuthMode.Pairing -> {
-                        SettingsField(
-                            label = "Código de 6 dígitos",
-                            value = ui.pairingCode,
-                            placeholder = "123456",
-                            onValueChange = onPairingCodeChange,
-                            keyboardType = KeyboardType.Number,
-                        )
-                        Text(
-                            text = "Genera el código desde Ajustes en la web de BootLeague. Son 6 números.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = activePalette.ink2,
-                        )
-                    }
                     ConnectionAuthMode.Token -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -294,30 +278,7 @@ fun SettingsScreen(
                                 )
                             }
                             TvButton(
-                                text = "Código de 6 dígitos",
-                                variant = TvButtonVariant.Secondary,
-                                onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
-                            )
-                            TvButton(
                                 text = "Clave manual",
-                                variant = TvButtonVariant.Secondary,
-                                onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
-                            )
-                        }
-                        ConnectionAuthMode.Pairing -> {
-                            TvButton(
-                                text = if (ui.busy) "Canjeando…" else "Canjear código y guardar",
-                                variant = TvButtonVariant.Primary,
-                                onClick = onRedeemPairingAndSave,
-                                enabled = !ui.busy && ui.pairingCode.length == 6,
-                            )
-                            TvButton(
-                                text = "Vincular desde móvil",
-                                variant = TvButtonVariant.Secondary,
-                                onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
-                            )
-                            TvButton(
-                                text = "Usar clave manual",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
                             )
@@ -339,11 +300,6 @@ fun SettingsScreen(
                                 text = "Vincular desde móvil",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
-                            )
-                            TvButton(
-                                text = "Código de 6 dígitos",
-                                variant = TvButtonVariant.Secondary,
-                                onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
                             )
                         }
                     }
@@ -499,11 +455,6 @@ fun SettingsScreen(
                                 onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
                             )
                             TvChip(
-                                text = "Código de 6 dígitos",
-                                selected = ui.authMode == ConnectionAuthMode.Pairing,
-                                onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
-                            )
-                            TvChip(
                                 text = "Clave manual",
                                 selected = ui.authMode == ConnectionAuthMode.Token,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
@@ -550,20 +501,6 @@ fun SettingsScreen(
                                         color = activePalette.ink2,
                                     )
                                 }
-                            }
-                            ConnectionAuthMode.Pairing -> {
-                                SettingsField(
-                                    label = "Código de emparejamiento",
-                                    value = ui.pairingCode,
-                                    placeholder = "123456",
-                                    onValueChange = onPairingCodeChange,
-                                    keyboardType = KeyboardType.Number,
-                                )
-                                Text(
-                                    text = "Pide el código desde Ajustes en la web de BootLeague. Son 6 números.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = activePalette.ink2,
-                                )
                             }
                             ConnectionAuthMode.Token -> {
                                 Row(
@@ -619,14 +556,6 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                ConnectionAuthMode.Pairing -> {
-                                    TvButton(
-                                        text = if (ui.busy) "Canjeando…" else "Canjear código y guardar",
-                                        variant = TvButtonVariant.Primary,
-                                        onClick = onRedeemPairingAndSave,
-                                        enabled = !ui.busy && ui.pairingCode.length == 6,
-                                    )
-                                }
                                 ConnectionAuthMode.Token -> {
                                     TvButton(
                                         text = if (ui.busy) "Probando…" else "Probar conexión",
@@ -678,7 +607,7 @@ fun SettingsScreen(
                                 text = "Volver a emparejar",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = {
-                                    onAuthModeChange(ConnectionAuthMode.Pairing)
+                                    onAuthModeChange(ConnectionAuthMode.DeviceFlow)
                                     panelState = SettingsPanelStateMachine.openRepair(panelState)
                                 },
                             )

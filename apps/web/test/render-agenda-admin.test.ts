@@ -187,7 +187,6 @@ function applyAgendaChrome(role: SessionRole | null) {
     addForm: dom.addForm,
     importSection: dom.importSection,
     manageSection: dom.manageChannelsSection,
-    pairOpen: dom.pairOpen,
     agendaCreateDetails: dom.agendaCreateDetails,
     agendaImportDetails: dom.agendaImportDetails,
   });
