@@ -3,6 +3,10 @@ package es.bootleague.tv.gateway
 import android.os.Build
 import es.bootleague.tv.domain.ApiErrorBody
 import es.bootleague.tv.domain.Catalog
+import es.bootleague.tv.domain.DeviceFlowPollRequest
+import es.bootleague.tv.domain.DeviceFlowPollResponse
+import es.bootleague.tv.domain.DeviceFlowStartRequest
+import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.domain.EventsResponse
 import es.bootleague.tv.domain.OpenSessionRequest
 import es.bootleague.tv.domain.PairingRedeemRequest
@@ -32,6 +36,14 @@ sealed class LogoFetchResult {
     data class Ok(val bytes: ByteArray) : LogoFetchResult()
     data object TransientFailure : LogoFetchResult()
     data object PermanentFailure : LogoFetchResult()
+}
+
+sealed class DeviceFlowPollOutcome {
+    data class Pending(val expiresAt: String?, val intervalSec: Int) : DeviceFlowPollOutcome()
+    data class Approved(val token: String, val deviceName: String?) : DeviceFlowPollOutcome()
+    data class SlowDown(val retryAfterSec: Int) : DeviceFlowPollOutcome()
+    data class Expired(val message: String) : DeviceFlowPollOutcome()
+    data class Failed(val message: String, val statusCode: Int = 0) : DeviceFlowPollOutcome()
 }
 
 class GatewayClient(
@@ -119,6 +131,103 @@ class GatewayClient(
         val text = executeCancellable(request)
         return decode(text, PairingRedeemResponse.serializer()).token
     }
+
+    suspend fun startDeviceFlow(deviceName: String = defaultDeviceName()): DeviceFlowStartResponse {
+        val cleanName = deviceName.trim().ifBlank { "Android TV" }
+        val payload = json.encodeToString(
+            DeviceFlowStartRequest.serializer(),
+            DeviceFlowStartRequest(deviceName = cleanName),
+        )
+        val request = Request.Builder()
+            .url(GatewayUrl.resolve(baseUrl, "/v1/device-flow/start"))
+            .post(payload.toRequestBody(JSON))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+        val text = executeCancellable(request)
+        return decode(text, DeviceFlowStartResponse.serializer())
+    }
+
+    suspend fun pollDeviceFlow(pollSecret: String): DeviceFlowPollOutcome {
+        val payload = json.encodeToString(
+            DeviceFlowPollRequest.serializer(),
+            DeviceFlowPollRequest(pollSecret = pollSecret.trim()),
+        )
+        val request = Request.Builder()
+            .url(GatewayUrl.resolve(baseUrl, "/v1/device-flow/poll"))
+            .post(payload.toRequestBody(JSON))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .build()
+        return executeCancellableDeviceFlowPoll(request)
+    }
+
+    private suspend fun executeCancellableDeviceFlowPoll(request: Request): DeviceFlowPollOutcome =
+        suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isCancelled) return
+                        continuation.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            val text = it.body?.string().orEmpty()
+                            if (it.isSuccessful) {
+                                val parsed = try {
+                                    decode(text, DeviceFlowPollResponse.serializer())
+                                } catch (error: Exception) {
+                                    if (!continuation.isCancelled) {
+                                        continuation.resume(
+                                            DeviceFlowPollOutcome.Failed(
+                                                error.message ?: "Respuesta inesperada del servidor.",
+                                                it.code,
+                                            ),
+                                        )
+                                    }
+                                    return
+                                }
+                                val outcome = when (parsed.status) {
+                                    "approved" -> {
+                                        val token = parsed.token?.trim().orEmpty()
+                                        if (token.isEmpty()) {
+                                            DeviceFlowPollOutcome.Failed("Falta el token de acceso.", it.code)
+                                        } else {
+                                            DeviceFlowPollOutcome.Approved(token, parsed.deviceName)
+                                        }
+                                    }
+                                    else -> DeviceFlowPollOutcome.Pending(
+                                        expiresAt = parsed.expiresAt,
+                                        intervalSec = (parsed.intervalSec ?: 5).coerceAtLeast(3),
+                                    )
+                                }
+                                if (!continuation.isCancelled) continuation.resume(outcome)
+                                return
+                            }
+
+                            val errBody = runCatching {
+                                json.decodeFromString(ApiErrorBody.serializer(), text)
+                            }.getOrNull()
+                            val msg = errBody?.error ?: "No se ha podido comprobar el estado."
+                            val retryAfterSec = it.header("Retry-After")?.trim()?.toIntOrNull()?.coerceAtLeast(3) ?: 5
+                            val outcome = when {
+                                it.code == 410 || errBody?.code == "device_flow_expired" ->
+                                    DeviceFlowPollOutcome.Expired(msg)
+                                it.code == 429 && errBody?.code == "slow_down" ->
+                                    DeviceFlowPollOutcome.SlowDown(retryAfterSec)
+                                it.code == 429 ->
+                                    DeviceFlowPollOutcome.SlowDown(retryAfterSec)
+                                else -> DeviceFlowPollOutcome.Failed(msg, it.code)
+                            }
+                            if (!continuation.isCancelled) continuation.resume(outcome)
+                        }
+                    }
+                },
+            )
+        }
 
     fun resolveManifestUrl(manifestPath: String): String = GatewayUrl.resolve(baseUrl, manifestPath)
 

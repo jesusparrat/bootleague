@@ -51,6 +51,7 @@ import {
   isApplicationJsonContentType,
   rejectDisallowedPairingOrigin,
 } from "./cors.ts";
+import { normalizeDeviceUserCode } from "./deviceFlow.ts";
 import { createEngine, type Engine, type EngineResponse } from "./engine.ts";
 import { HttpError, type UpstreamReason } from "./errors.ts";
 import { createHealthTracker, type HealthTracker, type HealthTrackerOptions } from "./healthTracker.ts";
@@ -212,6 +213,36 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const inviteTokenLimiter = createBoundedRateLimiter({
     limit: config.inviteTokenRateLimit,
     windowMs: config.inviteRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const deviceFlowStartIpLimiter = createBoundedRateLimiter({
+    limit: config.deviceFlowStartIpRateLimit,
+    windowMs: config.deviceFlowRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const deviceFlowApproveIpLimiter = createBoundedRateLimiter({
+    limit: config.deviceFlowApproveIpRateLimit,
+    windowMs: config.deviceFlowRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const deviceFlowApproveCodeLimiter = createBoundedRateLimiter({
+    limit: config.deviceFlowApproveCodeRateLimit,
+    windowMs: config.deviceFlowRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const deviceFlowPollIpLimiter = createBoundedRateLimiter({
+    limit: config.deviceFlowPollIpRateLimit,
+    windowMs: config.deviceFlowPollRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const deviceFlowPollSecretLimiter = createBoundedRateLimiter({
+    limit: config.deviceFlowPollSecretRateLimit,
+    windowMs: config.deviceFlowPollRateWindowMs,
     maxKeys: publicRateLimitMaxKeys,
     clock: config.clock,
   });
@@ -378,7 +409,8 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     res: ServerResponse,
     cookieHeader: string | undefined,
     ingress: IngressKind,
-  ): AuthContext | null {
+    opts: { deferSideEffects?: boolean } = {},
+  ): { ctx: AuthContext; applySideEffects: () => void } | null {
     const now = config.clock.now();
     const verified = sessionCookies.verify(cookieHeader, now);
     if (!verified.ok) return null;
@@ -386,16 +418,24 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (!info) return null;
     if (!tokenHashMatchesPrefix(info.tokenHash, verified.tokenHashPrefix)) return null;
     if (ingress === "public" && info.role !== "lector") return null;
-    authStore.touchLastSeen(info.deviceId, now);
-    if (sessionCookies.shouldRenew(cookieHeader, now, config.sessionCookieTtlSec)) {
-      appendSetCookie(res, issueSessionCookie(req, info.deviceId, info.tokenHash, ingress));
+    const applySideEffects = () => {
+      authStore.touchLastSeen(info.deviceId, now);
+      if (sessionCookies.shouldRenew(cookieHeader, now, config.sessionCookieTtlSec)) {
+        appendSetCookie(res, issueSessionCookie(req, info.deviceId, info.tokenHash, ingress));
+      }
+    };
+    if (!opts.deferSideEffects) {
+      applySideEffects();
     }
     return {
-      deviceId: info.deviceId,
-      role: info.role,
-      isMaster: false,
-      accountId: info.accountId,
-      accountName: info.accountName,
+      ctx: {
+        deviceId: info.deviceId,
+        role: info.role,
+        isMaster: false,
+        accountId: info.accountId,
+        accountName: info.accountName,
+      },
+      applySideEffects,
     };
   }
 
@@ -490,6 +530,178 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     appendSetCookie(res, clearSessionSetCookie(secure));
     appendSetCookie(res, clearHlsSetCookie(secure));
     sendJson(res, 200, { ok: true });
+  }
+
+  async function handleDeviceFlowStart(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!isApplicationJsonContentType(req.headers["content-type"])) {
+      sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
+      return;
+    }
+    const clientIp = resolveClientIp(req, config.trustedProxyIps);
+    const ipKey = normalizeRateLimitIpKey(clientIp);
+    const ipHit = deviceFlowStartIpLimiter.consume(ipKey);
+    if (!ipHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiadas solicitudes de vinculación. Espera unos minutos.", code: "too_many_attempts" },
+        { "retry-after": String(ipHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const body = await readJson(req);
+    const deviceName = sanitizeDeviceName(body.deviceName ?? "Android TV");
+    const started = authStore.startDeviceFlow(deviceName, config.clock.now());
+    if (!started.ok) {
+      sendJson(res, started.status, { error: started.error, code: started.code });
+      return;
+    }
+    sendJson(res, 201, {
+      userCode: started.userCode,
+      pollSecret: started.pollSecret,
+      expiresAt: started.expiresAt,
+      expiresInSec: started.expiresInSec,
+      intervalSec: started.intervalSec,
+    });
+  }
+
+  async function handleDeviceFlowPoll(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (!isApplicationJsonContentType(req.headers["content-type"])) {
+      sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
+      return;
+    }
+    const clientIp = resolveClientIp(req, config.trustedProxyIps);
+    const ipKey = normalizeRateLimitIpKey(clientIp);
+    const ipHit = deviceFlowPollIpLimiter.consume(ipKey);
+    if (!ipHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiadas comprobaciones. Espera un momento.", code: "too_many_attempts" },
+        { "retry-after": String(ipHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const body = await readJson(req);
+    const pollSecret = stringField(body.pollSecret).trim();
+    if (!pollSecret || pollSecret.length > 256) {
+      sendJson(res, 400, { error: "Falta pollSecret.", code: "invalid_poll_secret" });
+      return;
+    }
+
+    const secretKey = createHash("sha256").update(pollSecret, "utf8").digest("hex");
+    const secretHit = deviceFlowPollSecretLimiter.consume(secretKey);
+    if (!secretHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiadas comprobaciones sobre esta solicitud. Espera un momento.", code: "too_many_attempts" },
+        { "retry-after": String(secretHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const polled = authStore.pollDeviceFlow(pollSecret, config.clock.now());
+    if (!polled.ok) {
+      const extraHeaders = polled.status === 429
+        ? { "retry-after": String(polled.retryAfterSec) }
+        : undefined;
+      sendJson(res, polled.status, { error: polled.error, code: polled.code }, extraHeaders);
+      return;
+    }
+    if (polled.state === "pending") {
+      sendJson(res, 200, {
+        status: "pending",
+        expiresAt: polled.expiresAt,
+        intervalSec: polled.intervalSec,
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      status: "approved",
+      token: polled.token,
+      deviceId: polled.deviceId,
+      deviceName: polled.deviceName,
+      role: polled.role,
+      accountId: polled.accountId,
+    });
+  }
+
+  async function handleDeviceFlowApprove(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ctx: AuthContext,
+  ): Promise<void> {
+    if (!isApplicationJsonContentType(req.headers["content-type"])) {
+      sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
+      return;
+    }
+
+    // Límite fail-closed por IP (/64 en IPv6) antes de consultar SQLite: bloquea aunque el código sea correcto.
+    const clientIp = resolveClientIp(req, config.trustedProxyIps);
+    const ipKey = normalizeRateLimitIpKey(clientIp);
+    const ipHit = deviceFlowApproveIpLimiter.consume(ipKey);
+    if (!ipHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiados intentos de vinculación. Espera unos minutos.", code: "too_many_attempts" },
+        { "retry-after": String(ipHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const body = await readJson(req);
+    const normalizedCode = normalizeDeviceUserCode(body.code);
+    if (!normalizedCode) {
+      sendJson(res, 400, {
+        error: "El código debe tener 8 caracteres válidos (sin 0, O, 1 ni I).",
+        code: "invalid_code",
+      });
+      return;
+    }
+
+    // Límite fail-closed por código antes de consultar SQLite: bloquea aunque se acierte tras agotarse.
+    const codeKey = createHash("sha256").update(normalizedCode, "utf8").digest("hex");
+    const codeHit = deviceFlowApproveCodeLimiter.consume(codeKey);
+    if (!codeHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiados intentos sobre este código. Genera uno nuevo en la TV.", code: "too_many_attempts" },
+        { "retry-after": String(codeHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const requestedDeviceName = optionalString(body.deviceName);
+    const approved = authStore.approveDeviceFlow({
+      normalizedCode,
+      approverDeviceId: ctx.deviceId,
+      accountId: ctx.accountId ?? null,
+      requestedDeviceName,
+      nowMs: config.clock.now(),
+      maxDevicesPerAccount: config.maxDevicesPerAccount,
+    });
+    if (!approved.ok) {
+      sendJson(res, approved.status, { error: approved.error, code: approved.code });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      deviceId: approved.deviceId,
+      deviceName: approved.deviceName,
+      role: approved.role,
+      accountId: approved.accountId,
+    });
   }
 
   function maybeRenewHlsCookie(
@@ -657,12 +869,23 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/device-flow/start") {
+      await handleDeviceFlowStart(req, res);
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/v1/device-flow/poll") {
+      await handleDeviceFlowPoll(req, res);
+      return;
+    }
+
     if (url.pathname.startsWith("/v1/")) {
       const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
       const authHeader = headerOne(req.headers.authorization) ?? undefined;
       const hasAuthHeader = Boolean(authHeader?.trim());
       let ctx: AuthContext | null = null;
       let usedCookieAuth = false;
+      let applyCookieSideEffects: (() => void) | null = null;
 
       if (hasAuthHeader) {
         const authResult = authStore.resolveBearer(authHeader, config.token);
@@ -674,9 +897,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           return;
         }
       } else {
-        const cookieCtx = resolveSessionCookie(req, res, cookieHeader, "admin");
-        if (cookieCtx) {
-          ctx = cookieCtx;
+        const cookieResolved = resolveSessionCookie(req, res, cookieHeader, "admin", {
+          deferSideEffects: true,
+        });
+        if (cookieResolved) {
+          ctx = cookieResolved.ctx;
+          applyCookieSideEffects = cookieResolved.applySideEffects;
           usedCookieAuth = true;
         } else if (isHlsReadRequest(req.method, url.pathname)) {
           const verified = hlsCookies.verify(cookieHeader, config.clock.now());
@@ -709,6 +935,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       if (usedCookieAuth && isMutatingMethod(req.method)) {
         if (!requireCsrf(req, res, "admin")) return;
       }
+      applyCookieSideEffects?.();
 
       if (await routeApi(req, res, url, ctx, "admin")) return;
       sendJson(res, 404, { error: "No existe." });
@@ -747,6 +974,14 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (route.kind === "auth_logout") {
       const hasBearer = Boolean(headerOne(req.headers.authorization)?.trim());
       handleLogout(req, res, "public", hasBearer);
+      return;
+    }
+    if (route.kind === "device_flow_start") {
+      await handleDeviceFlowStart(req, res);
+      return;
+    }
+    if (route.kind === "device_flow_poll") {
+      await handleDeviceFlowPoll(req, res);
       return;
     }
     if (route.kind === "static") {
@@ -790,6 +1025,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     let ctx: AuthContext | null = null;
     let usedCookieAuth = false;
+    let applyCookieSideEffects: (() => void) | null = null;
     if (hasAuthHeader) {
       const authResult = authStore.resolveBearer(authHeader, config.token);
       if (authResult.ok && !authResult.ctx.isMaster && authResult.ctx.role === "lector") {
@@ -803,9 +1039,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
 
     if (!ctx && hasSessionCookie) {
-      const cookieCtx = resolveSessionCookie(req, res, cookieHeader, "public");
-      if (cookieCtx) {
-        ctx = cookieCtx;
+      const cookieResolved = resolveSessionCookie(req, res, cookieHeader, "public", {
+        deferSideEffects: true,
+      });
+      if (cookieResolved) {
+        ctx = cookieResolved.ctx;
+        applyCookieSideEffects = cookieResolved.applySideEffects;
         usedCookieAuth = true;
       }
     }
@@ -835,6 +1074,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (usedCookieAuth && isMutatingMethod(req.method)) {
       if (!requireCsrf(req, res, "public")) return;
     }
+    applyCookieSideEffects?.();
 
     const deviceLimiter = route.kind === "hls" ? publicHlsLimiter : publicApiLimiter;
     const deviceHit = deviceLimiter.consume(ctx.deviceId);
@@ -894,6 +1134,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (req.method === "POST" && url.pathname === "/v1/pairing") {
       if (!requireAdmin(ctx, res)) return true;
       sendJson(res, 201, pairing.issue());
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/device-flow/approve") {
+      await handleDeviceFlowApprove(req, res, ctx);
       return true;
     }
     if (req.method === "GET" && url.pathname === "/v1/devices") {

@@ -91,6 +91,7 @@ data class EventsResponse(
 @Serializable
 data class ApiErrorBody(
     val error: String? = null,
+    val code: String? = null,
 )
 
 @Serializable
@@ -107,4 +108,35 @@ data class PairingRedeemRequest(
 @Serializable
 data class PairingRedeemResponse(
     val token: String,
+)
+
+@Serializable
+data class DeviceFlowStartRequest(
+    val deviceName: String? = null,
+)
+
+@Serializable
+data class DeviceFlowStartResponse(
+    val userCode: String,
+    val pollSecret: String,
+    val expiresAt: String,
+    val expiresInSec: Int = 600,
+    val intervalSec: Int = 5,
+)
+
+@Serializable
+data class DeviceFlowPollRequest(
+    val pollSecret: String,
+)
+
+@Serializable
+data class DeviceFlowPollResponse(
+    val status: String,
+    val expiresAt: String? = null,
+    val intervalSec: Int? = null,
+    val token: String? = null,
+    val deviceId: String? = null,
+    val deviceName: String? = null,
+    val role: String? = null,
+    val accountId: String? = null,
 )

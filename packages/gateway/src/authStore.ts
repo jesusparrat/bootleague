@@ -1,8 +1,21 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { chmodSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.ts";
+import {
+  DEVICE_FLOW_MIN_POLL_INTERVAL_MS,
+  DEVICE_FLOW_POLL_INTERVAL_SEC,
+  DEVICE_FLOW_TTL_MS,
+  generateDeviceUserCode,
+} from "./deviceFlow.ts";
 
 const META_HMAC_KEY = "hls_hmac_secret";
 const META_SESSION_HMAC_KEY = "session_hmac_secret";
@@ -113,6 +126,52 @@ export type RedeemInviteResult =
   | { ok: false; status: 401; error: string; code: "invite_invalid_or_expired" }
   | { ok: false; status: 409; error: string; code: "account_device_quota" };
 
+export type StartDeviceFlowResult =
+  | {
+    ok: true;
+    status: 201;
+    userCode: string;
+    pollSecret: string;
+    expiresAt: string;
+    expiresInSec: number;
+    intervalSec: number;
+  }
+  | { ok: false; status: 503; error: string; code: "device_flow_capacity" };
+
+export type ApproveDeviceFlowResult =
+  | {
+    ok: true;
+    status: 200;
+    deviceId: string;
+    deviceName: string;
+    role: "lector";
+    accountId: string | null;
+  }
+  | { ok: false; status: 401; error: string; code: "device_flow_invalid_or_expired" }
+  | { ok: false; status: 409; error: string; code: "account_device_quota" };
+
+export type PollDeviceFlowResult =
+  | {
+    ok: true;
+    status: 200;
+    state: "pending";
+    expiresAt: string;
+    intervalSec: number;
+  }
+  | {
+    ok: true;
+    status: 200;
+    state: "approved";
+    token: string;
+    deviceId: string;
+    deviceName: string;
+    role: "lector";
+    accountId: string | null;
+  }
+  | { ok: false; status: 401; error: string; code: "device_flow_invalid_or_expired" }
+  | { ok: false; status: 410; error: string; code: "device_flow_expired" }
+  | { ok: false; status: 429; error: string; code: "slow_down"; retryAfterSec: number };
+
 export type AuthStore = {
   resolveBearer(authorization: string | undefined, masterToken: string): ResolveAuthResult;
   touchLastSeen(deviceId: string, nowMs: number): void;
@@ -136,6 +195,16 @@ export type AuthStore = {
     nowMs: number,
     maxDevicesPerAccount: number,
   ): RedeemInviteResult;
+  startDeviceFlow(deviceName: string, nowMs: number, opts?: { ttlMs?: number; maxPending?: number }): StartDeviceFlowResult;
+  approveDeviceFlow(input: {
+    normalizedCode: string;
+    approverDeviceId: string;
+    accountId: string | null;
+    requestedDeviceName?: string | null;
+    nowMs: number;
+    maxDevicesPerAccount: number;
+  }): ApproveDeviceFlowResult;
+  pollDeviceFlow(pollSecret: string, nowMs: number, minIntervalMs?: number): PollDeviceFlowResult;
   close(): void;
 };
 
@@ -240,6 +309,21 @@ export function createAuthStore(opts: {
         used_device_id TEXT REFERENCES devices(id),
         revoked_at TEXT
       );
+      CREATE TABLE IF NOT EXISTS device_flow_requests (
+        id TEXT PRIMARY KEY,
+        user_code_hash TEXT NOT NULL UNIQUE,
+        poll_secret_hash TEXT NOT NULL UNIQUE,
+        device_name TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending','approved','consumed','expired')),
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        last_polled_at TEXT,
+        approved_at TEXT,
+        approved_by_device_id TEXT,
+        issued_device_id TEXT REFERENCES devices(id),
+        issued_token_enc TEXT,
+        consumed_at TEXT
+      );
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -250,6 +334,7 @@ export function createAuthStore(opts: {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_devices_account_id ON devices(account_id);
       CREATE INDEX IF NOT EXISTS idx_invites_account_id ON invites(account_id);
+      CREATE INDEX IF NOT EXISTS idx_device_flow_expires ON device_flow_requests(expires_at);
     `);
 
     const secretBytes = randomBytes(32).toString("base64url");
@@ -286,6 +371,44 @@ export function createAuthStore(opts: {
 
   function hashToken(token: string): string {
     return createHash("sha256").update(token, "utf8").digest("hex");
+  }
+
+  function deriveDeviceFlowEncKey(): Buffer {
+    const row = db
+      .prepare("SELECT value FROM meta WHERE key = ? LIMIT 1")
+      .get(META_SESSION_HMAC_KEY) as { value: string } | undefined;
+    if (!row?.value) throw new Error("Secreto de sesión no inicializado.");
+    return createHash("sha256")
+      .update("bootleague-device-flow-token-v1:")
+      .update(Buffer.from(row.value, "base64url"))
+      .digest();
+  }
+
+  function encryptDeviceFlowToken(requestId: string, token: string): string {
+    const key = deriveDeviceFlowEncKey();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from(requestId, "utf8"));
+    const ct = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `v1:${iv.toString("base64url")}:${tag.toString("base64url")}:${ct.toString("base64url")}`;
+  }
+
+  function decryptDeviceFlowToken(requestId: string, encoded: string): string | null {
+    const parts = encoded.split(":");
+    if (parts.length !== 4 || parts[0] !== "v1") return null;
+    try {
+      const key = deriveDeviceFlowEncKey();
+      const iv = Buffer.from(parts[1]!, "base64url");
+      const tag = Buffer.from(parts[2]!, "base64url");
+      const ct = Buffer.from(parts[3]!, "base64url");
+      const decipher = createDecipheriv("aes-256-gcm", key, iv);
+      decipher.setAAD(Buffer.from(requestId, "utf8"));
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+    } catch {
+      return null;
+    }
   }
 
   function readPublicDevice(id: string): PublicDevice | undefined {
@@ -464,6 +587,11 @@ export function createAuthStore(opts: {
           };
         }
         db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").run(revokedAtIso, id);
+        db.prepare(
+          `UPDATE device_flow_requests
+           SET status = 'consumed', issued_token_enc = NULL, consumed_at = COALESCE(consumed_at, ?)
+           WHERE issued_device_id = ?`,
+        ).run(revokedAtIso, id);
         lastSeenWrites.delete(id);
         db.exec("COMMIT");
         return { ok: true, status: 200 };
@@ -617,6 +745,11 @@ export function createAuthStore(opts: {
           .run(revokedAtIso, accountId);
         db.prepare("UPDATE devices SET revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ?")
           .run(revokedAtIso, accountId);
+        db.prepare(
+          `UPDATE device_flow_requests
+           SET status = 'consumed', issued_token_enc = NULL, consumed_at = COALESCE(consumed_at, ?)
+           WHERE issued_device_id IN (SELECT id FROM devices WHERE account_id = ?)`,
+        ).run(revokedAtIso, accountId);
 
         for (const deviceId of deviceIds) {
           lastSeenWrites.delete(deviceId);
@@ -803,6 +936,292 @@ export function createAuthStore(opts: {
       } catch {
         db.exec("ROLLBACK");
         throw new Error("No se ha podido canjear la invitación.");
+      }
+    },
+
+    startDeviceFlow(deviceName, nowMs, flowOpts) {
+      const ttlMs = flowOpts?.ttlMs ?? DEVICE_FLOW_TTL_MS;
+      const maxPending = flowOpts?.maxPending ?? 500;
+      const nowIso = new Date(nowMs).toISOString();
+      const expiresAtIso = new Date(nowMs + ttlMs).toISOString();
+      const pruneBeforeIso = new Date(nowMs - 3_600_000).toISOString();
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare(
+          "DELETE FROM device_flow_requests WHERE expires_at < ? OR (status IN ('consumed','expired') AND created_at < ?)",
+        ).run(pruneBeforeIso, pruneBeforeIso);
+
+        const activeCount = db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM device_flow_requests WHERE status IN ('pending','approved') AND expires_at > ?",
+          )
+          .get(nowIso) as { n: number };
+        if (activeCount.n >= maxPending) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 503,
+            error: "Hay demasiadas vinculaciones de TV en curso. Inténtalo de nuevo en unos minutos.",
+            code: "device_flow_capacity",
+          };
+        }
+
+        const id = randomUUID();
+        const pollSecret = randomBytes(32).toString("base64url");
+        const pollSecretHash = hashToken(pollSecret);
+
+        let formattedCode = "";
+        let inserted = false;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const generated = generateDeviceUserCode();
+          const userCodeHash = hashToken(generated.normalized);
+          const collision = db
+            .prepare("SELECT 1 FROM device_flow_requests WHERE user_code_hash = ? LIMIT 1")
+            .get(userCodeHash);
+          if (collision) continue;
+          db.prepare(
+            `INSERT INTO device_flow_requests
+              (id, user_code_hash, poll_secret_hash, device_name, status, created_at, expires_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
+          ).run(id, userCodeHash, pollSecretHash, deviceName, nowIso, expiresAtIso);
+          formattedCode = generated.formatted;
+          inserted = true;
+          break;
+        }
+        if (!inserted) {
+          db.exec("ROLLBACK");
+          throw new Error("No se ha podido generar un código único.");
+        }
+
+        db.exec("COMMIT");
+        return {
+          ok: true,
+          status: 201,
+          userCode: formattedCode,
+          pollSecret,
+          expiresAt: expiresAtIso,
+          expiresInSec: Math.round(ttlMs / 1_000),
+          intervalSec: DEVICE_FLOW_POLL_INTERVAL_SEC,
+        };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido iniciar la vinculación de TV.");
+      }
+    },
+
+    approveDeviceFlow(input) {
+      const invalid: ApproveDeviceFlowResult = {
+        ok: false,
+        status: 401,
+        error: "El código no es válido o ha caducado.",
+        code: "device_flow_invalid_or_expired",
+      };
+      const codeHash = hashToken(input.normalizedCode);
+      const nowIso = new Date(input.nowMs).toISOString();
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db
+          .prepare(
+            `SELECT id, device_name, status, expires_at
+             FROM device_flow_requests
+             WHERE user_code_hash = ? LIMIT 1`,
+          )
+          .get(codeHash) as {
+          id: string;
+          device_name: string;
+          status: string;
+          expires_at: string;
+        } | undefined;
+
+        if (!row || row.status !== "pending") {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+        const expiresMs = Date.parse(row.expires_at);
+        if (!Number.isFinite(expiresMs) || expiresMs <= input.nowMs) {
+          db.prepare("UPDATE device_flow_requests SET status = 'expired', issued_token_enc = NULL WHERE id = ?")
+            .run(row.id);
+          db.exec("COMMIT");
+          return invalid;
+        }
+
+        if (input.accountId !== null) {
+          const accountRow = db
+            .prepare("SELECT revoked_at FROM accounts WHERE id = ? LIMIT 1")
+            .get(input.accountId) as { revoked_at: string | null } | undefined;
+          if (!accountRow || accountRow.revoked_at) {
+            db.exec("ROLLBACK");
+            return invalid;
+          }
+          const countRow = db
+            .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND revoked_at IS NULL")
+            .get(input.accountId) as { n: number };
+          if (countRow.n >= input.maxDevicesPerAccount) {
+            db.exec("ROLLBACK");
+            return {
+              ok: false,
+              status: 409,
+              error: "Esta cuenta ya ha alcanzado el límite de dispositivos.",
+              code: "account_device_quota",
+            };
+          }
+        }
+
+        const finalDeviceName = input.requestedDeviceName?.trim()
+          ? sanitizeDeviceName(input.requestedDeviceName)
+          : row.device_name;
+        const deviceToken = randomBytes(32).toString("base64url");
+        const deviceId = randomUUID();
+        const deviceTokenHash = hashToken(deviceToken);
+
+        db.prepare(
+          "INSERT INTO devices (id, name, role, token_hash, account_id, created_at) VALUES (?, ?, 'lector', ?, ?, ?)",
+        ).run(deviceId, finalDeviceName, deviceTokenHash, input.accountId, nowIso);
+
+        const encryptedToken = encryptDeviceFlowToken(row.id, deviceToken);
+        const updated = db
+          .prepare(
+            `UPDATE device_flow_requests
+             SET status = 'approved',
+                 device_name = ?,
+                 approved_at = ?,
+                 approved_by_device_id = ?,
+                 issued_device_id = ?,
+                 issued_token_enc = ?
+             WHERE id = ? AND status = 'pending'`,
+          )
+          .run(finalDeviceName, nowIso, input.approverDeviceId, deviceId, encryptedToken, row.id);
+        if (Number(updated.changes) !== 1) {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+
+        db.exec("COMMIT");
+        return {
+          ok: true,
+          status: 200,
+          deviceId,
+          deviceName: finalDeviceName,
+          role: "lector",
+          accountId: input.accountId,
+        };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido aprobar la vinculación de TV.");
+      }
+    },
+
+    pollDeviceFlow(pollSecret, nowMs, minIntervalMs = DEVICE_FLOW_MIN_POLL_INTERVAL_MS) {
+      const invalid: PollDeviceFlowResult = {
+        ok: false,
+        status: 401,
+        error: "La solicitud de vinculación no es válida o ya se ha completado.",
+        code: "device_flow_invalid_or_expired",
+      };
+      const cleanSecret = pollSecret.trim();
+      if (!cleanSecret) return invalid;
+      const secretHash = hashToken(cleanSecret);
+      const nowIso = new Date(nowMs).toISOString();
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db
+          .prepare(
+            `SELECT id, device_name, status, expires_at, last_polled_at, issued_device_id, issued_token_enc
+             FROM device_flow_requests
+             WHERE poll_secret_hash = ? LIMIT 1`,
+          )
+          .get(secretHash) as {
+          id: string;
+          device_name: string;
+          status: string;
+          expires_at: string;
+          last_polled_at: string | null;
+          issued_device_id: string | null;
+          issued_token_enc: string | null;
+        } | undefined;
+
+        if (!row || row.status === "consumed") {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+
+        const expiresMs = Date.parse(row.expires_at);
+        if (row.status === "expired" || !Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+          db.prepare("UPDATE device_flow_requests SET status = 'expired', issued_token_enc = NULL WHERE id = ?")
+            .run(row.id);
+          db.exec("COMMIT");
+          return {
+            ok: false,
+            status: 410,
+            error: "El código de vinculación ha caducado. Genera uno nuevo.",
+            code: "device_flow_expired",
+          };
+        }
+
+        if (row.status === "pending") {
+          if (row.last_polled_at) {
+            const lastMs = Date.parse(row.last_polled_at);
+            if (Number.isFinite(lastMs) && nowMs - lastMs < minIntervalMs) {
+              db.prepare("UPDATE device_flow_requests SET last_polled_at = ? WHERE id = ?").run(nowIso, row.id);
+              db.exec("COMMIT");
+              return {
+                ok: false,
+                status: 429,
+                error: "Espera unos segundos antes de volver a comprobar.",
+                code: "slow_down",
+                retryAfterSec: DEVICE_FLOW_POLL_INTERVAL_SEC,
+              };
+            }
+          }
+          db.prepare("UPDATE device_flow_requests SET last_polled_at = ? WHERE id = ?").run(nowIso, row.id);
+          db.exec("COMMIT");
+          return {
+            ok: true,
+            status: 200,
+            state: "pending",
+            expiresAt: row.expires_at,
+            intervalSec: DEVICE_FLOW_POLL_INTERVAL_SEC,
+          };
+        }
+
+        if (row.status === "approved" && row.issued_device_id && row.issued_token_enc) {
+          const active = store.activeDeviceInfo(row.issued_device_id);
+          if (!active) {
+            db.prepare(
+              "UPDATE device_flow_requests SET status = 'consumed', issued_token_enc = NULL, consumed_at = ? WHERE id = ?",
+            ).run(nowIso, row.id);
+            db.exec("COMMIT");
+            return invalid;
+          }
+          const plainToken = decryptDeviceFlowToken(row.id, row.issued_token_enc);
+          db.prepare(
+            "UPDATE device_flow_requests SET status = 'consumed', issued_token_enc = NULL, consumed_at = ? WHERE id = ?",
+          ).run(nowIso, row.id);
+          if (!plainToken) {
+            db.exec("COMMIT");
+            return invalid;
+          }
+          db.exec("COMMIT");
+          return {
+            ok: true,
+            status: 200,
+            state: "approved",
+            token: plainToken,
+            deviceId: active.deviceId,
+            deviceName: row.device_name,
+            role: "lector",
+            accountId: active.accountId,
+          };
+        }
+
+        db.exec("ROLLBACK");
+        return invalid;
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido consultar el estado de vinculación.");
       }
     },
 

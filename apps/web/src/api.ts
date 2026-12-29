@@ -12,6 +12,7 @@ import type {
   CreateInviteResponse,
   DeleteEventResponse,
   DeleteSourceResponse,
+  DeviceFlowApproveResponse,
   ImportEventsRequest,
   ImportEventsResponse,
   ImportM3uResponse,
@@ -424,6 +425,15 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       }),
     revokeInvite: (inviteId: string) =>
       send<{ ok: boolean }>(`/v1/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" }),
+    approveDeviceFlow: (code: string, deviceName?: string) => {
+      const payload: { code: string; deviceName?: string } = { code };
+      const trimmed = typeof deviceName === "string" ? deviceName.trim() : "";
+      if (trimmed) payload.deviceName = trimmed;
+      return send<DeviceFlowApproveResponse>("/v1/device-flow/approve", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
     logout: () =>
       send<{ ok: boolean }>("/v1/auth/logout", { method: "POST" }),
     listDevices: () =>

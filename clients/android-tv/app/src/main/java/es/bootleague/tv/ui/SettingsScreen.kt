@@ -63,6 +63,8 @@ fun SettingsScreen(
     onTest: () -> Unit,
     onSave: () -> Unit,
     onRedeemPairingAndSave: () -> Unit,
+    onStartDeviceFlow: () -> Unit,
+    onCancelDeviceFlow: () -> Unit,
     onUnlink: () -> Unit,
     onBack: (() -> Unit)?,
     onCheckUpdate: () -> Unit,
@@ -163,7 +165,7 @@ fun SettingsScreen(
                             color = activePalette.ink,
                         )
                         Text(
-                            text = "Conecta esta tele con tu servidor de BootLeague usando la dirección y un código de 6 dígitos.",
+                            text = "Conecta esta tele con tu servidor de BootLeague mostrando un código de 8 caracteres para aprobarlo desde el móvil.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = activePalette.ink2,
                         )
@@ -184,6 +186,46 @@ fun SettingsScreen(
                 )
 
                 when (ui.authMode) {
+                    ConnectionAuthMode.DeviceFlow -> {
+                        val flow = ui.deviceFlow
+                        if (flow.userCode != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(TvShape)
+                                    .background(activePalette.surface)
+                                    .border(1.dp, activePalette.lineStrong, TvShape)
+                                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "Código para vincular esta TV",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = activePalette.ink2,
+                                )
+                                Text(
+                                    text = flow.userCode,
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = activePalette.primary,
+                                )
+                                Text(
+                                    text = if (flow.expired) {
+                                        "El código ha caducado. Genera uno nuevo para continuar."
+                                    } else {
+                                        "En tu móvil abre BootLeague > Ajustes > Vincular TV e introduce este código (caduca en 10 min)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = activePalette.ink2,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Pulsa «Obtener código para vincular» y aprueba esta TV desde BootLeague en tu móvil sin escribir contraseñas con el mando.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = activePalette.ink2,
+                            )
+                        }
+                    }
                     ConnectionAuthMode.Pairing -> {
                         SettingsField(
                             label = "Código de 6 dígitos",
@@ -232,12 +274,47 @@ fun SettingsScreen(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (ui.authMode) {
+                        ConnectionAuthMode.DeviceFlow -> {
+                            val flow = ui.deviceFlow
+                            TvButton(
+                                text = when {
+                                    ui.busy -> "Generando..."
+                                    flow.userCode != null -> "Generar nuevo código"
+                                    else -> "Obtener código para vincular"
+                                },
+                                variant = TvButtonVariant.Primary,
+                                onClick = onStartDeviceFlow,
+                                enabled = !ui.busy && ui.gatewayUrl.isNotBlank(),
+                            )
+                            if (flow.polling) {
+                                TvButton(
+                                    text = "Cancelar",
+                                    variant = TvButtonVariant.Secondary,
+                                    onClick = onCancelDeviceFlow,
+                                )
+                            }
+                            TvButton(
+                                text = "Código de 6 dígitos",
+                                variant = TvButtonVariant.Secondary,
+                                onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
+                            )
+                            TvButton(
+                                text = "Clave manual",
+                                variant = TvButtonVariant.Secondary,
+                                onClick = { onAuthModeChange(ConnectionAuthMode.Token) },
+                            )
+                        }
                         ConnectionAuthMode.Pairing -> {
                             TvButton(
                                 text = if (ui.busy) "Canjeando…" else "Canjear código y guardar",
                                 variant = TvButtonVariant.Primary,
                                 onClick = onRedeemPairingAndSave,
                                 enabled = !ui.busy && ui.pairingCode.length == 6,
+                            )
+                            TvButton(
+                                text = "Vincular desde móvil",
+                                variant = TvButtonVariant.Secondary,
+                                onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
                             )
                             TvButton(
                                 text = "Usar clave manual",
@@ -259,7 +336,12 @@ fun SettingsScreen(
                                 enabled = !ui.busy,
                             )
                             TvButton(
-                                text = "Usar código de 6 dígitos",
+                                text = "Vincular desde móvil",
+                                variant = TvButtonVariant.Secondary,
+                                onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
+                            )
+                            TvButton(
+                                text = "Código de 6 dígitos",
                                 variant = TvButtonVariant.Secondary,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
                             )
@@ -412,6 +494,11 @@ fun SettingsScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             TvChip(
+                                text = "Vincular desde móvil",
+                                selected = ui.authMode == ConnectionAuthMode.DeviceFlow,
+                                onClick = { onAuthModeChange(ConnectionAuthMode.DeviceFlow) },
+                            )
+                            TvChip(
                                 text = "Código de 6 dígitos",
                                 selected = ui.authMode == ConnectionAuthMode.Pairing,
                                 onClick = { onAuthModeChange(ConnectionAuthMode.Pairing) },
@@ -424,6 +511,46 @@ fun SettingsScreen(
                         }
 
                         when (ui.authMode) {
+                            ConnectionAuthMode.DeviceFlow -> {
+                                val flow = ui.deviceFlow
+                                if (flow.userCode != null) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(TvShape)
+                                            .background(activePalette.surface)
+                                            .border(1.dp, activePalette.lineStrong, TvShape)
+                                            .padding(horizontal = 24.dp, vertical = 18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = "Código para vincular esta TV",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = activePalette.ink2,
+                                        )
+                                        Text(
+                                            text = flow.userCode,
+                                            style = MaterialTheme.typography.displaySmall,
+                                            color = activePalette.primary,
+                                        )
+                                        Text(
+                                            text = if (flow.expired) {
+                                                "El código ha caducado. Genera uno nuevo."
+                                            } else {
+                                                "En tu móvil abre BootLeague > Ajustes > Vincular TV e introduce este código (10 min)."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = activePalette.ink2,
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "Genera un código de 8 caracteres para vincular esta TV desde tu móvil.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = activePalette.ink2,
+                                    )
+                                }
+                            }
                             ConnectionAuthMode.Pairing -> {
                                 SettingsField(
                                     label = "Código de emparejamiento",
@@ -472,6 +599,26 @@ fun SettingsScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             when (ui.authMode) {
+                                ConnectionAuthMode.DeviceFlow -> {
+                                    val flow = ui.deviceFlow
+                                    TvButton(
+                                        text = when {
+                                            ui.busy -> "Generando..."
+                                            flow.userCode != null -> "Generar nuevo código"
+                                            else -> "Obtener código para vincular"
+                                        },
+                                        variant = TvButtonVariant.Primary,
+                                        onClick = onStartDeviceFlow,
+                                        enabled = !ui.busy && ui.gatewayUrl.isNotBlank(),
+                                    )
+                                    if (flow.polling) {
+                                        TvButton(
+                                            text = "Cancelar",
+                                            variant = TvButtonVariant.Secondary,
+                                            onClick = onCancelDeviceFlow,
+                                        )
+                                    }
+                                }
                                 ConnectionAuthMode.Pairing -> {
                                     TvButton(
                                         text = if (ui.busy) "Canjeando…" else "Canjear código y guardar",
