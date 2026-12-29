@@ -302,48 +302,84 @@
         <button type="button" id="settings-close" class="btn-outline">Cerrar</button>
       </div>
       <div class="settings-body">
-        <form id="add" class="add">
-          <h3>Añadir un canal</h3>
-          <label>Nombre
-            <input name="name" required maxlength="80" autocomplete="off" />
-          </label>
-          <label>Grupo
-            <input name="group" maxlength="40" autocomplete="off" />
-          </label>
-          <label>Identificador
-            <input name="ace" required maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" />
-          </label>
-          <label>Calidad
-            <select name="quality">
-              <option value="">sin marcar</option>
-              <option>SD</option>
-              <option>HD</option>
-              <option>FHD</option>
-              <option>4K</option>
-            </select>
-          </label>
-          <button type="submit" class="btn-outline">Añadir canal</button>
-          <p id="add-error" class="form-note" role="alert"></p>
-        </form>
+        <section id="link-tv-section" class="link-tv-section" aria-labelledby="link-tv-section-title" hidden>
+          <div class="link-tv-section-info">
+            <h3 id="link-tv-section-title">Vincular TV</h3>
+            <p class="session-note">Introduce el código de 8 caracteres que aparece en tu Android TV o Fire TV.</p>
+          </div>
+          <div class="settings-actions">
+            <button type="button" id="link-tv-open" class="btn-solid" hidden>Vincular TV</button>
+          </div>
+        </section>
 
-        <section class="import-section" aria-labelledby="import-title">
-          <h3 id="import-title">Importar una lista m3u</h3>
-          <label class="file-pick">Cargar archivo .m3u
-            <input id="import-file" type="file" accept=".m3u,.m3u8,text/plain" />
-          </label>
-          <form id="import-form" class="import-form">
-            <label>O pega el texto de la lista
-              <textarea name="text" rows="5" spellcheck="false"></textarea>
+        <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
+        <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
+
+        <details id="session-drawer" class="settings-drawer">
+          <summary>Sesión y apariencia</summary>
+          <section class="session-section settings-drawer-content" aria-labelledby="session-title">
+            <h3 id="session-title" class="sr-only">Sesión y apariencia</h3>
+            <p class="session-note">La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta.</p>
+            <div id="theme-swatches" class="theme-swatches" role="group" aria-label="Temas de color"></div>
+            <div class="settings-actions">
+              <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
+              <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
+              <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
+            </div>
+          </section>
+        </details>
+
+        <details id="add-drawer" class="settings-drawer" hidden>
+          <summary>Añadir un canal</summary>
+          <form id="add" class="add settings-drawer-content">
+            <h3 class="sr-only">Añadir un canal</h3>
+            <label>Nombre
+              <input name="name" required maxlength="80" autocomplete="off" />
             </label>
-            <label>Filtro de grupos (opcional, separados por coma)
-              <input name="groups" type="text" autocomplete="off" />
+            <label>Grupo
+              <input name="group" maxlength="40" autocomplete="off" />
             </label>
-            <button type="submit" class="btn-outline">Incorporar lista</button>
-            <p id="import-result" class="form-note" role="status"></p>
+            <label>Identificador
+              <input name="ace" required maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" />
+            </label>
+            <label>Calidad
+              <select name="quality">
+                <option value="">sin marcar</option>
+                <option>SD</option>
+                <option>HD</option>
+                <option>FHD</option>
+                <option>4K</option>
+              </select>
+            </label>
+            <button type="submit" class="btn-outline">Añadir canal</button>
+            <p id="add-error" class="form-note" role="alert"></p>
           </form>
+        </details>
 
-          <div class="m3u-sources-block">
-            <h4 id="m3u-sources-title">Fuentes M3U guardadas</h4>
+        <details id="import-drawer" class="settings-drawer" hidden>
+          <summary>Importar una lista M3U</summary>
+          <section class="import-section settings-drawer-content" aria-labelledby="import-title">
+            <h3 id="import-title" class="sr-only">Importar una lista M3U</h3>
+            <label class="file-pick">Cargar archivo .m3u
+              <input id="import-file" type="file" accept=".m3u,.m3u8,text/plain" />
+            </label>
+            <form id="import-form" class="import-form">
+              <label>O pega el texto de la lista
+                <textarea name="text" rows="5" spellcheck="false"></textarea>
+              </label>
+              <label>Filtro de grupos (opcional, separados por coma)
+                <input name="groups" type="text" autocomplete="off" />
+              </label>
+              <button type="submit" class="btn-outline">Incorporar lista</button>
+              <p id="import-result" class="form-note" role="status"></p>
+            </form>
+          </section>
+        </details>
+
+        <details id="m3u-sources-drawer" class="settings-drawer" hidden>
+          <summary>Fuentes M3U guardadas</summary>
+          <div class="m3u-sources-block settings-drawer-content">
+            <h4 id="m3u-sources-title" class="sr-only">Fuentes M3U guardadas</h4>
             <form id="m3u-source-form" class="import-form">
               <label>Nombre
                 <input name="name" type="text" required maxlength="80" autocomplete="off" />
@@ -363,14 +399,21 @@
             <p id="m3u-sources-empty" class="form-note" hidden>No hay fuentes M3U guardadas.</p>
             <ul id="m3u-sources-list" class="m3u-sources-list" aria-labelledby="m3u-sources-title"></ul>
           </div>
-        </section>
+        </details>
 
-        <section class="manage-channels-section" aria-labelledby="manage-channels-title">
-          <h3 id="manage-channels-title">Gestionar canales</h3>
-          <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
-          <ul id="manage-channels-list" class="manage-channels-list"></ul>
-          <div class="catalog-check-block">
-            <h4 id="catalog-check-title">Comprobación del catálogo</h4>
+        <details id="manage-channels-drawer" class="settings-drawer" hidden>
+          <summary>Gestionar canales</summary>
+          <section class="manage-channels-section settings-drawer-content" aria-labelledby="manage-channels-title">
+            <h3 id="manage-channels-title" class="sr-only">Gestionar canales</h3>
+            <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
+            <ul id="manage-channels-list" class="manage-channels-list"></ul>
+          </section>
+        </details>
+
+        <details id="catalog-check-drawer" class="settings-drawer" hidden>
+          <summary>Comprobación del catálogo</summary>
+          <div class="catalog-check-block settings-drawer-content">
+            <h4 id="catalog-check-title" class="sr-only">Comprobación del catálogo</h4>
             <p class="form-note">En modo metadatos no se abren sesiones ni se reordena. En modo real se abre cada fuente en serie para verificar HTTP 200 y #EXTM3U, colocando primero las verificadas sin eliminar ninguna. Ninguno confirma reproducción real, peers ni estabilidad.</p>
             <div class="catalog-check-controls">
               <label class="sr-only" for="catalog-check-mode">Modo de comprobación</label>
@@ -384,30 +427,18 @@
             <p id="catalog-check-summary" class="catalog-check-summary" hidden></p>
             <ul id="catalog-check-list" class="catalog-check-list" aria-labelledby="catalog-check-title"></ul>
           </div>
-        </section>
+        </details>
 
-        <section class="diagnostics-section" aria-labelledby="diagnostics-title">
-          <h3 id="diagnostics-title">Diagnóstico</h3>
-          <p id="engine" class="engine">Comprobando el motor</p>
-          <div id="diagnostics-panel" class="diagnostics-panel">
-            <p class="form-note">Sin incidentes recientes.</p>
-          </div>
-        </section>
-
-        <section class="session-section" aria-labelledby="session-title">
-          <h3 id="session-title">Sesión y apariencia</h3>
-          <p class="session-note">La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta.</p>
-          <div id="theme-swatches" class="theme-swatches" role="group" aria-label="Temas de color"></div>
-          <div class="settings-actions">
-            <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
-            <button type="button" id="link-tv-open" class="btn-outline" hidden>Vincular TV</button>
-            <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
-            <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
-          </div>
-        </section>
-
-        <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
-        <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
+        <details id="diagnostics-drawer" class="settings-drawer" hidden>
+          <summary>Diagnóstico</summary>
+          <section class="diagnostics-section settings-drawer-content" aria-labelledby="diagnostics-title">
+            <h3 id="diagnostics-title" class="sr-only">Diagnóstico</h3>
+            <p id="engine" class="engine">Comprobando el motor</p>
+            <div id="diagnostics-panel" class="diagnostics-panel">
+              <p class="form-note">Sin incidentes recientes.</p>
+            </div>
+          </section>
+        </details>
       </div>
     </dialog>
 

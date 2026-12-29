@@ -1564,11 +1564,9 @@ textarea {
 @keyframes dialogIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1576,7 +1574,7 @@ textarea {
   width: min(640px, calc(100% - 24px));
   max-height: calc(100vh - 32px);
   max-height: calc(100dvh - 32px);
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   padding: 0;
   border: 1px solid var(--line-strong);
@@ -1587,7 +1585,9 @@ textarea {
 }
 
 .settings-dialog[open] {
-  animation: dialogIn 200ms var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  animation: dialogIn 180ms var(--ease-out);
 }
 
 .settings-dialog::backdrop {
@@ -1596,18 +1596,14 @@ textarea {
 }
 
 .settings-head {
+  flex: 0 0 auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
   padding: 16px 20px;
   border-bottom: 1px solid var(--line);
-  position: sticky;
-  top: 0;
-  background: var(--glass-bg);
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  z-index: 1;
+  background: var(--glass-base);
 }
 
 .settings-head h2 {
@@ -1616,9 +1612,14 @@ textarea {
 }
 
 .settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 20px;
-  display: grid;
-  gap: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
@@ -1626,6 +1627,88 @@ textarea {
 .settings-body h3 {
   margin: 0 0 8px;
   font-size: 18px;
+}
+
+.link-tv-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.link-tv-section[hidden] {
+  display: none;
+}
+
+.link-tv-section-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.link-tv-section-info h3 {
+  margin: 0;
+}
+
+.settings-drawer {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.settings-drawer[hidden] {
+  display: none;
+}
+
+.settings-drawer > summary {
+  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 4px 2px;
+  border-radius: var(--radius-control);
+  user-select: none;
+}
+
+.settings-drawer > summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-drawer > summary::after {
+  content: "+";
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink-2);
+  flex: 0 0 auto;
+}
+
+.settings-drawer[open] > summary::after {
+  content: "-";
+}
+
+.settings-drawer > summary:hover {
+  color: var(--accent);
+}
+
+.settings-drawer > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.settings-drawer-content {
+  margin-top: 12px;
 }
 
 /* SELECTOR DE 6 TEMAS CON SWATCHES REALES */
@@ -1690,6 +1773,17 @@ textarea {
   gap: 12px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
+}
+
+.settings-drawer .import-section,
+.settings-drawer .manage-channels-section,
+.settings-drawer .diagnostics-section,
+.settings-drawer .session-section,
+.settings-drawer .m3u-sources-block,
+.settings-drawer .catalog-check-block {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .m3u-sources-block {

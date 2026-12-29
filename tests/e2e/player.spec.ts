@@ -29,6 +29,10 @@ async function login(page: Page) {
 async function addChannelViaSettings(page: Page, name: string, ace: string, quality = "FHD") {
   await page.locator("#settings-open").click();
   await expect(page.locator("#settings-dialog")).toBeVisible();
+  const addDrawer = page.locator("#add-drawer");
+  if (!(await addDrawer.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await addDrawer.locator("> summary").click();
+  }
   const add = page.locator("#add");
   await add.locator('input[name="name"]').fill(name);
   await add.locator('input[name="ace"]').fill(ace);
@@ -156,6 +160,10 @@ test("accesibilidad en acceso, reproductor, ajustes, los 6 temas y móvil 390 px
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator("#settings-open").click();
     await expect(page.locator("#settings-dialog")).toBeVisible();
+    const sessionDrawer = page.locator("#session-drawer");
+    if (!(await sessionDrawer.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await sessionDrawer.locator("> summary").click();
+    }
     await page.locator(`.theme-swatch[data-palette-id="${palette.id}"]`).click();
     await page.locator("#settings-close").click();
 

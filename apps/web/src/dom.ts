@@ -6,6 +6,7 @@ export function must<T extends Element>(selector: string): T {
 
 export const dom = {
   engine: must<HTMLElement>("#engine"),
+  linkTvSection: must<HTMLElement>("#link-tv-section"),
   linkTvOpen: must<HTMLButtonElement>("#link-tv-open"),
   linkTvDialog: must<HTMLDialogElement>("#link-tv-dialog"),
   linkTvClose: must<HTMLButtonElement>("#link-tv-close"),
@@ -101,6 +102,13 @@ export const dom = {
   agendaImportStatus: must<HTMLElement>("#agenda-import-status"),
   settingsDialog: must<HTMLDialogElement>("#settings-dialog"),
   settingsClose: must<HTMLButtonElement>("#settings-close"),
+  sessionDrawer: must<HTMLDetailsElement>("#session-drawer"),
+  addDrawer: must<HTMLDetailsElement>("#add-drawer"),
+  importDrawer: must<HTMLDetailsElement>("#import-drawer"),
+  m3uSourcesDrawer: must<HTMLDetailsElement>("#m3u-sources-drawer"),
+  manageChannelsDrawer: must<HTMLDetailsElement>("#manage-channels-drawer"),
+  catalogCheckDrawer: must<HTMLDetailsElement>("#catalog-check-drawer"),
+  diagnosticsDrawer: must<HTMLDetailsElement>("#diagnostics-drawer"),
   addForm: must<HTMLFormElement>("#add"),
   addError: must<HTMLElement>("#add-error"),
   importFile: must<HTMLInputElement>("#import-file"),

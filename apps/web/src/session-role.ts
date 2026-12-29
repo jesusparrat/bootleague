@@ -16,17 +16,31 @@ export type AdminChromeTargets = {
   addForm: HTMLElement;
   importSection: HTMLElement;
   manageSection: HTMLElement;
+  m3uSourcesSection?: HTMLElement;
+  catalogCheckSection?: HTMLElement;
+  diagnosticsSection?: HTMLElement;
   agendaCreateDetails: HTMLElement;
   agendaImportDetails: HTMLElement;
 };
 
+function setAdminContainerVisible(el: HTMLElement | undefined, show: boolean): void {
+  if (!el) return;
+  el.hidden = !show;
+  if (!show && "open" in el && typeof (el as HTMLDetailsElement).open === "boolean") {
+    (el as HTMLDetailsElement).open = false;
+  }
+}
+
 export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeTargets): void {
   const show = canManageCatalog(role);
-  targets.addForm.hidden = !show;
-  targets.importSection.hidden = !show;
-  targets.manageSection.hidden = !show;
-  targets.agendaCreateDetails.hidden = !show;
-  targets.agendaImportDetails.hidden = !show;
+  setAdminContainerVisible(targets.addForm, show);
+  setAdminContainerVisible(targets.importSection, show);
+  setAdminContainerVisible(targets.m3uSourcesSection, show);
+  setAdminContainerVisible(targets.manageSection, show);
+  setAdminContainerVisible(targets.catalogCheckSection, show);
+  setAdminContainerVisible(targets.diagnosticsSection, show);
+  setAdminContainerVisible(targets.agendaCreateDetails, show);
+  setAdminContainerVisible(targets.agendaImportDetails, show);
 }
 
 /** La pestaña Agenda se ve si hay eventos, se forzó el acceso o ya está abierta. */
