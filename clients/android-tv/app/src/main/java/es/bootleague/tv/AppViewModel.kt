@@ -171,6 +171,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var client: GatewayClient? = null
     private var lastHomeReloadAtMs: Long = 0L
     private var deviceFlowJob: Job? = null
+    private var deviceFlowGeneration: Long = 0L
 
     /**
      * Hook registrado por [MainActivity] para detener [es.bootleague.tv.playback.PlaybackViewModel]
@@ -273,9 +274,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelDeviceFlow() {
+        deviceFlowGeneration += 1L
         deviceFlowJob?.cancel()
         deviceFlowJob = null
-        if (_connection.value.deviceFlow.polling || _connection.value.deviceFlow.userCode != null) {
+        if (_connection.value.deviceFlow.polling || _connection.value.deviceFlow.userCode != null || _connection.value.busy) {
             _connection.value = _connection.value.copy(
                 deviceFlow = DeviceFlowUi(),
                 busy = false,
@@ -291,6 +293,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
+        val gen = ++deviceFlowGeneration
         deviceFlowJob?.cancel()
         deviceFlowJob = viewModelScope.launch {
             _connection.value = _connection.value.copy(
@@ -311,6 +314,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                if (deviceFlowGeneration != gen) return@launch
                 if (startResult.isFailure) {
                     _connection.value = _connection.value.copy(
                         busy = false,
@@ -334,9 +338,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
 
-                while (true) {
+                while (deviceFlowGeneration == gen) {
                     val waitMs = deviceFlowPollDelayMsOverride ?: (nextIntervalSec.toLong() * 1_000L)
                     if (waitMs > 0L) delay(waitMs)
+                    if (deviceFlowGeneration != gen) return@launch
 
                     val pollResult = withContext(ioDispatcher) {
                         runSuspendCatchingSuspend {
@@ -349,6 +354,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
+                    if (deviceFlowGeneration != gen) return@launch
                     if (pollResult.isFailure) {
                         // Error transitorio de red: seguimos intentando sin descartar el código
                         nextIntervalSec = (nextIntervalSec + 2).coerceAtMost(15)
@@ -384,6 +390,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     checkCatalogAfterPairing(saved.gatewayUrl, saved.token)
                                 }
                             }
+                            if (deviceFlowGeneration != gen) return@launch
                             if (verify.isFailure) {
                                 _connection.value = currentUi.copy(
                                     gatewayUrl = saved.gatewayUrl,
@@ -411,18 +418,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } finally {
-                clearBusyIfStillSet()
-                if (_connection.value.deviceFlow.polling) {
-                    _connection.value = _connection.value.copy(
-                        deviceFlow = _connection.value.deviceFlow.copy(polling = false),
-                    )
+                if (deviceFlowGeneration == gen) {
+                    deviceFlowJob = null
+                    clearBusyIfStillSet()
+                    if (_connection.value.deviceFlow.polling) {
+                        _connection.value = _connection.value.copy(
+                            deviceFlow = _connection.value.deviceFlow.copy(polling = false),
+                        )
+                    }
                 }
             }
         }
     }
 
     override fun onCleared() {
+        deviceFlowGeneration += 1L
         deviceFlowJob?.cancel()
+        deviceFlowJob = null
         super.onCleared()
     }
 

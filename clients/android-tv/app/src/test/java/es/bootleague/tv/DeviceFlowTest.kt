@@ -7,9 +7,16 @@ import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.gateway.GatewayClient
 import es.bootleague.tv.update.MainDispatcherRule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -100,7 +107,7 @@ class DeviceFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.updateGatewayUrl("http://127.0.0.1:8080")
-        vm.deviceFlowPollDelayMsOverride = 1L
+        vm.deviceFlowPollDelayMsOverride = 0L
 
         vm.startDeviceFlowOverride = {
             DeviceFlowStartResponse(
@@ -142,7 +149,7 @@ class DeviceFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.updateGatewayUrl("http://127.0.0.1:8080")
-        vm.deviceFlowPollDelayMsOverride = 1L
+        vm.deviceFlowPollDelayMsOverride = 0L
         vm.startDeviceFlowOverride = {
             DeviceFlowStartResponse(
                 userCode = "M4N8-Q2R6",
@@ -167,5 +174,71 @@ class DeviceFlowTest {
         assertFalse(vm.connection.value.deviceFlow.polling)
         assertNotNull(vm.connection.value.deviceFlow.userCode)
         assertTrue(vm.connection.value.status?.contains("caducado", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun appViewModelRestartingDeviceFlowDoesNotLetCancelledFinallyClobberNewPollingState() {
+        val scheduler = TestCoroutineScheduler()
+        val testDispatcher = StandardTestDispatcher(scheduler)
+        Dispatchers.setMain(testDispatcher)
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            vm.ioDispatcher = testDispatcher
+            vm.updateGatewayUrl("http://127.0.0.1:8080")
+            vm.deviceFlowPollDelayMsOverride = 0L
+
+            val firstPollGate = CompletableDeferred<DeviceFlowPollOutcome>()
+            val secondPollGate = CompletableDeferred<DeviceFlowPollOutcome>()
+            var startCount = 0
+
+            vm.startDeviceFlowOverride = {
+                startCount += 1
+                if (startCount == 1) {
+                    DeviceFlowStartResponse("AAAA-BBBB", "secret-1", "2026-12-29T01:10:00Z", 600, 5)
+                } else {
+                    DeviceFlowStartResponse("CCCC-DDDD", "secret-2", "2026-12-29T01:10:00Z", 600, 5)
+                }
+            }
+            vm.pollDeviceFlowOverride = { _, secret ->
+                if (secret == "secret-1") firstPollGate.await() else secondPollGate.await()
+            }
+
+            // 1. Arranca el primer flujo y queda esperando en su poll
+            vm.startDeviceFlow()
+            scheduler.runCurrent()
+            assertEquals("AAAA-BBBB", vm.connection.value.deviceFlow.userCode)
+            assertTrue(vm.connection.value.deviceFlow.polling)
+
+            // 2. Pulsa "Generar nuevo código" mientras el primer flujo sigue activo
+            vm.startDeviceFlow()
+            scheduler.runCurrent()
+            assertEquals("CCCC-DDDD", vm.connection.value.deviceFlow.userCode)
+            assertTrue(
+                "El finally del flujo cancelado no debe apagar polling del nuevo flujo",
+                vm.connection.value.deviceFlow.polling,
+            )
+            assertFalse(vm.connection.value.busy)
+
+            // 3. Cancelar o cambiar de modo limpia completamente el estado
+            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+            scheduler.runCurrent()
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertNull(vm.connection.value.deviceFlow.userCode)
+            assertEquals(ConnectionAuthMode.Token, vm.connection.value.authMode)
+
+            // 4. Cancelación directa con cancelDeviceFlow y backFromSettings
+            vm.setConnectionAuthMode(ConnectionAuthMode.DeviceFlow)
+            vm.startDeviceFlow()
+            scheduler.runCurrent()
+            assertTrue(vm.connection.value.deviceFlow.polling)
+            vm.cancelDeviceFlow()
+            scheduler.runCurrent()
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertNull(vm.connection.value.deviceFlow.userCode)
+        } finally {
+            Dispatchers.resetMain()
+            Dispatchers.setMain(UnconfinedTestDispatcher())
+        }
     }
 }

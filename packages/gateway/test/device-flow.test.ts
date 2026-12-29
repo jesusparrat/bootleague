@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { startMock } from "../../mock-engine/src/server.ts";
 import { SESSION_COOKIE_NAME } from "../src/auth.ts";
@@ -73,6 +74,7 @@ async function startDeviceFlowStack(opts: {
     mock,
     app,
     authStore,
+    authDbPath,
     adminBase,
     publicBase,
     async createFamilyCookie(accountName: string) {
@@ -224,7 +226,16 @@ describe("Fase 3: Device Flow para vincular TV con código Base32", () => {
       assert.equal(polledBody.accountId, account.id);
       assert.ok(polledBody.token.length >= 40);
 
-      // Segundo poll tras consumir -> 401 (entrega de un solo uso)
+      // Segundo poll tras consumir -> 401 (entrega de un solo uso) y issued_token_enc IS NULL en SQLite
+      const checkDb = new DatabaseSync(stack.authDbPath, { readOnly: true });
+      try {
+        const pendingTokens = checkDb
+          .prepare("SELECT COUNT(*) AS n FROM device_flow_requests WHERE issued_token_enc IS NOT NULL")
+          .get() as { n: number };
+        assert.equal(pendingTokens.n, 0, "issued_token_enc debe limpiarse a NULL al consumirse");
+      } finally {
+        checkDb.close();
+      }
       stack.clock.advance(5_000);
       const pollReplay = await fetch(`${stack.publicBase}/v1/device-flow/poll`, {
         method: "POST",

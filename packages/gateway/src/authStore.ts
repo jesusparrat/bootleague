@@ -587,6 +587,11 @@ export function createAuthStore(opts: {
           };
         }
         db.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").run(revokedAtIso, id);
+        db.prepare(
+          `UPDATE device_flow_requests
+           SET status = 'consumed', issued_token_enc = NULL, consumed_at = COALESCE(consumed_at, ?)
+           WHERE issued_device_id = ?`,
+        ).run(revokedAtIso, id);
         lastSeenWrites.delete(id);
         db.exec("COMMIT");
         return { ok: true, status: 200 };
