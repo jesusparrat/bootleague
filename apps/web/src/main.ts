@@ -67,9 +67,29 @@ import {
 } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
 import { readFavoriteChannelIds, toggleFavoriteChannelId } from "./favorites.ts";
+import { parseUrlViewState, syncUrlViewState } from "./url-state.ts";
 
 const state = createAppState();
 state.favoriteChannelIds = readFavoriteChannelIds();
+const initialViewState = parseUrlViewState(window.location.search);
+state.activeDeskTab = initialViewState.tab;
+state.section = initialViewState.section;
+state.group = initialViewState.group;
+state.agendaSport = initialViewState.sport;
+state.agendaShowFinished = initialViewState.finished;
+
+function syncCurrentViewToUrl(mode: "push" | "replace" = "push") {
+  syncUrlViewState(
+    {
+      tab: state.activeDeskTab,
+      section: state.section,
+      group: state.group,
+      sport: state.agendaSport,
+      finished: state.agendaShowFinished,
+    },
+    mode,
+  );
+}
 let cancelCatalogAutoRetry: (() => void) | null = null;
 
 const ui = {
@@ -182,6 +202,9 @@ const agenda = initAgenda(state, {
     ui.renderStage();
     syncAgendaTab();
   },
+  onFilterChange() {
+    syncCurrentViewToUrl("push");
+  },
 });
 
 const m3uSourcesPanel = initM3uSourcesPanel({
@@ -232,6 +255,9 @@ const listActions = {
   onRemoveChannel(id: string) {
     void removeChannel(id);
   },
+  onFilterChange() {
+    syncCurrentViewToUrl("push");
+  },
   loadLogo(url: string, signal?: AbortSignal) {
     return logoLoader ? logoLoader.load(url, signal) : Promise.resolve(null);
   },
@@ -259,7 +285,7 @@ function onPlayerState(playerState: PlayerState) {
   handlePlayerState(state, ui, playerState);
 }
 
-function setDeskTab(tab: DeskTab) {
+function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
   state.activeDeskTab = tab;
   if (tab === "channels" && state.catalog.events.length === 0) agendaForced = false;
   const isChannels = tab === "channels";
@@ -276,7 +302,25 @@ function setDeskTab(tab: DeskTab) {
     void agenda.refresh();
   }
   syncAgendaTab();
+  if (opts.syncUrl !== false) {
+    syncCurrentViewToUrl("push");
+  }
 }
+
+window.addEventListener("popstate", () => {
+  if (!catalogLoadedOnce) return;
+  const next = parseUrlViewState(window.location.search);
+  const sportChanged = next.sport !== state.agendaSport;
+  state.section = next.section;
+  state.group = next.group;
+  state.agendaSport = next.sport;
+  state.agendaShowFinished = next.finished;
+  const targetTab: DeskTab = next.tab === "agenda" && state.catalog.events.length > 0 ? "agenda" : "channels";
+  setDeskTab(targetTab, { syncUrl: false });
+  if (targetTab === "agenda" && sportChanged) {
+    void agenda.refresh();
+  }
+});
 
 /** Sin eventos la Agenda no compite con los canales: solo queda un acceso discreto. */
 let agendaForced = false;
@@ -1086,7 +1130,11 @@ async function enter(
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");
   dom.pairLandingNotice.replaceChildren();
-  setDeskTab(state.activeDeskTab);
+  const initialTab: DeskTab = state.activeDeskTab === "agenda" && state.catalog.events.length === 0 && !agendaForced
+    ? "channels"
+    : state.activeDeskTab;
+  setDeskTab(initialTab, { syncUrl: false });
+  syncCurrentViewToUrl("replace");
   ui.renderStage();
   if (flow.meFailed) {
     showMeRetryNotice(token);

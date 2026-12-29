@@ -81,10 +81,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.device-row:last-child {
+  border-bottom: 0;
 }
 
 .device-row--revoked {
@@ -193,10 +196,13 @@
 }
 
 .devices-item {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-tint);
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.devices-item:last-child {
+  border-bottom: 0;
 }
 
 .devices-item--revoked {

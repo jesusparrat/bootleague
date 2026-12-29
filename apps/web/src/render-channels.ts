@@ -11,6 +11,7 @@ export type ChannelListActions = {
   onToggleFavorite?(channelId: string): void;
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
+  onFilterChange?(): void;
   loadLogo?(url: string, signal?: AbortSignal): Promise<string | null>;
 };
 
@@ -94,6 +95,7 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
     btn.addEventListener("click", () => {
       state.section = option.id;
       state.group = "Todos";
+      actions.onFilterChange?.();
       renderList(state, actions);
     });
     bar.append(btn);
@@ -135,11 +137,14 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     ? activeGroupEl.dataset.channelId ?? null
     : null;
 
+  const prevScrollTop = dom.channels.scrollTop;
+
   dom.groups.replaceChildren();
   const all = chip("Todos", scopedChannels.length, state.group === "Todos");
   all.dataset.group = "Todos";
   all.addEventListener("click", () => {
     state.group = "Todos";
+    actions.onFilterChange?.();
     renderList(state, actions);
   });
   dom.groups.append(all);
@@ -148,6 +153,7 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     button.dataset.group = item.name;
     button.addEventListener("click", () => {
       state.group = item.name;
+      actions.onFilterChange?.();
       renderList(state, actions);
     });
     dom.groups.append(button);
@@ -280,6 +286,8 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
       .find((btn) => btn.dataset.channelId === focusedFavChannelId);
     match?.focus();
   }
+
+  dom.channels.scrollTop = prevScrollTop;
 
   renderManageChannels(state, actions);
 }

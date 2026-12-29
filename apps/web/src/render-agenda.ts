@@ -27,6 +27,7 @@ export const AGENDA_CLOCK_REFRESH_MS = 60_000;
 export type AgendaActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
   onCatalogUpdated(): void;
+  onFilterChange?(): void;
 };
 
 export type AgendaOptions = {
@@ -277,12 +278,28 @@ export function initAgenda(
         : `${visibleEvents.length} ${visibleEvents.length === 1 ? "evento" : "eventos"}`;
     }
 
+    const prevScrollTop = dom.agendaList.scrollTop;
     dom.agendaError.hidden = !state.agendaError;
     dom.agendaError.textContent = state.agendaError;
 
     dom.agendaList.replaceChildren();
-    dom.agendaEmpty.hidden = state.agendaLoading || visibleEvents.length > 0;
-    if (!state.agendaLoading && visibleEvents.length === 0) {
+    const showSkeleton = state.agendaLoading && state.agendaEvents.length === 0;
+    dom.agendaEmpty.hidden = state.agendaLoading || Boolean(state.agendaError) || visibleEvents.length > 0;
+    if (showSkeleton) {
+      const skel = document.createElement("li");
+      skel.className = "agenda-skeleton";
+      skel.setAttribute("role", "status");
+      skel.setAttribute("aria-label", "Cargando agenda");
+      for (let i = 0; i < 3; i += 1) {
+        const rowSkel = document.createElement("span");
+        rowSkel.className = "agenda-skeleton-row";
+        rowSkel.setAttribute("aria-hidden", "true");
+        skel.append(rowSkel);
+      }
+      dom.agendaList.append(skel);
+      return;
+    }
+    if (!state.agendaLoading && !state.agendaError && visibleEvents.length === 0) {
       dom.agendaEmpty.textContent = state.agendaEvents.length > 0 && !state.agendaShowFinished
         ? "No hay eventos próximos ni en directo. Activa «Ver terminados» para ver los anteriores."
         : "No hay eventos en la agenda para este filtro.";
@@ -323,6 +340,7 @@ export function initAgenda(
         .find((el) => el.dataset.agendaFocusKey === focusedKey);
       target?.focus();
     }
+    dom.agendaList.scrollTop = prevScrollTop;
   }
 
   dom.agendaFilters.addEventListener("submit", (event) => {
@@ -331,17 +349,20 @@ export function initAgenda(
     state.agendaSport = (SPORTS as readonly string[]).includes(sportRaw) ? (sportRaw as Sport) : "";
     state.agendaFrom = dom.agendaFilterFrom.value;
     state.agendaTo = dom.agendaFilterTo.value;
+    actions.onFilterChange?.();
     void refresh();
   });
 
   dom.agendaFilterSport.addEventListener("change", () => {
     const sportRaw = dom.agendaFilterSport.value;
     state.agendaSport = (SPORTS as readonly string[]).includes(sportRaw) ? (sportRaw as Sport) : "";
+    actions.onFilterChange?.();
     void refresh();
   });
 
   dom.agendaShowFinished.addEventListener("change", () => {
     state.agendaShowFinished = dom.agendaShowFinished.checked;
+    actions.onFilterChange?.();
     render();
   });
 
@@ -350,6 +371,7 @@ export function initAgenda(
     state.agendaFrom = "";
     state.agendaTo = "";
     state.agendaShowFinished = false;
+    actions.onFilterChange?.();
     void refresh();
   });
 

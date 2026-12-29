@@ -285,4 +285,94 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
     expect(a11y.violations).toEqual([]);
     await page.locator("#settings-close").click();
   });
+
+  test("persiste pestaña y filtro en la URL (recarga, atrás/adelante, enlace compartido) sin tokens y axe limpio en 375 px", async ({ page }) => {
+    await openGate(page);
+    await enter(page);
+
+    // Sembrar dos grupos y un evento futuro en Agenda para comprobar filtros y pestaña.
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const createdIds = await page.evaluate(async ({ token, startsAt }) => {
+      const auth = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const ch1 = await fetch("/v1/channels", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ name: "Canal URL A", group: "Motor", acestreamId: "7777777777777777777777777777777777777777" }),
+      }).then((r) => r.json()) as { channel: { id: string } };
+      const ch2 = await fetch("/v1/channels", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ name: "Canal URL B", group: "Tenis", acestreamId: "8888888888888888888888888888888888888888" }),
+      }).then((r) => r.json()) as { channel: { id: string } };
+      const ev = await fetch("/v1/events", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          sport: "f1",
+          competition: "F1",
+          title: "GP Prueba URL",
+          startsAt,
+          timeKnown: true,
+          broadcasters: ["Canal URL A"],
+          source: "manual",
+          confidence: "confirmed",
+        }),
+      }).then((r) => r.json()) as { event: { id: string } };
+      return { channels: [ch1.channel.id, ch2.channel.id], eventId: ev.event.id };
+    }, { token: TOKEN, startsAt: tomorrow });
+
+    try {
+      await page.reload();
+      await expect(page.locator("#app")).toBeVisible();
+
+      // Seleccionar grupo "Motor" actualiza la URL y sobrevive a recarga.
+      await page.locator("#groups button", { hasText: "Motor" }).click();
+      await expect(page).toHaveURL(/group=Motor/);
+      expect(page.url().includes(TOKEN)).toBe(false);
+
+      await page.reload();
+      await expect(page.locator("#groups button", { hasText: "Motor" })).toHaveAttribute("aria-pressed", "true");
+
+      // Cambiar a pestaña Agenda actualiza ?tab=agenda y Atrás vuelve a Canales con group=Motor.
+      await page.locator("#tab-agenda").click();
+      await expect(page).toHaveURL(/tab=agenda/);
+      await expect(page.locator("#panel-agenda")).toBeVisible();
+
+      await page.goBack();
+      await expect(page.locator("#panel-channels")).toBeVisible();
+      await expect(page.locator("#groups button", { hasText: "Motor" })).toHaveAttribute("aria-pressed", "true");
+
+      await page.goForward();
+      await expect(page.locator("#panel-agenda")).toBeVisible();
+
+      // Enlace compartido directo a Agenda filtrada por f1 + Ver terminados.
+      await page.goto("/?tab=agenda&sport=f1&finished=1");
+      await expect(page.locator("#panel-agenda")).toBeVisible();
+      await expect(page.locator("#agenda-filter-sport")).toHaveValue("f1");
+      await expect(page.locator("#agenda-show-finished")).toBeChecked();
+
+      // Verificación Axe en 375 px móvil (oscuro y claro).
+      await page.setViewportSize({ width: 375, height: 812 });
+      const dark375 = await new AxeBuilder({ page }).analyze();
+      expect(dark375.violations).toEqual([]);
+      await expectNoOverflow(page);
+      await page.locator("#settings-open").click();
+      await page.locator("#theme").click();
+      await page.locator("#settings-close").click();
+      const light375 = await new AxeBuilder({ page }).analyze();
+      expect(light375.violations).toEqual([]);
+      await page.locator("#settings-open").click();
+      await page.locator("#theme").click();
+      await page.locator("#settings-close").click();
+      await page.setViewportSize({ width: 1280, height: 720 });
+    } finally {
+      await page.evaluate(async ({ token, ids }) => {
+        const auth = { authorization: `Bearer ${token}` };
+        await fetch(`/v1/events/${ids.eventId}`, { method: "DELETE", headers: auth });
+        for (const id of ids.channels) {
+          await fetch(`/v1/channels/${id}`, { method: "DELETE", headers: auth });
+        }
+      }, { token: TOKEN, ids: createdIds });
+    }
+  });
 });

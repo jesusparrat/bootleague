@@ -59,4 +59,19 @@ describe("invariantes UX 8B-2", () => {
     const settingsDialogBlock = stylesCss.match(/\.settings-dialog\s*\{[^}]*\}/)?.[0] ?? "";
     assert.doesNotMatch(settingsDialogBlock, /backdrop-filter:/);
   });
+
+  it("pulido familiar: sin parpadeos livePulse, sin cambio de font-weight al seleccionar chip, scrollbars discretos y skeleton de carga", () => {
+    assert.doesNotMatch(stylesCss, /@keyframes\s+livePulse/);
+    assert.doesNotMatch(stylesCss, /animation:\s*livePulse/);
+    assert.doesNotMatch(stylesCss, /inset\s+3px\s+0\s+0/);
+    assert.match(stylesCss, /\.channels\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
+    assert.match(stylesCss, /\.agenda-list\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
+    assert.match(stylesCss, /\.settings-body\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
+    assert.match(indexHtml, /class="boot-skeleton-stage"/);
+
+    const chipBase = stylesCss.match(/\.sections-bar button,\s*\.groups button\s*\{[^}]*\}/)?.[0] ?? "";
+    const chipActive = stylesCss.match(/\.sections-bar button\[aria-pressed="true"\],\s*\.groups button\[aria-pressed="true"\]\s*\{[^}]*\}/)?.[0] ?? "";
+    assert.match(chipBase, /font-weight:\s*550;/);
+    assert.match(chipActive, /font-weight:\s*550;/);
+  });
 });
