@@ -69,6 +69,7 @@ data class ConnectionUi(
     val busy: Boolean = false,
     val defaultServerUrl: String = "",
     val serverHistory: List<String> = emptyList(),
+    val requiresServerChange: Boolean = false,
 )
 
 data class HomeUi(
@@ -144,25 +145,53 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _palette = MutableStateFlow(uiPrefs.readPalette())
     val palette: StateFlow<BootLeaguePalette> = _palette.asStateFlow()
 
+    private var defaultServerUrl: String = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
+
+    private val invalidSavedUrlAtBoot: String? = run {
+        if (!prefs.isConfigured()) {
+            null
+        } else {
+            val savedUrl = prefs.readGatewayUrl().trim()
+            if (runCatching { GatewayUrl.normalize(savedUrl) }.isFailure) {
+                // No convertimos http:// a https:// en silencio: invalidamos credenciales
+                // y pedimos al usuario confirmar o cambiar el servidor explícitamente.
+                prefs.clear()
+                savedUrl
+            } else {
+                null
+            }
+        }
+    }
+
     private val _screen = MutableStateFlow(
-        if (prefs.isConfigured()) AppScreen.Home else AppScreen.Settings,
+        if (hasValidSavedConnection()) AppScreen.Home else AppScreen.Settings,
     )
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
 
-    private var defaultServerUrl: String = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
-
     private val _connection = MutableStateFlow(
-        ConnectionUi(
-            gatewayUrl = if (prefs.isConfigured()) prefs.readGatewayUrl() else defaultServerUrl,
-            token = prefs.readToken(),
-            authMode = if (prefs.isConfigured()) {
-                ConnectionAuthMode.Token
-            } else {
-                ConnectionAuthMode.DeviceFlow
-            },
-            defaultServerUrl = defaultServerUrl,
-            serverHistory = prefs.readServerHistory(),
-        ),
+        if (invalidSavedUrlAtBoot != null) {
+            ConnectionUi(
+                gatewayUrl = invalidSavedUrlAtBoot,
+                token = "",
+                authMode = ConnectionAuthMode.DeviceFlow,
+                status = INVALID_SAVED_URL_MESSAGE,
+                defaultServerUrl = defaultServerUrl,
+                serverHistory = prefs.readServerHistory(),
+                requiresServerChange = true,
+            )
+        } else {
+            ConnectionUi(
+                gatewayUrl = if (hasValidSavedConnection()) prefs.readGatewayUrl() else defaultServerUrl,
+                token = if (hasValidSavedConnection()) prefs.readToken() else "",
+                authMode = if (hasValidSavedConnection()) {
+                    ConnectionAuthMode.Token
+                } else {
+                    ConnectionAuthMode.DeviceFlow
+                },
+                defaultServerUrl = defaultServerUrl,
+                serverHistory = prefs.readServerHistory(),
+            )
+        },
     )
     val connection: StateFlow<ConnectionUi> = _connection.asStateFlow()
 
@@ -183,7 +212,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var connectionOpJob: Job? = null
     private var deviceFlowJob: Job? = null
     private var deviceFlowGeneration: Long = 0L
-    private var tokenBoundOrigin: ServerOrigin? = if (prefs.isConfigured()) {
+    private var tokenBoundOrigin: ServerOrigin? = if (hasValidSavedConnection()) {
         GatewayUrl.originOf(prefs.readGatewayUrl())
     } else {
         null
@@ -229,10 +258,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        if (prefs.isConfigured()) {
+        if (hasValidSavedConnection()) {
             reloadHome()
         }
     }
+
+    private fun hasValidSavedConnection(): Boolean =
+        prefs.isConfigured() &&
+            ConnectionInput.validate(prefs.readGatewayUrl(), prefs.readToken()).isSuccess
 
     fun selectPalette(palette: BootLeaguePalette) {
         uiPrefs.savePalette(palette)
@@ -267,7 +300,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun hasSavedConnection(): Boolean = prefs.isConfigured()
+    fun hasSavedConnection(): Boolean = hasValidSavedConnection()
 
     fun unlinkDevice() {
         invalidateConnectionAndReset(nextGatewayUrl = defaultServerUrl)
@@ -282,7 +315,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun switchServer(newGatewayUrl: String) {
         val trimmed = newGatewayUrl.trim()
         val normalizedOrTrimmed = runCatching { GatewayUrl.normalize(trimmed) }.getOrDefault(trimmed)
-        if (prefs.isConfigured() &&
+        if (hasValidSavedConnection() &&
             normalizedOrTrimmed.isNotEmpty() &&
             GatewayUrl.sameOrigin(prefs.readGatewayUrl(), normalizedOrTrimmed)
         ) {
@@ -292,13 +325,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 gatewayUrl = normalizedOrTrimmed,
                 status = null,
                 busy = false,
+                requiresServerChange = false,
             )
             return
         }
-        invalidateConnectionAndReset(nextGatewayUrl = normalizedOrTrimmed)
+        invalidateConnectionAndReset(
+            nextGatewayUrl = normalizedOrTrimmed,
+            nextAuthMode = ConnectionAuthMode.DeviceFlow,
+        )
     }
 
-    private fun invalidateConnectionAndReset(nextGatewayUrl: String) {
+    private fun invalidateConnectionAndReset(
+        nextGatewayUrl: String,
+        nextAuthMode: ConnectionAuthMode = ConnectionAuthMode.DeviceFlow,
+    ) {
         cancelDeviceFlow()
         cancelConnectionOp()
         connectionGeneration += 1L
@@ -317,12 +357,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _connection.value = ConnectionUi(
             gatewayUrl = nextGatewayUrl,
             token = "",
-            authMode = ConnectionAuthMode.DeviceFlow,
+            authMode = nextAuthMode,
             deviceFlow = DeviceFlowUi(),
             status = null,
             busy = false,
             defaultServerUrl = defaultServerUrl,
             serverHistory = prefs.readServerHistory(),
+            requiresServerChange = false,
         )
         _screen.value = AppScreen.Settings
     }
@@ -336,6 +377,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateGatewayUrl(value: String) {
         val current = _connection.value
+        val newOrigin = GatewayUrl.originOf(value)
+        // Si existe una conexión guardada y la edición manual cambia el origen
+        // (esquema, host o puerto), ejecutamos la misma invalidación completa que
+        // switchServer() una sola vez (prefs.clear() evita repetirla en teclas posteriores).
+        if (prefs.isConfigured()) {
+            val savedOrigin = GatewayUrl.originOf(prefs.readGatewayUrl())
+            val originChangedFromSaved = savedOrigin == null || newOrigin != savedOrigin
+            if (originChangedFromSaved) {
+                invalidateConnectionAndReset(
+                    nextGatewayUrl = value,
+                    nextAuthMode = current.authMode,
+                )
+                return
+            }
+        }
         val urlChanged = value != current.gatewayUrl
         val hasActiveDeviceFlow = deviceFlowJob != null ||
             current.busy ||
@@ -349,7 +405,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 cancelConnectionOp()
             }
         }
-        val newOrigin = GatewayUrl.originOf(value)
         val originChangedFromToken = tokenBoundOrigin != null && newOrigin != tokenBoundOrigin
         val nextToken = if (originChangedFromToken) "" else _connection.value.token
         if (originChangedFromToken) {
@@ -359,6 +414,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             gatewayUrl = value,
             token = nextToken,
             status = null,
+            requiresServerChange = if (newOrigin != null) false else _connection.value.requiresServerChange,
         )
     }
 
@@ -962,5 +1018,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val HOME_STALE_RELOAD_MS = 30_000L
+        internal const val INVALID_SAVED_URL_MESSAGE =
+            "La dirección guardada ya no es válida porque HTTP solo se permite en localhost. Usa «Cambiar servidor» para indicar una dirección HTTPS."
     }
 }

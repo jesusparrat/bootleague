@@ -10,10 +10,14 @@ import org.junit.Test
 class ConnectionInputTest {
     @Test
     fun validateNormalizaUrlYAceptaToken() {
-        val result = ConnectionInput.validate("192.168.1.5:8080", "clave-segura")
-        assertTrue(result.isSuccess)
-        assertEquals("http://192.168.1.5:8080", result.getOrThrow().gatewayUrl)
-        assertEquals("clave-segura", result.getOrThrow().token)
+        val lan = ConnectionInput.validate("192.168.1.5:8080", "clave-segura")
+        assertTrue(lan.isSuccess)
+        assertEquals("https://192.168.1.5:8080", lan.getOrThrow().gatewayUrl)
+        assertEquals("clave-segura", lan.getOrThrow().token)
+
+        val local = ConnectionInput.validate("127.0.0.1:8080", "clave-segura")
+        assertTrue(local.isSuccess)
+        assertEquals("http://127.0.0.1:8080", local.getOrThrow().gatewayUrl)
     }
 
     @Test
@@ -30,12 +34,14 @@ class ConnectionInputTest {
     }
 
     @Test
-    fun buildClientIfValidToleraUrlCorrupta() {
+    fun buildClientIfValidToleraUrlCorruptaYRechazaHttpNoLoopback() {
         assertNull(ConnectionInput.buildClientIfValid(":::no-es-url", "token"))
+        assertNull(ConnectionInput.buildClientIfValid("http://10.0.0.1:8080", "abc"))
     }
 
     @Test
     fun buildClientIfValidConstruyeConDatosBuenos() {
-        assertNotNull(ConnectionInput.buildClientIfValid("http://10.0.0.1:8080", "abc"))
+        assertNotNull(ConnectionInput.buildClientIfValid("https://10.0.0.1:8080", "abc"))
+        assertNotNull(ConnectionInput.buildClientIfValid("http://127.0.0.1:8080", "abc"))
     }
 }

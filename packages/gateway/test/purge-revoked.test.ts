@@ -55,7 +55,9 @@ async function startPurgeStack() {
 function inspectDb(dbPath: string) {
   const db = new DatabaseSync(dbPath);
   try {
+    db.exec("PRAGMA foreign_keys = ON;");
     const fkEnabled = (db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys;
+    assert.equal(fkEnabled, 1, "PRAGMA foreign_keys debe devolver 1");
     const fkViolations = db.prepare("PRAGMA foreign_key_check").all();
     const schemaRows = db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL")
@@ -414,6 +416,95 @@ describe("Bloque 2: purga transaccional de cuentas y dispositivos revocados", ()
       });
       assert.equal(directPurgeAdmin.status, 409);
       assert.equal((await directPurgeAdmin.json() as { code: string }).code, "device_not_revoked");
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("B4: impide revocar y purgar una cuenta que contiene al último administrador registrado", async () => {
+    const stack = await startPurgeStack();
+    try {
+      const nowIso = new Date(stack.clock.now()).toISOString();
+      const acc = stack.authStore.createAccount("Cuenta Admin Única", nowIso);
+      const dev = stack.authStore.createLectorDevice("Admin En Cuenta", nowIso, acc.id);
+      // Promocionar el dispositivo a admin mediante updateDevice (vía API HTTP).
+      const promoted = await fetch(`${stack.adminBase}/v1/devices/${dev.deviceId}`, {
+        method: "PATCH",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ role: "admin" }),
+      });
+      assert.equal(promoted.status, 200);
+
+      // 1. Revocar la cuenta debe rechazarse con 409 last_admin_protected sin mutar estado.
+      const revokeRes = await fetch(`${stack.adminBase}/v1/accounts/${acc.id}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(revokeRes.status, 409);
+      assert.equal((await revokeRes.json() as { code: string }).code, "last_admin_protected");
+
+      // La cuenta y el dispositivo admin siguen intactos y activos.
+      const accountsAfterRevoke = stack.authStore.listAccounts();
+      assert.equal(accountsAfterRevoke.length, 1);
+      assert.equal(accountsAfterRevoke[0]!.revokedAt, null);
+      assert.equal(stack.authStore.activeDeviceRole(dev.deviceId), "admin");
+
+      // 2. Purgar directamente también falla con 409 (cuenta no revocada).
+      const directPurge = await fetch(`${stack.adminBase}/v1/accounts/${acc.id}/purge`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(directPurge.status, 409);
+      assert.equal((await directPurge.json() as { code: string }).code, "account_not_revoked");
+
+      // 3. Defensa en profundidad: incluso si en SQLite la cuenta y el admin estuvieran marcados como
+      // revocados sin otro admin activo en el sistema, purgeAccount() protege transaccionalmente el registro.
+      const rawDb = new DatabaseSync(stack.authDbPath);
+      try {
+        rawDb.exec("PRAGMA foreign_keys = ON;");
+        rawDb.prepare("UPDATE accounts SET revoked_at = ? WHERE id = ?").run(nowIso, acc.id);
+        rawDb.prepare("UPDATE devices SET revoked_at = ? WHERE id = ?").run(nowIso, dev.deviceId);
+      } finally {
+        rawDb.close();
+      }
+      const blockedPurge = await fetch(`${stack.adminBase}/v1/accounts/${acc.id}/purge`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(blockedPurge.status, 409);
+      assert.equal((await blockedPurge.json() as { code: string }).code, "last_admin_protected");
+      const midInspect = inspectDb(stack.authDbPath);
+      assert.equal(midInspect.fkEnabled, 1);
+      assert.deepEqual(midInspect.fkViolations, []);
+      assert.equal(midInspect.counts.accounts, 1);
+      assert.equal(midInspect.counts.devices, 1);
+
+      // 4. Cuando existe otro administrador activo fuera de la cuenta, revocar y purgar sí se permite.
+      const otherAdmin = stack.authStore.createLectorDevice("Admin Respaldo", nowIso, null);
+      const promotedOther = stack.authStore.updateDevice(
+        otherAdmin.deviceId,
+        { role: "admin" },
+        { allowLastAdmin: true },
+      );
+      assert.equal(promotedOther.ok, true);
+
+      const allowedPurge = await fetch(`${stack.adminBase}/v1/accounts/${acc.id}/purge`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(allowedPurge.status, 200);
+      assert.deepEqual(await allowedPurge.json(), {
+        ok: true,
+        purged: true,
+        purgedDevices: 1,
+        purgedInvites: 0,
+      });
+
+      const finalInspect = inspectDb(stack.authDbPath);
+      assert.equal(finalInspect.fkEnabled, 1);
+      assert.deepEqual(finalInspect.fkViolations, []);
+      assert.equal(finalInspect.counts.accounts, 0);
+      assert.equal(finalInspect.counts.devices, 1);
     } finally {
       await stack.close();
     }

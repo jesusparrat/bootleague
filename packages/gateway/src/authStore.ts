@@ -102,7 +102,8 @@ export type DeviceAdminMutationOptions = {
 
 export type RevokeAccountResult =
   | { ok: true; status: 200; revokedDeviceIds: string[] }
-  | { ok: false; status: 404; error: string };
+  | { ok: false; status: 404; error: string }
+  | { ok: false; status: 409; error: string; code: "last_admin_protected" };
 
 export type PurgeDeviceResult =
   | { ok: true; status: 200 }
@@ -113,7 +114,12 @@ export type PurgeDeviceResult =
 export type PurgeAccountResult =
   | { ok: true; status: 200; purgedDevices: number; purgedInvites: number; purgedDeviceIds: string[] }
   | { ok: false; status: 404; error: string; code: "account_not_found" }
-  | { ok: false; status: 409; error: string; code: "account_not_revoked" | "account_has_active_devices" };
+  | {
+    ok: false;
+    status: 409;
+    error: string;
+    code: "account_not_revoked" | "account_has_active_devices" | "last_admin_protected";
+  };
 
 export type CreateInviteResult =
   | { ok: true; status: 201; invite: PublicInvite; token: string }
@@ -460,6 +466,21 @@ export function createAuthStore(opts: {
     return row.n;
   }
 
+  function countActiveAdminsOutsideAccount(accountId: string): number {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n
+         FROM devices d
+         LEFT JOIN accounts a ON a.id = d.account_id
+         WHERE d.role = 'admin'
+           AND d.revoked_at IS NULL
+           AND (d.account_id IS NULL OR d.account_id != ?)
+           AND (a.id IS NULL OR a.revoked_at IS NULL)`,
+      )
+      .get(accountId) as { n: number };
+    return row.n;
+  }
+
   function safeEqualStrings(presented: string, expected: string): boolean {
     const left = Buffer.from(presented);
     const right = Buffer.from(expected);
@@ -798,6 +819,18 @@ export function createAuthStore(opts: {
           db.exec("ROLLBACK");
           return { ok: false, status: 404, error: "No existe esa cuenta." };
         }
+        const accountActiveAdmins = (db
+          .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND role = 'admin' AND revoked_at IS NULL")
+          .get(accountId) as { n: number }).n;
+        if (accountActiveAdmins > 0 && countActiveAdminsOutsideAccount(accountId) === 0) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "No se puede revocar la cuenta porque contiene al último administrador registrado.",
+            code: "last_admin_protected",
+          };
+        }
         const devices = db
           .prepare("SELECT id FROM devices WHERE account_id = ?")
           .all(accountId) as Array<{ id: string }>;
@@ -860,6 +893,18 @@ export function createAuthStore(opts: {
             status: 409,
             error: "La cuenta todavía tiene dispositivos activos.",
             code: "account_has_active_devices",
+          };
+        }
+        const accountAdmins = (db
+          .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND role = 'admin'")
+          .get(accountId) as { n: number }).n;
+        if (accountAdmins > 0 && countActiveAdminsOutsideAccount(accountId) === 0) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "No se puede eliminar la cuenta porque contiene al último administrador registrado.",
+            code: "last_admin_protected",
           };
         }
         const devices = db

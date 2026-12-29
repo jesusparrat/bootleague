@@ -81,8 +81,13 @@ fun SettingsScreen(
     var panelState by remember(isConfigured) {
         mutableStateOf(SettingsPanelStateMachine.initial(isConfigured))
     }
-    var editingWelcomeServer by remember(isConfigured) {
-        mutableStateOf(ui.gatewayUrl.isBlank())
+    var editingWelcomeServer by remember {
+        mutableStateOf(ui.gatewayUrl.isBlank() || ui.requiresServerChange)
+    }
+    LaunchedEffect(ui.requiresServerChange) {
+        if (ui.requiresServerChange) {
+            editingWelcomeServer = true
+        }
     }
     val serverOptions = remember(ui.defaultServerUrl, ui.serverHistory, ui.gatewayUrl) {
         DefaultServerConfig.buildServerOptions(
@@ -193,6 +198,7 @@ fun SettingsScreen(
             SectionDivider()
 
             val showWelcomeServerEditor = editingWelcomeServer ||
+                ui.requiresServerChange ||
                 ui.gatewayUrl.isBlank() ||
                 ui.authMode == ConnectionAuthMode.Token
             val isDefaultSelected = ui.defaultServerUrl.isNotBlank() &&
@@ -509,7 +515,10 @@ fun SettingsScreen(
                                     TvButton(
                                         text = "Confirmar",
                                         variant = TvButtonVariant.Secondary,
-                                        onClick = onUnlink,
+                                        onClick = {
+                                            editingWelcomeServer = ui.defaultServerUrl.isBlank()
+                                            onUnlink()
+                                        },
                                     )
                                 }
                             }
@@ -526,7 +535,10 @@ fun SettingsScreen(
                             label = "URL del servidor",
                             value = ui.gatewayUrl,
                             placeholder = "https://pc.casa.tail1234.ts.net",
-                            onValueChange = onGatewayChange,
+                            onValueChange = { nextUrl ->
+                                editingWelcomeServer = true
+                                onGatewayChange(nextUrl)
+                            },
                             keyboardType = KeyboardType.Uri,
                         )
 

@@ -60,6 +60,10 @@ class DefaultServerConfigTest {
             "http://localhost:8080",
             DefaultServerConfig.sanitize("http://LOCALHOST:8080"),
         )
+        assertEquals(
+            "http://[::1]:8080",
+            DefaultServerConfig.sanitize("http://[::1]:8080"),
+        )
 
         // Rechaza HTTP en hosts remotos o LAN para URL por defecto incrustada en el APK
         assertEquals("", DefaultServerConfig.sanitize("http://tv.example.com"))
@@ -75,13 +79,14 @@ class DefaultServerConfigTest {
     }
 
     @Test
-    fun buildServerOptionsMarcaPorDefectoYDeduplicaHistorialPorOrigen() {
+    fun buildServerOptionsMarcaPorDefectoYDeduplicaHistorialPorOrigenYDescartaHttpNoLoopback() {
         val options = DefaultServerConfig.buildServerOptions(
             defaultServerUrl = "https://tv.example.com:443/",
             history = listOf(
                 "https://TV.EXAMPLE.COM",
                 "https://backup.example.com:8443/",
                 "http://192.168.1.10:8080/",
+                "http://127.0.0.1:8080/",
                 "https://backup.example.com:8443",
             ),
             currentUrl = "https://backup.example.com:8443",
@@ -95,7 +100,7 @@ class DefaultServerConfigTest {
         assertFalse(options[1].isDefault)
         assertTrue(options[1].isCurrent)
 
-        assertEquals("http://192.168.1.10:8080", options[2].url)
+        assertEquals("http://127.0.0.1:8080", options[2].url)
         assertFalse(options[2].isDefault)
         assertFalse(options[2].isCurrent)
     }

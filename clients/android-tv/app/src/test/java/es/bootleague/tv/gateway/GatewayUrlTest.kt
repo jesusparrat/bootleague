@@ -10,13 +10,29 @@ import org.junit.Test
 
 class GatewayUrlTest {
     @Test
-    fun normalizaSinBarraFinal() {
-        assertEquals("http://192.168.1.10:8080", GatewayUrl.normalize("http://192.168.1.10:8080/"))
+    fun normalizaSinBarraFinalEnHttpsYLoopback() {
+        assertEquals("https://192.168.1.10:8080", GatewayUrl.normalize("https://192.168.1.10:8080/"))
+        assertEquals("http://127.0.0.1:8080", GatewayUrl.normalize("http://127.0.0.1:8080/"))
     }
 
     @Test
-    fun añadeEsquemaHttpEnLan() {
-        assertEquals("http://100.64.0.2:8080", GatewayUrl.normalize("100.64.0.2:8080"))
+    fun sinEsquemaSoloUsaHttpEnLoopbackYUsaHttpsEnLanTailscaleYPublicos() {
+        assertEquals("http://localhost:8080", GatewayUrl.normalize("localhost:8080"))
+        assertEquals("http://127.0.0.1:8080", GatewayUrl.normalize("127.0.0.1:8080"))
+        assertEquals("http://[::1]:8080", GatewayUrl.normalize("[::1]:8080"))
+
+        assertEquals("https://100.64.0.2:8080", GatewayUrl.normalize("100.64.0.2:8080"))
+        assertEquals("https://192.168.1.40:8080", GatewayUrl.normalize("192.168.1.40:8080"))
+        assertEquals("https://10.0.0.5:8080", GatewayUrl.normalize("10.0.0.5:8080"))
+        assertEquals("https://tele.local:8080", GatewayUrl.normalize("tele.local:8080"))
+        assertEquals(
+            "https://servidor.casa.tailabcd.ts.net",
+            GatewayUrl.normalize("servidor.casa.tailabcd.ts.net"),
+        )
+        assertEquals(
+            "https://tv.ejemplo.test:8443",
+            GatewayUrl.normalize("tv.ejemplo.test:8443/"),
+        )
     }
 
     @Test
@@ -36,76 +52,45 @@ class GatewayUrlTest {
     }
 
     @Test
-    fun rechazaHttpEnHostPublico() {
-        val error = assertThrows(GatewayException::class.java) {
-            GatewayUrl.normalize("http://example.com:8080")
+    fun rechazaHttpEnCualquierHostQueNoSeaLoopback() {
+        val forbiddenHttp = listOf(
+            "http://example.com:8080",
+            "http://192.168.1.10:8080",
+            "http://10.0.0.5:8080",
+            "http://172.20.1.1:8080",
+            "http://100.64.0.2:8080",
+            "http://pc.casa.tailabcd.ts.net:8080",
+            "http://tele.local:8080",
+            "http://[::fc00:1]:8080",
+        )
+        for (url in forbiddenHttp) {
+            val error = assertThrows("Debía rechazar $url", GatewayException::class.java) {
+                GatewayUrl.normalize(url)
+            }
+            assertTrue(error.message!!.contains("https", ignoreCase = true))
         }
-        assertTrue(error.message!!.contains("https"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("example.com"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("192.168.1.10"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("10.0.0.5"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("100.64.0.2"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("tv.gateway.tailnet.ts.net"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("tele.local"))
+        assertFalse(GatewayUrl.isCleartextAllowedHost("::fc00:1"))
     }
 
     @Test
-    fun rechazaDominioPublicoSinDns() {
-        assertEquals(false, GatewayUrl.isCleartextAllowedHost("example.com"))
-        assertThrows(GatewayException::class.java) {
-            GatewayUrl.normalize("http://example.com:8080")
-        }
-    }
-
-    @Test
-    fun aceptaHttpsEnHostPublico() {
+    fun aceptaHttpSoloEnLoopbackYHttpsEnCualquierHost() {
+        assertTrue(GatewayUrl.isCleartextAllowedHost("localhost"))
+        assertTrue(GatewayUrl.isCleartextAllowedHost("127.0.0.1"))
+        assertTrue(GatewayUrl.isCleartextAllowedHost("::1"))
+        assertEquals("http://localhost:8080", GatewayUrl.normalize("http://localhost:8080"))
+        assertEquals("http://127.0.0.1:8080", GatewayUrl.normalize("http://127.0.0.1:8080"))
+        assertEquals("http://[::1]:8080", GatewayUrl.normalize("http://[::1]:8080"))
         assertEquals("https://example.com:8080", GatewayUrl.normalize("https://example.com:8080/"))
-    }
-
-    @Test
-    fun aceptaHttpTailscale() {
         assertEquals(
             "https://servidor.casa.tailabcd.ts.net",
             GatewayUrl.normalize("https://servidor.casa.tailabcd.ts.net"),
         )
-        assertEquals(
-            "http://pc.casa.tailabcd.ts.net:8080",
-            GatewayUrl.normalize("http://pc.casa.tailabcd.ts.net:8080"),
-        )
-    }
-
-    @Test
-    fun aceptaHttpRedPrivada() {
-        assertEquals("http://10.0.0.5:8080", GatewayUrl.normalize("http://10.0.0.5:8080"))
-        assertEquals("http://172.20.1.1:8080", GatewayUrl.normalize("http://172.20.1.1:8080"))
-    }
-
-    @Test
-    fun isCleartextAllowedHostTsNet() {
-        assertTrue(GatewayUrl.isCleartextAllowedHost("tv.gateway.tailnet.ts.net"))
-    }
-
-    @Test
-    fun sinEsquemaUsaHttpsParaTsNetYDominiosPublicos() {
-        assertEquals(
-            "https://servidor.casa.tailabcd.ts.net",
-            GatewayUrl.normalize("servidor.casa.tailabcd.ts.net"),
-        )
-        assertEquals(
-            "https://tv.ejemplo.test:8443",
-            GatewayUrl.normalize("tv.ejemplo.test:8443/"),
-        )
-    }
-
-    @Test
-    fun sinEsquemaUsaHttpSoloParaLocalhostLocalEIpPrivada() {
-        assertEquals("http://localhost:8080", GatewayUrl.normalize("localhost:8080"))
-        assertEquals("http://tele.local:8080", GatewayUrl.normalize("tele.local:8080"))
-        assertEquals("http://192.168.1.40:8080", GatewayUrl.normalize("192.168.1.40:8080"))
-    }
-
-    @Test
-    fun ipv6BloqueaCleartextEnFc001ConPrefijoDobleColonYPermiteLoopback() {
-        assertEquals(false, GatewayUrl.isCleartextAllowedHost("::fc00:1"))
-        assertThrows(GatewayException::class.java) {
-            GatewayUrl.normalize("http://[::fc00:1]:8080")
-        }
-        assertTrue(GatewayUrl.isCleartextAllowedHost("::1"))
-        assertEquals("http://[::1]:8080", GatewayUrl.normalize("http://[::1]:8080"))
     }
 
     @Test
@@ -143,7 +128,7 @@ class GatewayUrlTest {
     }
 
     @Test
-    fun resolveExigeMismoOrigenParaUrlsAbsolutasYRechazaProtocolRelative() {
+    fun resolveExigeMismoOrigenParaUrlsAbsolutasYRechazaProtocolRelativeYPuertoCero() {
         assertEquals(
             "https://TV.EXAMPLE.COM/v1/hls/s1/index.m3u8",
             GatewayUrl.resolve("https://tv.example.com:443", "https://TV.EXAMPLE.COM/v1/hls/s1/index.m3u8"),
@@ -156,6 +141,9 @@ class GatewayUrlTest {
         }
         assertThrows(GatewayException::class.java) {
             GatewayUrl.resolve("https://a.example.com", "https://user:pass@a.example.com/v1/hls/s1/index.m3u8")
+        }
+        assertThrows(GatewayException::class.java) {
+            GatewayUrl.resolve("https://a.example.com", "https://a.example.com:0/v1/hls/s1/index.m3u8")
         }
     }
 }
