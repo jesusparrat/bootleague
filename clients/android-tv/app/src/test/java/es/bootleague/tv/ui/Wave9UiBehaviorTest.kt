@@ -5,9 +5,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.AppScreen
 import es.bootleague.tv.AppViewModel
+import es.bootleague.tv.BuildConfig
 import es.bootleague.tv.ConnectionAuthMode
 import es.bootleague.tv.HomeFocusResolver
 import es.bootleague.tv.HomeFocusTarget
+import es.bootleague.tv.connection.DefaultServerConfig
 import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.MadridServiceDay
@@ -126,7 +128,7 @@ class Wave9UiBehaviorTest {
         assertEquals("", connPrefs.readGatewayUrl())
         assertEquals("", connPrefs.readToken())
         assertEquals(AppScreen.Settings, vm.screen.value)
-        assertEquals("", vm.connection.value.gatewayUrl)
+        assertEquals(DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL), vm.connection.value.gatewayUrl)
         assertEquals("", vm.connection.value.token)
         assertEquals(ConnectionAuthMode.DeviceFlow, vm.connection.value.authMode)
         assertNull(vm.clientOrNull())

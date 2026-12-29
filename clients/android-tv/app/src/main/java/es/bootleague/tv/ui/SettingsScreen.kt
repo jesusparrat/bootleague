@@ -34,6 +34,9 @@ import androidx.tv.material3.Text
 import es.bootleague.tv.BuildConfig
 import es.bootleague.tv.ConnectionAuthMode
 import es.bootleague.tv.ConnectionUi
+import es.bootleague.tv.connection.DefaultServerConfig
+import es.bootleague.tv.connection.ServerOption
+import es.bootleague.tv.gateway.GatewayUrl
 import es.bootleague.tv.ui.components.BootLeagueMark
 import es.bootleague.tv.ui.components.ThemeSwatchCard
 import es.bootleague.tv.ui.components.TvButton
@@ -57,6 +60,7 @@ fun SettingsScreen(
     updateState: UpdateUiState,
     onSelectPalette: (BootLeaguePalette) -> Unit,
     onGatewayChange: (String) -> Unit,
+    onSelectServer: (String) -> Unit,
     onTokenChange: (String) -> Unit,
     onAuthModeChange: (ConnectionAuthMode) -> Unit,
     onTest: () -> Unit,
@@ -76,6 +80,16 @@ fun SettingsScreen(
     var tokenVisible by remember { mutableStateOf(false) }
     var panelState by remember(isConfigured) {
         mutableStateOf(SettingsPanelStateMachine.initial(isConfigured))
+    }
+    var editingWelcomeServer by remember(isConfigured) {
+        mutableStateOf(ui.gatewayUrl.isBlank())
+    }
+    val serverOptions = remember(ui.defaultServerUrl, ui.serverHistory, ui.gatewayUrl) {
+        DefaultServerConfig.buildServerOptions(
+            defaultServerUrl = ui.defaultServerUrl,
+            history = ui.serverHistory,
+            currentUrl = ui.gatewayUrl,
+        )
     }
 
     val initialFocus = remember { FocusRequester() }
@@ -119,10 +133,15 @@ fun SettingsScreen(
     // Back cierra primero confirmación, luego panel de conexión desplegado, y por último vuelve a Home.
     // Si un SettingsField está en modo edición, su BackHandler interno se ejecuta antes.
     val handleBack = panelState.confirmingUnlink ||
+        (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank()) ||
         (isConfigured && panelState.connectionPanel != ConnectionEditPanel.Collapsed) ||
         (isConfigured && onBack != null)
 
     BackHandler(enabled = handleBack) {
+        if (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank()) {
+            editingWelcomeServer = false
+            return@BackHandler
+        }
         val (next, outcome) = SettingsPanelStateMachine.onBackPressed(panelState)
         panelState = next
         if (outcome == SettingsBackOutcome.ExitSettings) {
@@ -173,15 +192,54 @@ fun SettingsScreen(
 
             SectionDivider()
 
+            val showWelcomeServerEditor = editingWelcomeServer ||
+                ui.gatewayUrl.isBlank() ||
+                ui.authMode == ConnectionAuthMode.Token
+            val isDefaultSelected = ui.defaultServerUrl.isNotBlank() &&
+                GatewayUrl.sameOrigin(ui.gatewayUrl, ui.defaultServerUrl)
+
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                SettingsField(
-                    label = "URL del servidor",
-                    value = ui.gatewayUrl,
-                    placeholder = "https://pc.casa.tail1234.ts.net",
-                    onValueChange = onGatewayChange,
-                    keyboardType = KeyboardType.Uri,
-                    fieldFocusRequester = initialFocus,
-                )
+                if (!showWelcomeServerEditor) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(TvShape)
+                            .background(activePalette.surface)
+                            .border(1.dp, activePalette.lineStrong, TvShape)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = if (isDefaultSelected) "Servidor por defecto listo" else "Servidor seleccionado",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = activePalette.ink2,
+                            )
+                            Text(
+                                text = ui.gatewayUrl,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = activePalette.ink,
+                            )
+                        }
+                    }
+                } else {
+                    if (serverOptions.isNotEmpty()) {
+                        ServerOptionSelector(
+                            options = serverOptions,
+                            onSelect = { url ->
+                                onSelectServer(url)
+                                editingWelcomeServer = false
+                            },
+                        )
+                    }
+                    SettingsField(
+                        label = "URL del servidor",
+                        value = ui.gatewayUrl,
+                        placeholder = "https://pc.casa.tail1234.ts.net",
+                        onValueChange = onGatewayChange,
+                        keyboardType = KeyboardType.Uri,
+                        fieldFocusRequester = if (ui.gatewayUrl.isBlank()) initialFocus else null,
+                    )
+                }
 
                 when (ui.authMode) {
                     ConnectionAuthMode.DeviceFlow -> {
@@ -269,12 +327,30 @@ fun SettingsScreen(
                                 variant = TvButtonVariant.Primary,
                                 onClick = onStartDeviceFlow,
                                 enabled = !ui.busy && ui.gatewayUrl.isNotBlank(),
+                                modifier = if (!showWelcomeServerEditor) {
+                                    Modifier.focusRequester(initialFocus)
+                                } else {
+                                    Modifier
+                                },
                             )
                             if (flow.polling) {
                                 TvButton(
                                     text = "Cancelar",
                                     variant = TvButtonVariant.Secondary,
                                     onClick = onCancelDeviceFlow,
+                                )
+                            }
+                            if (!showWelcomeServerEditor) {
+                                TvButton(
+                                    text = "Cambiar servidor",
+                                    variant = TvButtonVariant.Secondary,
+                                    onClick = { editingWelcomeServer = true },
+                                )
+                            } else if (ui.gatewayUrl.isNotBlank()) {
+                                TvButton(
+                                    text = "Ocultar servidor",
+                                    variant = TvButtonVariant.Secondary,
+                                    onClick = { editingWelcomeServer = false },
                                 )
                             }
                             TvButton(
@@ -440,6 +516,12 @@ fun SettingsScreen(
                         }
                     }
                     panelState.showsConnectionFields -> {
+                        if (serverOptions.isNotEmpty()) {
+                            ServerOptionSelector(
+                                options = serverOptions,
+                                onSelect = onSelectServer,
+                            )
+                        }
                         SettingsField(
                             label = "URL del servidor",
                             value = ui.gatewayUrl,
@@ -646,6 +728,36 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun ServerOptionSelector(
+    options: List<ServerOption>,
+    onSelect: (String) -> Unit,
+) {
+    val activePalette = BootLeagueThemeTokens.palette
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Servidores disponibles",
+            style = MaterialTheme.typography.labelLarge,
+            color = activePalette.ink2,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { option ->
+                val label = if (option.isDefault) {
+                    "Por defecto · ${option.url}"
+                } else {
+                    option.url
+                }
+                TvChip(
+                    text = label,
+                    selected = option.isCurrent,
+                    onClick = { onSelect(option.url) },
+                )
+            }
+        }
     }
 }
 

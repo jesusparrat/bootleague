@@ -16,6 +16,13 @@ android {
         versionCode = 9
         versionName = "0.3.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val rawDefaultServerUrl = System.getenv("BOOTLEAGUE_DEFAULT_SERVER_URL")?.trim().orEmpty()
+        val escapedDefaultServerUrl = rawDefaultServerUrl
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "")
+            .replace("\r", "")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$escapedDefaultServerUrl\"")
     }
 
     signingConfigs {

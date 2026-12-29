@@ -111,6 +111,7 @@ class MainActivity : ComponentActivity() {
                             updateState = updateState,
                             onSelectPalette = viewModel::selectPalette,
                             onGatewayChange = viewModel::updateGatewayUrl,
+                            onSelectServer = viewModel::switchServer,
                             onTokenChange = viewModel::updateToken,
                             onAuthModeChange = viewModel::setConnectionAuthMode,
                             onTest = viewModel::testConnection,
