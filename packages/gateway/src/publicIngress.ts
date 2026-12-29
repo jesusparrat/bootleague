@@ -2,7 +2,13 @@ import type { Clock } from "./clock.ts";
 
 export type PublicRouteMatch =
   | { allowed: false }
-  | { allowed: true; kind: "health_live" | "api" | "hls" | "static" };
+  | { allowed: true; kind: "health_live" | "invite_redeem" | "auth_logout" | "api" | "hls" | "static" };
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function isMutatingMethod(method: string | undefined): boolean {
+  return Boolean(method && MUTATING_METHODS.has(method.toUpperCase()));
+}
 
 const UNSAFE_ENCODED_OR_NUL = /%(?:00|25|2e|2f|5c)/i;
 
@@ -54,6 +60,12 @@ export function classifyPublicRoute(
   if (!method) return { allowed: false };
   if (method === "GET" && pathname === "/health/live") {
     return { allowed: true, kind: "health_live" };
+  }
+  if (method === "POST" && pathname === "/v1/invites/redeem") {
+    return { allowed: true, kind: "invite_redeem" };
+  }
+  if (method === "POST" && pathname === "/v1/auth/logout") {
+    return { allowed: true, kind: "auth_logout" };
   }
   for (const route of PUBLIC_HLS_ROUTES) {
     if (method === route.method && route.pattern.test(pathname)) {

@@ -1,24 +1,32 @@
 import type {
+  AccountRecord,
   AddChannelSourceRequest,
   AddChannelSourceResponse,
   Catalog,
   CatalogCheckRequest,
   CatalogCheckResponse,
+  CreateAccountResponse,
   CreateChannelResponse,
   CreateEventRequest,
   CreateEventResponse,
+  CreateInviteResponse,
   DeleteEventResponse,
   DeleteSourceResponse,
   ImportEventsRequest,
   ImportEventsResponse,
   ImportM3uResponse,
+  InviteRecord,
+  ListAccountsResponse,
   ListEventsQuery,
   ListEventsResponse,
+  ListInvitesResponse,
   ListM3uSourcesResponse,
   M3uSourceResponse,
+  RedeemInviteResponse,
   RefreshM3uSourceResponse,
   ReorderSourcesResponse,
   ReportSourceHealthResponse,
+  RevokeAccountResponse,
   SessionResponse,
   SessionStatResponse,
   SessionTelemetry,
@@ -60,7 +68,14 @@ export class ApiError extends Error {
 
 export type PairingCode = { code: string; expiresAt: string };
 
-export type MeResponse = { role: "admin" | "lector"; deviceId: string };
+export type MeResponse = {
+  role: "admin" | "lector";
+  deviceId: string;
+  accountId?: string | null;
+  accountName?: string | null;
+};
+
+export type { AccountRecord, InviteRecord };
 
 export type DeviceRole = "admin" | "lector";
 
@@ -167,18 +182,80 @@ export function pairingErrorMessage(status: number, error?: string): string {
   return "No se ha podido canjear el código.";
 }
 
+export function inviteErrorMessage(status: number, code?: string, fallback?: string): string {
+  if (status === 400 || code === "invalid_invite") return "El enlace de invitación no es válido.";
+  if (status === 401 || code === "invite_invalid_or_expired") {
+    return "La invitación no es válida, ya se ha usado o ha caducado.";
+  }
+  if (status === 403 || code === "csrf_rejected") {
+    return "No se ha podido verificar el origen de la petición. Abre el enlace directamente en tu navegador.";
+  }
+  if (status === 409 || code === "account_device_quota") {
+    return "Esta cuenta ya ha alcanzado el límite de dispositivos.";
+  }
+  if (status === 429 || code === "too_many_attempts") {
+    return "Demasiados intentos. Espera unos minutos antes de volver a probar.";
+  }
+  return fallback || "No se ha podido activar la invitación.";
+}
+
+export async function redeemInviteToken(token: string, name?: string): Promise<RedeemInviteResponse> {
+  let response: Response;
+  const payload: { token: string; name?: string } = { token };
+  const trimmedName = typeof name === "string" ? name.trim() : "";
+  if (trimmedName) payload.name = trimmedName;
+  try {
+    response = await fetchWithTimeout(
+      (input, init) => fetch(input, init),
+      "/v1/invites/redeem",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "same-origin",
+      },
+      DEFAULT_REQUEST_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (isTimeoutError(error)) {
+      throw new ApiError("El servidor ha tardado demasiado en responder.", 0, "timeout");
+    }
+    throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
+  }
+  const text = await response.text();
+  let data: Partial<RedeemInviteResponse> & { error?: string; code?: string } = {};
+  try {
+    data = text ? JSON.parse(text) as typeof data : {};
+  } catch {
+    data = {};
+  }
+  if (response.status === 201 && data.deviceId && data.accountId) {
+    return {
+      accountId: data.accountId,
+      accountName: data.accountName ?? "",
+      deviceId: data.deviceId,
+      role: "lector",
+    };
+  }
+  throw new ApiError(
+    inviteErrorMessage(response.status, data.code, data.error),
+    response.status,
+    data.code,
+  );
+}
+
 type SendOptions = {
   timeoutMs?: number;
   retryTransient?: boolean;
 };
 
-export function createApi(token: string, options: CreateApiOptions = {}) {
+export function createApi(token: string | null, options: CreateApiOptions = {}) {
   const fetchImpl: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
   const retryDelaysMs = options.retryDelaysMs ?? READ_RETRY_DELAYS_MS;
 
   async function sendOnce<T>(path: string, init?: RequestInit, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<T> {
     const headers = new Headers(init?.headers);
-    headers.set("authorization", `Bearer ${token}`);
+    if (token) headers.set("authorization", `Bearer ${token}`);
     if (init?.body) headers.set("content-type", "application/json");
     let response: Response;
     try {
@@ -325,7 +402,30 @@ export function createApi(token: string, options: CreateApiOptions = {}) {
         { method: "POST", body: JSON.stringify({ aceId }) },
         { timeoutMs: LONG_OP_TIMEOUT_MS },
       ),
-    createPairingCode: () => createPairingCode(token),
+    createPairingCode: () => {
+      if (!token) return Promise.reject(new ApiError("Solo disponible con sesión de administración.", 403));
+      return createPairingCode(token);
+    },
+    listAccounts: () =>
+      send<ListAccountsResponse>("/v1/accounts", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
+    createAccount: (name: string) =>
+      send<CreateAccountResponse>("/v1/accounts", { method: "POST", body: JSON.stringify({ name }) }),
+    revokeAccount: (id: string) =>
+      send<RevokeAccountResponse>(`/v1/accounts/${encodeURIComponent(id)}`, { method: "DELETE" }),
+    createInvite: (accountId: string, ttlHours?: number) =>
+      send<CreateInviteResponse>(`/v1/accounts/${encodeURIComponent(accountId)}/invites`, {
+        method: "POST",
+        body: JSON.stringify(ttlHours !== undefined ? { ttlHours } : {}),
+      }),
+    listInvites: (accountId: string) =>
+      send<ListInvitesResponse>(`/v1/accounts/${encodeURIComponent(accountId)}/invites`, undefined, {
+        timeoutMs: READ_TIMEOUT_MS,
+        retryTransient: true,
+      }),
+    revokeInvite: (inviteId: string) =>
+      send<{ ok: boolean }>(`/v1/invites/${encodeURIComponent(inviteId)}`, { method: "DELETE" }),
+    logout: () =>
+      send<{ ok: boolean }>("/v1/auth/logout", { method: "POST" }),
     listDevices: () =>
       send<ListDevicesResponse>("/v1/devices", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
     updateDevice: (id: string, input: UpdateDeviceRequest) =>
@@ -338,9 +438,11 @@ export function createApi(token: string, options: CreateApiOptions = {}) {
         method: "DELETE",
       }),
     fetchLogo: async (url: string, signal?: AbortSignal): Promise<Blob> => {
+      const headers = new Headers();
+      if (token) headers.set("authorization", `Bearer ${token}`);
       const response = await fetchImpl(`/v1/logo?url=${encodeURIComponent(url)}`, {
         method: "GET",
-        headers: { authorization: `Bearer ${token}` },
+        headers,
         credentials: "same-origin",
         signal,
       });
@@ -370,7 +472,7 @@ export function createApi(token: string, options: CreateApiOptions = {}) {
     reportSourceHealth: async (sourceId: string, ok: boolean): Promise<ReportSourceHealthResponse | null> => {
       try {
         const headers = new Headers();
-        headers.set("authorization", `Bearer ${token}`);
+        if (token) headers.set("authorization", `Bearer ${token}`);
         headers.set("content-type", "application/json");
         const response = await fetch(`/v1/sources/${sourceId}/health`, {
           method: "POST",

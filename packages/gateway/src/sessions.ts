@@ -15,6 +15,7 @@ export const STOP_RETRY_DELAYS_MS = [100, 200, 400, 800, 1_600, 3_200, 5_000] as
 export const DISPOSE_STOP_ATTEMPTS = 3;
 export const DISPOSE_STOP_BACKOFF_MS = [150, 300] as const;
 export const DEFAULT_MAX_SESSIONS_PER_DEVICE = 2;
+export const DEFAULT_MAX_SESSIONS_PER_ACCOUNT = 3;
 export const ADMIN_DEVICE_ID = "admin";
 
 export function stopRetryDelayMs(attempts: number): number {
@@ -57,6 +58,7 @@ export function createBoundedSet(limit: number): BoundedSet {
 export type SessionPrincipal = {
   deviceId: string;
   role: "admin" | "lector";
+  accountId?: string | null;
 };
 
 export type LiveSession = {
@@ -65,6 +67,7 @@ export type LiveSession = {
   state: SessionState;
   viewers: Set<string>;
   viewerOwners: Map<string, string>;
+  viewerAccounts: Map<string, string | null>;
   handle: PlaybackHandle;
   expiresAt: number;
   order: number;
@@ -125,15 +128,18 @@ export function createSessions(opts: {
   viewerGraceMs?: number;
   startupTimeoutMs?: number;
   maxSessionsPerDevice?: number;
+  maxSessionsPerAccount?: number;
   onOpenResult?: (aceId: string, ok: boolean) => void;
 }): SessionManager {
   const viewerGraceMs = opts.viewerGraceMs ?? DEFAULT_VIEWER_GRACE_MS;
   const startupTimeoutMs = opts.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const maxSessionsPerDevice = opts.maxSessionsPerDevice ?? DEFAULT_MAX_SESSIONS_PER_DEVICE;
+  const maxSessionsPerAccount = opts.maxSessionsPerAccount ?? DEFAULT_MAX_SESSIONS_PER_ACCOUNT;
   const byAce = new Map<string, LiveSession>();
   const bySession = new Map<string, LiveSession>();
   const aceLocks = new Map<string, Promise<void>>();
   const deviceLocks = new Map<string, Promise<void>>();
+  const accountLocks = new Map<string, Promise<void>>();
   const opening = new Set<string>();
   const inflight = new Map<string, Promise<void>>();
   const evicting = new Set<string>();
@@ -165,6 +171,52 @@ export function createSessions(opts: {
       if (deviceLocks.get(deviceId) === settled) deviceLocks.delete(deviceId);
     });
     return run;
+  }
+
+  function withAccountLock<T>(accountId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = accountLocks.get(accountId);
+    const run = previous ? previous.then(fn, fn) : Promise.resolve().then(fn);
+    const settled = run.then(() => undefined, () => undefined);
+    accountLocks.set(accountId, settled);
+    void settled.then(() => {
+      if (accountLocks.get(accountId) === settled) accountLocks.delete(accountId);
+    });
+    return run;
+  }
+
+  function accountHoldsAce(accountId: string, aceId: string): boolean {
+    const session = byAce.get(aceId);
+    if (!session || session.state !== "active") return false;
+    for (const ownerAccount of session.viewerAccounts.values()) {
+      if (ownerAccount === accountId) return true;
+    }
+    return false;
+  }
+
+  function sessionsHeldByAccount(accountId: string): number {
+    let held = 0;
+    for (const session of byAce.values()) {
+      if (session.state !== "active") continue;
+      for (const ownerAccount of session.viewerAccounts.values()) {
+        if (ownerAccount === accountId) {
+          held += 1;
+          break;
+        }
+      }
+    }
+    return held;
+  }
+
+  function assertAccountQuota(principal: SessionPrincipal, aceId: string) {
+    if (principal.role !== "lector" || !principal.accountId) return;
+    if (accountHoldsAce(principal.accountId, aceId)) return;
+    if (sessionsHeldByAccount(principal.accountId) >= maxSessionsPerAccount) {
+      throw new HttpError(
+        429,
+        "Esta cuenta ha alcanzado el límite de canales simultáneos.",
+        "account_session_quota",
+      );
+    }
   }
 
   function deviceHoldsAce(deviceId: string, aceId: string): boolean {
@@ -412,13 +464,14 @@ export function createSessions(opts: {
       }
       session.viewers.clear();
       session.viewerOwners.clear();
+      session.viewerAccounts.clear();
       await halt(session);
       notifyEvictionWaiters();
       log("info", "timeout de inicialización sin manifiesto", { ace: aceId.slice(0, 6) });
     });
   }
 
-  function attachViewer(id: string, deviceId: string): PublicSession | null {
+  function attachViewer(id: string, deviceId: string, accountId: string | null): PublicSession | null {
     if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
     const existing = byAce.get(id);
     if (!existing || existing.state !== "active") return null;
@@ -428,6 +481,7 @@ export function createSessions(opts: {
     const playbackId = randomUUID();
     existing.viewers.add(playbackId);
     existing.viewerOwners.set(playbackId, deviceId);
+    existing.viewerAccounts.set(playbackId, accountId);
     arm(existing);
     log("info", "fan-out", { ace: id.slice(0, 6), viewers: existing.viewers.size });
     return view(existing, playbackId);
@@ -552,14 +606,18 @@ export function createSessions(opts: {
     throw new HttpError(503, "Demasiados canales a la vez.", "p2p_capacity");
   }
 
-  async function startReservedSession(id: string, deviceId: string): Promise<PublicSession> {
+  async function startReservedSession(
+    id: string,
+    deviceId: string,
+    accountId: string | null,
+  ): Promise<PublicSession> {
     return withAceLock(id, async () => {
       if (disposed) {
         opening.delete(id);
         throw new HttpError(503, "El gateway se está cerrando.");
       }
       try {
-        const attached = attachViewer(id, deviceId);
+        const attached = attachViewer(id, deviceId, accountId);
         if (attached) {
           opening.delete(id);
           return attached;
@@ -591,6 +649,7 @@ export function createSessions(opts: {
         state: "active",
         viewers: new Set([playbackId]),
         viewerOwners: new Map([[playbackId, deviceId]]),
+        viewerAccounts: new Map([[playbackId, accountId]]),
         handle,
         expiresAt: 0,
         order: nextOrder,
@@ -624,9 +683,11 @@ export function createSessions(opts: {
   }
 
   async function openSession(id: string, principal: SessionPrincipal): Promise<PublicSession> {
+    const accountId = principal.accountId ?? null;
     const maxAttempts = opts.maxSessions * 4 + 8;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
+      assertAccountQuota(principal, id);
       assertDeviceQuota(principal, id);
 
       type Gate =
@@ -635,7 +696,7 @@ export function createSessions(opts: {
         | { kind: "claimed"; finish: () => void };
 
       const gate = await withAceLock(id, async (): Promise<Gate> => {
-        const reused = attachViewer(id, principal.deviceId);
+        const reused = attachViewer(id, principal.deviceId, accountId);
         if (reused) return { kind: "reused", session: reused };
         const pending = inflight.get(id);
         if (pending) return { kind: "wait", pending };
@@ -656,7 +717,7 @@ export function createSessions(opts: {
       try {
         const reserved = await reserveSlot(id);
         if (!reserved) continue;
-        return await startReservedSession(id, principal.deviceId);
+        return await startReservedSession(id, principal.deviceId, accountId);
       } finally {
         inflight.delete(id);
         gate.finish();
@@ -706,7 +767,11 @@ export function createSessions(opts: {
       if (!id) throw new HttpError(400, "El identificador tiene que ser 40 caracteres hexadecimales.");
       if (disposed) throw new HttpError(503, "El gateway se está cerrando.");
       if (principal.role === "lector") {
-        return withDeviceLock(principal.deviceId, () => openSession(id, principal));
+        const runForDevice = () => withDeviceLock(principal.deviceId, () => openSession(id, principal));
+        if (principal.accountId) {
+          return withAccountLock(principal.accountId, runForDevice);
+        }
+        return runForDevice();
       }
       return openSession(id, principal);
     },
@@ -723,6 +788,7 @@ export function createSessions(opts: {
         }
         session.viewers.delete(playbackId);
         session.viewerOwners.delete(playbackId);
+        session.viewerAccounts.delete(playbackId);
         if (session.viewers.size === 0) {
           if (viewerGraceMs <= 0) {
             await halt(session);

@@ -9,6 +9,7 @@ import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
 import { initChannelEditor } from "./channel-editor.ts";
 import { startClock } from "./clock.ts";
+import { createAccountsPanel, type AccountsPanel } from "./accounts-panel.ts";
 import { createDevicesPanel, type DevicesPanel } from "./devices-panel.ts";
 import { dom } from "./dom.ts";
 import { startEngineBadgeRefresh } from "./engine-badge.ts";
@@ -23,7 +24,14 @@ import {
   resetPlaybackRound,
   stopPlayback as stopPlaybackOnState,
 } from "./playback-controller.ts";
-import { createApi, redeemPairingCode } from "./api.ts";
+import { createApi, redeemInviteToken, redeemPairingCode } from "./api.ts";
+import {
+  detectInviteBrowserContext,
+  inviteBrowserNotice,
+  IOS_SAFARI_AFTER_ACTIVATION_NOTE,
+  takeInviteTokenFromLocation,
+  type PendingInvite,
+} from "./invite-link.ts";
 import {
   catalogEnterErrorMessage,
   isRecoverableCatalogError,
@@ -80,10 +88,38 @@ const ui = {
 
 let logoLoader: LogoLoader | null = null;
 let devicesPanel: DevicesPanel | null = null;
+let accountsPanel: AccountsPanel | null = null;
+let pendingInvite: PendingInvite | null = null;
 
 function disposeLogoLoader() {
   logoLoader?.dispose();
   logoLoader = null;
+}
+
+function destroyAccountsPanel() {
+  accountsPanel?.destroy();
+  accountsPanel = null;
+  dom.accountsPanelSlot.hidden = true;
+  dom.accountsPanelSlot.replaceChildren();
+}
+
+function syncAccountsPanel() {
+  if (state.sessionRole !== "admin" || !state.api) {
+    destroyAccountsPanel();
+    return;
+  }
+  destroyAccountsPanel();
+  dom.accountsPanelSlot.hidden = false;
+  accountsPanel = createAccountsPanel({
+    container: dom.accountsPanelSlot,
+    api: state.api,
+    onUnauthorized: () => {
+      signOutWithMessage("Tu sesión ha caducado o ha sido revocada.");
+    },
+    onAccountRevoked: () => {
+      void devicesPanel?.refresh();
+    },
+  });
 }
 
 function destroyDevicesPanel() {
@@ -331,6 +367,7 @@ function signOutWithMessage(message?: string) {
   channelEditor.close();
   agenda.setVisible(false);
   disposeLogoLoader();
+  destroyAccountsPanel();
   destroyDevicesPanel();
   m3uSourcesPanel.clear();
   catalogCheckPanel.clear();
@@ -343,7 +380,9 @@ function signOutWithMessage(message?: string) {
   const currentApi = state.api;
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;
-  void (currentApi ? currentApi.clearHlsAuth().catch(() => undefined) : Promise.resolve())
+  void (currentApi
+    ? Promise.allSettled([currentApi.clearHlsAuth(), currentApi.logout()])
+    : Promise.resolve())
     .then(() => state.player?.destroy())
     .then(() => {
       state.player = null;
@@ -374,12 +413,105 @@ function signOutWithMessage(message?: string) {
 }
 
 function prefillPairRedeemName() {
+  const suggested = suggestDeviceName(navigator.userAgent);
   if (!dom.pairRedeemName.value.trim()) {
-    dom.pairRedeemName.value = suggestDeviceName(navigator.userAgent);
+    dom.pairRedeemName.value = suggested;
+  }
+  if (!dom.inviteRedeemName.value.trim()) {
+    dom.inviteRedeemName.value = suggested;
   }
 }
 
 prefillPairRedeemName();
+
+function currentInviteBrowserContext() {
+  const nav = navigator as Navigator & { standalone?: boolean };
+  const standaloneMedia = typeof window.matchMedia === "function"
+    && window.matchMedia("(display-mode: standalone)").matches;
+  return detectInviteBrowserContext({
+    userAgent: navigator.userAgent,
+    platform: navigator.platform,
+    maxTouchPoints: navigator.maxTouchPoints,
+    standalone: Boolean(nav.standalone) || standaloneMedia,
+  });
+}
+
+function renderInvitePanel() {
+  if (!pendingInvite) {
+    dom.invitePanel.hidden = true;
+    dom.pairRedeemForm.hidden = false;
+    dom.gateManualDetails.hidden = false;
+    return;
+  }
+  dom.invitePanel.hidden = false;
+  dom.pairRedeemForm.hidden = true;
+  dom.gateManualDetails.hidden = true;
+  dom.inviteRedeemError.textContent = "";
+  prefillPairRedeemName();
+
+  const browserCtx = currentInviteBrowserContext();
+  const notice = inviteBrowserNotice(browserCtx);
+  if (notice) {
+    dom.inviteBrowserNotice.hidden = false;
+    dom.inviteBrowserNoticeText.textContent = notice;
+    dom.inviteCopyLink.hidden = !browserCtx.needsOpenInSafari;
+  } else {
+    dom.inviteBrowserNotice.hidden = true;
+    dom.inviteBrowserNoticeText.textContent = "";
+    dom.inviteCopyLink.hidden = true;
+  }
+}
+
+dom.inviteCopyLink.addEventListener("click", () => {
+  if (!pendingInvite) return;
+  void copyTextSafe(pendingInvite.shareUrl, navigator.clipboard).then((res) => {
+    dom.inviteRedeemError.textContent = res === "copied"
+      ? "Enlace copiado. Pégalo en Safari para activar tu acceso."
+      : MANUAL_COPY_HINT;
+  });
+});
+
+dom.inviteCancel.addEventListener("click", () => {
+  pendingInvite = null;
+  dom.inviteRedeemError.textContent = "";
+  renderInvitePanel();
+});
+
+let redeemingInvite = false;
+
+dom.inviteRedeemForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (redeemingInvite || !pendingInvite) return;
+  const activeInvite = pendingInvite;
+  const deviceName = dom.inviteRedeemName.value.trim() || undefined;
+  dom.inviteRedeemError.textContent = "";
+  dom.gateError.textContent = "";
+  redeemingInvite = true;
+  dom.inviteRedeemSubmit.disabled = true;
+  const originalLabel = dom.inviteRedeemSubmit.textContent ?? "Activar mi acceso";
+  dom.inviteRedeemSubmit.textContent = "Activando...";
+
+  void redeemInviteToken(activeInvite.token, deviceName).then(async () => {
+    pendingInvite = null;
+    clearToken();
+    const browserCtx = currentInviteBrowserContext();
+    const outcome = await enter(null);
+    if (outcome === "ok") {
+      renderInvitePanel();
+      if (browserCtx.isIos && !browserCtx.isStandalone) {
+        showPairLandingNotice(IOS_SAFARI_AFTER_ACTIVATION_NOTE);
+      }
+    }
+  }).catch((error: unknown) => {
+    dom.inviteRedeemError.textContent = error instanceof Error
+      ? error.message
+      : "No se ha podido activar la invitación.";
+  }).finally(() => {
+    redeemingInvite = false;
+    dom.inviteRedeemSubmit.disabled = false;
+    dom.inviteRedeemSubmit.textContent = originalLabel;
+  });
+});
 
 function signOut() {
   signOutWithMessage();
@@ -769,14 +901,26 @@ document.addEventListener("keydown", (event) => {
   ui.renderList();
 });
 
+const pendingInviteAtLoad = takeInviteTokenFromLocation(window.location, window.history);
 const pendingPairCode = takePairCodeFromLocation(window.location, window.history);
 
 void bootWithOptionalPair();
 
 async function bootWithOptionalPair() {
+  if (pendingInviteAtLoad) {
+    pendingInvite = pendingInviteAtLoad;
+    showGate();
+    return;
+  }
   const stored = loadToken();
-  if (stored) await enter(stored);
-  else showGate();
+  if (stored) {
+    await enter(stored);
+  } else {
+    const cookieOutcome = await enter(null, { silentUnauthorized: true });
+    if (cookieOutcome === "unauthorized") {
+      showGate();
+    }
+  }
   await applyPendingPairCode(pendingPairCode);
 }
 
@@ -878,7 +1022,7 @@ function stopCatalogAutoRetry() {
   cancelCatalogAutoRetry = null;
 }
 
-function showCatalogRetryNotice(token: string, message: string) {
+function showCatalogRetryNotice(token: string | null, message: string) {
   stopCatalogAutoRetry();
   dom.pairLandingNotice.hidden = false;
   dom.pairLandingNotice.classList.add("is-dismissible");
@@ -943,7 +1087,7 @@ function showCatalogRetryNotice(token: string, message: string) {
   dom.signoutButton.hidden = false;
 }
 
-function showMeRetryNotice(token: string) {
+function showMeRetryNotice(token: string | null) {
   dom.pairLandingNotice.hidden = false;
   dom.pairLandingNotice.replaceChildren();
   const text = document.createElement("span");
@@ -1015,7 +1159,10 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js");
 }
 
-async function enter(token: string): Promise<EnterOutcome> {
+async function enter(
+  token: string | null,
+  opts: { silentUnauthorized?: boolean } = {},
+): Promise<EnterOutcome> {
   stopCatalogAutoRetry();
   dom.boot.hidden = false;
   dom.gatePanel.hidden = true;
@@ -1028,6 +1175,7 @@ async function enter(token: string): Promise<EnterOutcome> {
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;
   disposeLogoLoader();
+  destroyAccountsPanel();
   destroyDevicesPanel();
   state.currentDeviceId = null;
   await state.player?.destroy();
@@ -1057,6 +1205,7 @@ async function enter(token: string): Promise<EnterOutcome> {
     },
     applyChrome: (role) => {
       applyAdminChrome(role, chromeTargets);
+      syncAccountsPanel();
       syncDevicesPanel();
       syncAgendaTab();
     },
@@ -1075,11 +1224,14 @@ async function enter(token: string): Promise<EnterOutcome> {
     const error = flow.error;
     if (shouldClearTokenOnCatalogError(error)) {
       disposeLogoLoader();
+      destroyAccountsPanel();
       destroyDevicesPanel();
       state.currentDeviceId = null;
       clearToken();
       showGate();
-      dom.gateError.textContent = catalogEnterErrorMessage(error);
+      if (!opts.silentUnauthorized) {
+        dom.gateError.textContent = catalogEnterErrorMessage(error);
+      }
       return "unauthorized";
     }
     const isNetworkOrServer = isRecoverableCatalogError(error);
@@ -1089,10 +1241,13 @@ async function enter(token: string): Promise<EnterOutcome> {
       return "network-error";
     }
     disposeLogoLoader();
+    destroyAccountsPanel();
     destroyDevicesPanel();
     state.currentDeviceId = null;
     showGate();
-    dom.gateError.textContent = message;
+    if (!opts.silentUnauthorized) {
+      dom.gateError.textContent = message;
+    }
     return "unauthorized";
   }
 
@@ -1115,6 +1270,7 @@ async function enter(token: string): Promise<EnterOutcome> {
 function showGate() {
   stopCatalogAutoRetry();
   agenda.setVisible(false);
+  destroyAccountsPanel();
   destroyDevicesPanel();
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");
@@ -1126,6 +1282,7 @@ function showGate() {
   dom.settingsOpen.hidden = true;
   dom.pairOpen.hidden = true;
   dom.signoutButton.hidden = true;
+  renderInvitePanel();
 }
 
 function openSettings() {
@@ -1136,6 +1293,9 @@ function openSettings() {
     dom.settingsDialog.showModal();
     syncModalScrollLock();
     dom.settingsClose.focus();
+  }
+  if (accountsPanel) {
+    void accountsPanel.refresh();
   }
   if (devicesPanel) {
     void devicesPanel.refresh();

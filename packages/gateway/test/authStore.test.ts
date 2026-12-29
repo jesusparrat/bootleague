@@ -352,7 +352,7 @@ describe("inicialización WAL y busy_timeout", () => {
         const mode = checkDb.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
         assert.equal(mode.journal_mode.toLowerCase(), "wal");
         const metaRow = checkDb.prepare("SELECT COUNT(*) AS cnt FROM meta;").get() as { cnt: number };
-        assert.equal(metaRow.cnt, 1);
+        assert.equal(metaRow.cnt, 2);
       } finally {
         checkDb.close();
       }
