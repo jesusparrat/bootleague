@@ -34,36 +34,36 @@ describe("session-role", () => {
     assert.equal(shouldShowOverlaySettings(null, false), false);
   });
 
-  it("applyAdminChrome oculta formularios para lector y ante rol desconocido", () => {
+  it("applyAdminChrome oculta y cierra todos los contenedores admin para lector, rol null y degradación admin -> lector", () => {
+    const makeDrawer = (open = true) => ({ hidden: false, open }) as unknown as HTMLDetailsElement;
     const targets = {
-      addForm: { hidden: false },
-      importSection: { hidden: false },
-      manageSection: { hidden: false },
-      agendaCreateDetails: { hidden: false },
-      agendaImportDetails: { hidden: false },
-    } as {
-      addForm: HTMLElement;
-      importSection: HTMLElement;
-      manageSection: HTMLElement;
-      agendaCreateDetails: HTMLElement;
-      agendaImportDetails: HTMLElement;
+      addForm: makeDrawer(true),
+      importSection: makeDrawer(true),
+      m3uSourcesSection: makeDrawer(true),
+      manageSection: makeDrawer(true),
+      catalogCheckSection: makeDrawer(true),
+      diagnosticsSection: makeDrawer(true),
+      agendaCreateDetails: makeDrawer(true),
+      agendaImportDetails: makeDrawer(true),
     };
 
     applyAdminChrome("admin", targets);
-    assert.equal(targets.addForm.hidden, false);
-    assert.equal(targets.agendaCreateDetails.hidden, false);
-    assert.equal(targets.agendaImportDetails.hidden, false);
+    for (const el of Object.values(targets)) {
+      assert.equal(el.hidden, false);
+      assert.equal(el.open, true, "admin conserva el estado abierto elegido por el usuario");
+    }
 
     applyAdminChrome("lector", targets);
-    assert.equal(targets.addForm.hidden, true);
-    assert.equal(targets.importSection.hidden, true);
-    assert.equal(targets.manageSection.hidden, true);
-    assert.equal(targets.agendaCreateDetails.hidden, true);
-    assert.equal(targets.agendaImportDetails.hidden, true);
+    for (const el of Object.values(targets)) {
+      assert.equal(el.hidden, true);
+      assert.equal(el.open, false, "al pasar a lector cierra y oculta el contenedor completo");
+    }
 
     applyAdminChrome(null, targets);
-    assert.equal(targets.addForm.hidden, true);
-    assert.equal(targets.agendaCreateDetails.hidden, true);
+    for (const el of Object.values(targets)) {
+      assert.equal(el.hidden, true);
+      assert.equal(el.open, false);
+    }
   });
 
   it("applyAgendaAddWrap oculta y bloquea el acceso para lector y lo abre para admin sin pestaña", () => {

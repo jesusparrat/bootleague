@@ -377,10 +377,15 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
     }
   });
   dialog.addEventListener("close", () => {
-    const anyOpen = syncModalScrollLock();
+    syncModalScrollLock();
     const prev = dialogReturnFocus.get(dialog);
     dialogReturnFocus.delete(dialog);
-    if (anyOpen || !prev || !prev.isConnected) return;
+    if (!prev || !prev.isConnected) return;
+    const blockingDialogOpen =
+      (dom.channelDialog.open && !dom.channelDialog.contains(prev))
+      || (dom.linkTvDialog.open && !dom.linkTvDialog.contains(prev))
+      || (dom.settingsDialog.open && !dom.settingsDialog.contains(prev));
+    if (blockingDialogOpen) return;
     const active = document.activeElement;
     const shouldRestore =
       !active
@@ -388,7 +393,7 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
       || active === document.documentElement
       || dialog.contains(active);
     if (shouldRestore) {
-      prev.focus();
+      prev.focus({ preventScroll: true });
     }
   });
   dialog.addEventListener("cancel", () => {
@@ -516,7 +521,10 @@ dom.linkTvForm.addEventListener("submit", (event) => {
 });
 
 dom.settingsOpen.addEventListener("click", openSettings);
-dom.overlaySettings.addEventListener("click", openSettings);
+dom.overlaySettings.addEventListener("click", () => {
+  dom.addDrawer.open = true;
+  openSettings();
+});
 dom.settingsClose.addEventListener("click", closeSettings);
 
 let catalogLoadedOnce = false;
@@ -1037,6 +1045,7 @@ async function enter(
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.linkTvSection.hidden = true;
   dom.linkTvOpen.hidden = true;
   dom.signoutButton.hidden = true;
   dom.gateError.textContent = "";
@@ -1060,9 +1069,12 @@ async function enter(
   });
 
   const chromeTargets = {
-    addForm: dom.addForm,
-    importSection: dom.importSection,
-    manageSection: dom.manageChannelsSection,
+    addForm: dom.addDrawer,
+    importSection: dom.importDrawer,
+    m3uSourcesSection: dom.m3uSourcesDrawer,
+    manageSection: dom.manageChannelsDrawer,
+    catalogCheckSection: dom.catalogCheckDrawer,
+    diagnosticsSection: dom.diagnosticsDrawer,
     agendaCreateDetails: dom.agendaCreateDetails,
     agendaImportDetails: dom.agendaImportDetails,
   };
@@ -1126,6 +1138,7 @@ async function enter(
   dom.boot.hidden = true;
   dom.app.hidden = false;
   dom.settingsOpen.hidden = false;
+  dom.linkTvSection.hidden = false;
   dom.linkTvOpen.hidden = false;
   dom.signoutButton.hidden = false;
   dom.pairLandingNotice.hidden = true;
@@ -1156,6 +1169,7 @@ function showGate() {
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;
   dom.settingsOpen.hidden = true;
+  dom.linkTvSection.hidden = true;
   dom.linkTvOpen.hidden = true;
   dom.signoutButton.hidden = true;
   renderInvitePanel();
@@ -1168,7 +1182,7 @@ function openSettings() {
     captureDialogReturnFocus(dom.settingsDialog);
     dom.settingsDialog.showModal();
     syncModalScrollLock();
-    dom.settingsClose.focus();
+    dom.settingsClose.focus({ preventScroll: true });
   }
   if (accountsPanel) {
     void accountsPanel.refresh();

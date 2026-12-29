@@ -74,4 +74,42 @@ describe("invariantes UX 8B-2", () => {
     assert.match(chipBase, /font-weight:\s*550;/);
     assert.match(chipActive, /font-weight:\s*550;/);
   });
+
+  it("Ajustes: diálogo flex sin sticky con scroll exclusivo en .settings-body y jerarquía con desplegables", () => {
+    const dialogBlock = stylesCss.match(/\.settings-dialog\s*\{[^}]*\}/)?.[0] ?? "";
+    const dialogOpenBlock = stylesCss.match(/\.settings-dialog\[open\]\s*\{[^}]*\}/)?.[0] ?? "";
+    const headBlock = stylesCss.match(/\.settings-head\s*\{[^}]*\}/)?.[0] ?? "";
+    const bodyBlock = stylesCss.match(/\.settings-body\s*\{[^}]*\}/)?.[0] ?? "";
+
+    assert.match(dialogBlock, /overflow:\s*hidden;/);
+    assert.match(dialogOpenBlock, /display:\s*flex;/);
+    assert.match(dialogOpenBlock, /flex-direction:\s*column;/);
+    assert.doesNotMatch(headBlock, /position:\s*sticky;/);
+    assert.match(bodyBlock, /flex:\s*1\s+1\s+auto;/);
+    assert.match(bodyBlock, /min-height:\s*0;/);
+    assert.match(bodyBlock, /overflow-y:\s*auto;/);
+
+    for (const id of [
+      "link-tv-section",
+      "session-drawer",
+      "add-drawer",
+      "import-drawer",
+      "m3u-sources-drawer",
+      "manage-channels-drawer",
+      "catalog-check-drawer",
+      "diagnostics-drawer",
+    ]) {
+      assert.match(indexHtml, new RegExp(`id="${id}"`), `Falta #${id} en index.html`);
+    }
+
+    const linkTvPos = indexHtml.indexOf('id="link-tv-section"');
+    const accountsPos = indexHtml.indexOf('id="accounts-panel-slot"');
+    const devicesPos = indexHtml.indexOf('id="devices-panel-slot"');
+    const sessionPos = indexHtml.indexOf('id="session-drawer"');
+    const addPos = indexHtml.indexOf('id="add-drawer"');
+    assert.ok(linkTvPos > 0 && linkTvPos < accountsPos);
+    assert.ok(accountsPos < devicesPos);
+    assert.ok(devicesPos < sessionPos);
+    assert.ok(sessionPos < addPos);
+  });
 });

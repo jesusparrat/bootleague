@@ -28,8 +28,16 @@ async function login(page: Page) {
   await expect(page.locator("#app")).toBeVisible();
 }
 
+async function openDrawer(page: Page, id: string) {
+  const details = page.locator(id);
+  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await details.locator("> summary").click();
+  }
+}
+
 async function addChannel(page: Page, name: string, ace: string) {
   await page.locator("#settings-open").click();
+  await openDrawer(page, "#add-drawer");
   const add = page.locator("#add");
   await add.locator('input[name="name"]').fill(name);
   await add.locator('input[name="ace"]').fill(ace);
@@ -52,6 +60,7 @@ async function waitPlaying(page: Page) {
 async function signOut(page: Page) {
   await page.locator("#settings-open").click();
   await expect(page.locator("#settings-dialog")).toBeVisible();
+  await openDrawer(page, "#session-drawer");
   await page.getByRole("button", { name: "Salir" }).click();
   await expect(page.locator("#gate-manual-details")).toBeVisible();
 }

@@ -41,6 +41,10 @@ async function clearCatalog(page: Page) {
 
 async function addChannel(page: Page, name: string, group: string, ace: string, quality = "FHD") {
   await page.locator("#settings-open").click();
+  const addDrawer = page.locator("#add-drawer");
+  if (!(await addDrawer.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await addDrawer.locator("> summary").click();
+  }
   const add = page.locator("#add");
   await add.locator('input[name="name"]').fill(name);
   await add.locator('input[name="group"]').fill(group);

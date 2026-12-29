@@ -50,12 +50,20 @@ async function expectNoOverflow(page: Page) {
   expect(overflow).toBe(false);
 }
 
+async function openSessionDrawer(page: Page) {
+  const drawer = page.locator("#session-drawer");
+  if (!(await drawer.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await drawer.locator("> summary").click();
+  }
+}
+
 async function sweepAxe(page: Page, canToggleTheme = true) {
   const dark = await new AxeBuilder({ page }).analyze();
   expect(dark.violations).toEqual([]);
 
   if (canToggleTheme) {
     await page.locator("#settings-open").click();
+    await openSessionDrawer(page);
     await page.locator("#theme").click();
     await page.locator("#settings-close").click();
     const light = await new AxeBuilder({ page }).analyze();
@@ -70,6 +78,7 @@ async function sweepAxe(page: Page, canToggleTheme = true) {
   await page.setViewportSize({ width: 1280, height: 720 });
   if (canToggleTheme) {
     await page.locator("#settings-open").click();
+    await openSessionDrawer(page);
     await page.locator("#theme").click();
     await page.locator("#settings-close").click();
   }
@@ -93,6 +102,7 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
 
     const clearAuth = page.waitForRequest((req) => req.url().endsWith("/v1/hls/auth") && req.method() === "DELETE");
     await page.locator("#settings-open").click();
+    await openSessionDrawer(page);
     await page.getByRole("button", { name: "Salir" }).click();
     await clearAuth;
     await expect(page.locator("#gate-manual-details")).toBeVisible();
@@ -357,11 +367,13 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       expect(dark375.violations).toEqual([]);
       await expectNoOverflow(page);
       await page.locator("#settings-open").click();
+      await openSessionDrawer(page);
       await page.locator("#theme").click();
       await page.locator("#settings-close").click();
       const light375 = await new AxeBuilder({ page }).analyze();
       expect(light375.violations).toEqual([]);
       await page.locator("#settings-open").click();
+      await openSessionDrawer(page);
       await page.locator("#theme").click();
       await page.locator("#settings-close").click();
       await page.setViewportSize({ width: 1280, height: 720 });

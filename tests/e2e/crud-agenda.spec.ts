@@ -48,6 +48,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await login(page);
 
     await page.locator("#settings-open").click();
+    await page.locator("#add-drawer > summary").click();
     const add = page.locator("#add");
     await add.locator('input[name="name"]').fill("DAZN Motor");
     await add.locator('input[name="group"]').fill("Fórmula 1");
@@ -60,6 +61,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await expect(page.locator("#channels .channel-edit")).toHaveCount(0);
     await expect(page.locator("#channels .channel-remove")).toHaveCount(0);
 
+    await page.locator("#manage-channels-drawer > summary").click();
     await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN Motor" }).click();
     await expect(page.locator("#channel-dialog")).toBeVisible();
 
@@ -123,6 +125,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
 
     // Crea un canal con emisora DAZN y deporte F1 para el matching.
     await page.locator("#settings-open").click();
+    await page.locator("#add-drawer > summary").click();
     const add = page.locator("#add");
     await add.locator('input[name="name"]').fill("DAZN F1 Directo");
     await add.locator('input[name="group"]').fill("Fórmula 1");
@@ -131,6 +134,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await add.getByRole("button", { name: "Añadir canal" }).click();
     await expect(page.locator("#add-error")).toContainText("Canal añadido");
 
+    await page.locator("#manage-channels-drawer > summary").click();
     await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN F1 Directo" }).click();
     await page.locator('#edit-channel-form input[name="broadcaster"]').fill("DAZN");
     await page.locator('#edit-channel-form input[name="sports"][value="f1"]').check();
@@ -223,6 +227,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     expect(agendaDarkA11y.violations).toEqual([]);
 
     await page.locator("#settings-open").click();
+    await page.locator("#session-drawer > summary").click();
     await page.locator("#theme").click();
     await page.locator("#settings-close").click();
     const agendaLightA11y = await new AxeBuilder({ page }).include("main").analyze();
