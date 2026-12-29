@@ -15,6 +15,7 @@ import es.bootleague.tv.domain.ServiceDayGroup
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.domain.SourceOrdering
 import es.bootleague.tv.connection.ConnectionInput
+import es.bootleague.tv.connection.DefaultServerConfig
 import es.bootleague.tv.connection.ValidatedConnection
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.gateway.GatewayClient
@@ -66,6 +67,8 @@ data class ConnectionUi(
     val deviceFlow: DeviceFlowUi = DeviceFlowUi(),
     val status: String? = null,
     val busy: Boolean = false,
+    val defaultServerUrl: String = "",
+    val serverHistory: List<String> = emptyList(),
 )
 
 data class HomeUi(
@@ -146,15 +149,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     )
     val screen: StateFlow<AppScreen> = _screen.asStateFlow()
 
+    private var defaultServerUrl: String = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
+
     private val _connection = MutableStateFlow(
         ConnectionUi(
-            gatewayUrl = prefs.readGatewayUrl(),
+            gatewayUrl = if (prefs.isConfigured()) prefs.readGatewayUrl() else defaultServerUrl,
             token = prefs.readToken(),
             authMode = if (prefs.isConfigured()) {
                 ConnectionAuthMode.Token
             } else {
                 ConnectionAuthMode.DeviceFlow
             },
+            defaultServerUrl = defaultServerUrl,
+            serverHistory = prefs.readServerHistory(),
         ),
     )
     val connection: StateFlow<ConnectionUi> = _connection.asStateFlow()
@@ -205,6 +212,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @VisibleForTesting
     internal var deviceFlowPollDelayMsOverride: Long? = null
 
+    @VisibleForTesting
+    internal fun configureDefaultServerForTesting(raw: String) {
+        defaultServerUrl = DefaultServerConfig.sanitize(raw)
+        val current = _connection.value
+        val nextUrl = if (!prefs.isConfigured()) {
+            defaultServerUrl
+        } else {
+            current.gatewayUrl
+        }
+        _connection.value = current.copy(
+            gatewayUrl = nextUrl,
+            defaultServerUrl = defaultServerUrl,
+            serverHistory = prefs.readServerHistory(),
+        )
+    }
+
     init {
         if (prefs.isConfigured()) {
             reloadHome()
@@ -234,6 +257,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 deviceFlow = DeviceFlowUi(),
                 status = null,
                 busy = false,
+                defaultServerUrl = defaultServerUrl,
+                serverHistory = prefs.readServerHistory(),
             )
             _screen.value = AppScreen.Home
             if (_home.value.catalog == null && !_home.value.loading) {
@@ -245,7 +270,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun hasSavedConnection(): Boolean = prefs.isConfigured()
 
     fun unlinkDevice() {
-        invalidateConnectionAndReset(nextGatewayUrl = "")
+        invalidateConnectionAndReset(nextGatewayUrl = defaultServerUrl)
     }
 
     /**
@@ -296,6 +321,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             deviceFlow = DeviceFlowUi(),
             status = null,
             busy = false,
+            defaultServerUrl = defaultServerUrl,
+            serverHistory = prefs.readServerHistory(),
         )
         _screen.value = AppScreen.Settings
     }
@@ -652,6 +679,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             authMode = ConnectionAuthMode.Token,
             busy = true,
             status = null,
+            defaultServerUrl = defaultServerUrl,
+            serverHistory = prefs.readServerHistory(),
         )
         rebuildClient()
         return saved
@@ -694,6 +723,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             token = saved.token,
             busy = false,
             status = "Guardado en este dispositivo.",
+            defaultServerUrl = defaultServerUrl,
+            serverHistory = prefs.readServerHistory(),
         )
         rebuildClient()
         _screen.value = AppScreen.Home

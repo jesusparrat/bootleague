@@ -39,7 +39,7 @@ Expón el gateway con HTTPS en tu tailnet, por ejemplo:
 
 `https://<maquina>.<tailnet>.ts.net`
 
-En **Ajustes** de la app usa esa URL y un **código de emparejamiento de 6 dígitos** que muestra la PWA, o el **token Bearer** si ya lo tienes.
+En **Ajustes** de la app usa esa URL y vincula la TV con el código de 8 caracteres (`XXXX-XXXX`) desde la PWA, o con **Clave manual** si administras el servidor.
 
 Tailscale no usa Funnel: el acceso queda dentro del tailnet.
 
@@ -55,15 +55,21 @@ Ejemplo de URL en Ajustes: `http://192.168.1.10:8080`.
 
 Además, `GatewayUrl.kt` **solo acepta `http://` en hosts locales o privados**: `localhost`, `127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`, `172.16.0.0/12`, CGNAT Tailscale `100.64.0.0/10`, nombres `*.local` y `*.ts.net`. Cualquier otro host exige `https://`.
 
-### Emparejamiento rápido
+### Emparejamiento rápido (Device Flow)
 
-1. **URL del gateway** (Tailscale `https://…ts.net` o LAN).
-2. **Código de 6 dígitos** generado en la PWA (`POST /v1/pairing/redeem` en el gateway).
-3. **Canjear código y guardar**: la app guarda el token Bearer devuelto.
+1. Si la compilación incluye `BOOTLEAGUE_DEFAULT_SERVER_URL`, la tele arranca lista con ese servidor y solo tienes que pulsar **Obtener código para vincular** (sin escribir con el mando). También puedes pulsar **Cambiar servidor** para elegir del historial de URLs o escribir otra dirección.
+2. En tu móvil abre BootLeague > **Ajustes** > **Vincular TV** e introduce el código de 8 caracteres (`XXXX-XXXX`).
+3. La tele recibe y guarda su token de lector automáticamente.
 
-También puedes pegar el token manualmente (misma clave que `BOOTLEAGUE_TOKEN` en el servidor). No va en la query.
+Para administración en red privada también existe el modo **Clave manual**, con **Probar conexión** (`GET /v1/catalog`) antes de **Guardar y continuar**.
 
-Con **código de 6 dígitos**, usa solo **Canjear código y guardar** (el código es de un solo uso; no hay «Probar conexión» en ese modo). Con **token manual**, puedes **Probar conexión** (`GET /v1/catalog`) antes de **Guardar y continuar**.
+### Servidor por defecto en build (`BOOTLEAGUE_DEFAULT_SERVER_URL`)
+
+El workflow `.github/workflows/android-tv.yml` acepta la Repository Variable opcional `BOOTLEAGUE_DEFAULT_SERVER_URL` e inyecta su valor en `BuildConfig.DEFAULT_SERVER_URL`.
+
+- **Dato público:** esta URL queda incrustada en texto plano dentro del APK. Nunca incluyas tokens, credenciales (`user:pass@`) ni rutas privadas.
+- **Validación estricta:** en tiempo de ejecución, la app descarta cualquier valor mal formado, con credenciales embebidas o que use HTTP en un host remoto (solo admite `https://` o loopback en `http://`), volviendo a estado vacío sin fallar.
+- **Sin autoconexión:** aunque haya servidor por defecto, la app nunca abre conexiones ni inicia el flujo de vinculación automáticamente al arrancar; siempre requiere acción explícita del usuario.
 
 ## Uso con mando
 

@@ -63,6 +63,9 @@ jobs:
           echo "${SDK}/platform-tools" >> "${GITHUB_PATH}"
 
       - name: Tests y APK debug
+        env:
+          # Opcional y pública dentro del APK: nunca pongas tokens ni secretos aquí.
+          BOOTLEAGUE_DEFAULT_SERVER_URL: ${{ vars.BOOTLEAGUE_DEFAULT_SERVER_URL }}
         run: ./gradlew testDebugUnitTest assembleDebug
 
       - name: Subir APK debug
@@ -210,6 +213,8 @@ jobs:
 
       - name: Tests y APK release firmado
         env:
+          # Opcional y pública dentro del APK: nunca pongas tokens ni secretos aquí.
+          BOOTLEAGUE_DEFAULT_SERVER_URL: ${{ vars.BOOTLEAGUE_DEFAULT_SERVER_URL }}
           BOOTLEAGUE_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           BOOTLEAGUE_STORE_PASSWORD: ${{ secrets.BOOTLEAGUE_STORE_PASSWORD }}
           BOOTLEAGUE_KEY_ALIAS: ${{ secrets.BOOTLEAGUE_KEY_ALIAS }}
