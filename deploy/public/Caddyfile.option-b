@@ -1,0 +1,36 @@
+# Caddyfile de ejemplo para Opcion B: VPS europeo (Hetzner CPX02) + tunel Tailscale + puerto 443 limpio.
+# - TLS por ACME DNS-01 (no requiere abrir puerto 80 ni depender de HTTP-01).
+# - Sin cache HLS en Caddy (flush_interval -1 para pasar segmentos MPEG-TS directamente).
+# - El limite de peticiones vive en el gateway (Caddy estandar no incluye rate limiting).
+# - Apunta SOLO al listener publico del servidor domestico por Tailscale (puerto 8081, nunca 8080 ni 6878).
+
+{
+	email {$ACME_EMAIL}
+}
+
+{$BOOTLEAGUE_PUBLIC_DOMAIN} {
+	# Ajusta el modulo DNS al proveedor compilado en Dockerfile.caddy (ej. cloudflare, hetzner, porkbun).
+	tls {
+		dns {$CADDY_DNS_PROVIDER:cloudflare} {$CADDY_DNS_API_TOKEN}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# URL corta para instalar la app en Fire TV (Downloader) en un paso sin escribir la URL larga de GitHub.
+	@tv_apk path /tv /tv/
+	redir @tv_apk {$BOOTLEAGUE_TV_APK_URL:https://github.com/jesusparrat/bootleague/releases/latest} 302
+
+	# Proxy inverso hacia el listener publico de casa a traves de Tailscale (solo tcp:8081 en ACL).
+	# Ejemplo: BOOTLEAGUE_ORIGIN_UPSTREAM=http://100.64.0.10:8081
+	reverse_proxy {$BOOTLEAGUE_ORIGIN_UPSTREAM} {
+		flush_interval -1
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-Host {host}
+	}
+}

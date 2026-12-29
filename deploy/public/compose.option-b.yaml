@@ -1,0 +1,18 @@
+# Overlay OPCIONAL de Docker Compose para Opcion B (VPS Hetzner CPX02 + tunel Tailscale + puerto 443 limpio).
+# NO se activa por defecto. Solo usar en el servidor domestico cuando se despliegue el VPS:
+#   docker compose -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-b.yaml up -d --build
+#
+# Publica el listener publico UNICAMENTE en loopback local (127.0.0.1:8081) para exponerlo
+# a la tailnet con `tailscale serve --tcp 8081 tcp://127.0.0.1:8081` y ACL restringida a tag:vps.
+# Nunca vincula Docker directamente a la IP 100.x.y.z de Tailscale ni a 0.0.0.0:8081.
+
+services:
+  gateway:
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      PUBLIC_HOST: 0.0.0.0
+      PUBLIC_PORT: "8081"
+      # Mide la IP exacta de socket.remoteAddress que observa el contenedor (en Docker Desktop
+      # Windows/WSL2 es la pasarela interna del host) y fijala como /32 en TRUSTED_PROXY_IPS.
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:?Define TRUSTED_PROXY_IPS con el /32 medido}

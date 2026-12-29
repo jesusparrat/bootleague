@@ -2,10 +2,14 @@
 
 This document describes the dual-listener ingress boundary introduced in Phase 1 (`packages/gateway`) and the deployment constraints required before exposing BootLeague to family devices.
 
-## Important rollout gate
+## Rollout status and Phase 5 deployment
 
-**Do not expose the public listener to the Internet until Phase 2 (`accounts` and single-use invites) is deployed.**
-In Phase 1, the public listener intentionally disables legacy 6-digit pairing (`/v1/pairing` and `/v1/pairing/redeem`) and does not provide public onboarding. By default, `PUBLIC_PORT` is unset and no second listener is started.
+Phases 1, 2 and 3 are now implemented in `main`:
+- **Phase 1:** dual-listener separation (`admin` vs `public`), strict allowlist, `TRUSTED_PROXY_IPS` CIDR floors, bounded rate limiters.
+- **Phase 2:** `accounts`, single-use 72 h `#invite=` links with manual `POST` redemption, fail-closed invite rate limits, 30-day `HttpOnly; Secure; SameSite=Lax` PWA cookie + CSRF, per-account limits, and per-viewer `AbortController` cascade revocation.
+- **Phase 3:** TV Device Flow (8-char unambiguous Base32 code, 10-min expiry, polling with interval and fail-closed limits, PWA "Vincular TV" dialog, Android TV/Fire TV client support).
+
+By default, `PUBLIC_PORT` remains unset in `compose.yaml` and no second listener is started until you explicitly enable one of the optional Phase 5 deployment overlays documented in [docs/public-exposure.md](./public-exposure.md).
 
 ## Process isolation boundary
 
