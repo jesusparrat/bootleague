@@ -1,0 +1,984 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, request as httpRequest, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { startMock } from "../../mock-engine/src/server.ts";
+import { createHlsCookieSigner, HLS_COOKIE_NAME } from "../src/auth.ts";
+import { createAuthStore } from "../src/authStore.ts";
+import { manualClock } from "../src/clock.ts";
+import { loadConfig } from "../src/config.ts";
+import type { Engine, PlaybackHandle } from "../src/engine.ts";
+import type { LogoProxy } from "../src/logoProxy.ts";
+import { createApp, startGatewayServers, type AppDeps } from "../src/server.ts";
+import {
+  normalizeIpAddress,
+  normalizeRateLimitIpKey,
+  parseTrustedProxyIps,
+  resolveClientIp,
+} from "../src/trustedProxy.ts";
+import { ace, TOKEN } from "./stack.ts";
+
+function rawHttpRequest(
+  port: number,
+  method: string,
+  rawPath: string,
+  reqHeaders: Record<string, string> = {},
+): Promise<{ status: number; headers: IncomingMessage["headers"]; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        method,
+        path: rawPath,
+        headers: reqHeaders,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+async function startDualStack(opts: {
+  trustedProxyIps?: string;
+  corsOrigins?: string;
+  secureCookie?: "auto" | "true" | "false";
+  publicUnauthRateLimit?: number;
+  publicApiRateLimit?: number;
+  publicHlsRateLimit?: number;
+  publicRateWindowMs?: number;
+  publicRateLimitMaxKeys?: number;
+  maxSessions?: number;
+  maxViewers?: number;
+  maxSessionsPerDevice?: number;
+  webRoot?: boolean;
+  engine?: Engine;
+  logoProxy?: LogoProxy;
+  shutdownTimeoutMs?: number;
+} = {}) {
+  const clock = manualClock(1_000_000);
+  const mock = opts.engine ? null : await startMock();
+  const dir = await mkdtemp(path.join(tmpdir(), "bootleague-public-"));
+  const catalogPath = path.join(dir, "catalog.json");
+  const authDbPath = path.join(dir, "auth.db");
+  let webRootDir: string | undefined;
+  if (opts.webRoot) {
+    webRootDir = path.join(dir, "public");
+    await mkdir(webRootDir, { recursive: true });
+    await writeFile(path.join(webRootDir, "index.html"), "<!doctype html><html><body>BootLeague PWA</body></html>");
+  }
+  const authStore = createAuthStore({ dbPath: authDbPath, clock });
+  const config = loadConfig({
+    BOOTLEAGUE_TOKEN: TOKEN,
+    ACE_BASE: mock ? mock.url : "http://127.0.0.1:6878",
+    CATALOG_PATH: catalogPath,
+    BOOTLEAGUE_AUTH_DB: authDbPath,
+    BOOTLEAGUE_SECURE_COOKIE: opts.secureCookie ?? "false",
+    BOOTLEAGUE_CORS_ORIGINS: opts.corsOrigins ?? "",
+    TRUSTED_PROXY_IPS: opts.trustedProxyIps ?? "",
+    PUBLIC_UNAUTH_RATE_LIMIT: String(opts.publicUnauthRateLimit ?? 30),
+    PUBLIC_API_RATE_LIMIT: String(opts.publicApiRateLimit ?? 300),
+    PUBLIC_HLS_RATE_LIMIT: String(opts.publicHlsRateLimit ?? 1_200),
+    PUBLIC_RATE_WINDOW_MS: String(opts.publicRateWindowMs ?? 60_000),
+    MAX_P2P_SESSIONS: String(opts.maxSessions ?? 5),
+    MAX_VIEWERS_PER_SESSION: String(opts.maxViewers ?? 10),
+    MAX_SESSIONS_PER_DEVICE: String(opts.maxSessionsPerDevice ?? 2),
+    SESSION_VIEWER_GRACE_MS: "0",
+    WEB_ROOT: webRootDir ?? "",
+    NODE_ENV: "test",
+  }, clock);
+
+  const deps: AppDeps = {
+    authStore,
+    enablePublicListener: true,
+    healthReportThrottleMs: 0,
+    publicRateLimitMaxKeys: opts.publicRateLimitMaxKeys,
+    shutdownTimeoutMs: opts.shutdownTimeoutMs,
+    engine: opts.engine,
+    logoProxy: opts.logoProxy,
+  };
+  const app = createApp(config, deps);
+  assert.ok(app.publicServer, "publicServer debe existir con enablePublicListener");
+
+  await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => app.publicServer!.listen(0, "127.0.0.1", resolve));
+
+  const adminPort = (app.address() as AddressInfo).port;
+  const publicPort = (app.publicServer.address() as AddressInfo).port;
+
+  return {
+    clock,
+    mock,
+    app,
+    authStore,
+    adminPort,
+    publicPort,
+    adminBase: `http://127.0.0.1:${adminPort}`,
+    publicBase: `http://127.0.0.1:${publicPort}`,
+    async addChannel(aceId: string, name = "Canal Uno") {
+      const res = await fetch(`http://127.0.0.1:${adminPort}/v1/channels`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ name, group: "Deportes", acestreamId: aceId }),
+      });
+      assert.equal(res.status, 201);
+      return res.json() as Promise<{ channel: { id: string }; source: { id: string } }>;
+    },
+    async close() {
+      await app.shutdown();
+      if (mock) await mock.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+describe("trustedProxy y configuración de ingreso público", () => {
+  it("normaliza IPv4, IPv6 y direcciones IPv4-mapped IPv6 correctamente", () => {
+    assert.equal(normalizeIpAddress("127.0.0.1"), "127.0.0.1");
+    assert.equal(normalizeIpAddress("::ffff:192.168.1.5"), "192.168.1.5");
+    assert.equal(normalizeIpAddress("::ffff:7f00:0001"), "127.0.0.1");
+    assert.equal(normalizeIpAddress("[2001:DB8::1]"), "2001:db8::1");
+    assert.equal(normalizeIpAddress("not-an-ip"), null);
+    assert.equal(normalizeIpAddress("fe80::1%eth0"), null);
+    assert.equal(normalizeIpAddress("fe80::1%eth0", { allowZone: true }), "fe80::1");
+  });
+
+  it("genera clave exacta en IPv4 y prefijo /64 normalizado en IPv6", () => {
+    assert.equal(normalizeRateLimitIpKey("203.0.113.10"), "203.0.113.10");
+    assert.equal(normalizeRateLimitIpKey("::ffff:203.0.113.10"), "203.0.113.10");
+    assert.equal(
+      normalizeRateLimitIpKey("2001:0db8:abcd:0012:0000:0000:0000:0001"),
+      "2001:db8:abcd:12::/64",
+    );
+    assert.equal(
+      normalizeRateLimitIpKey("2001:db8:abcd:12:ffff:9999:aaaa:bbbb"),
+      "2001:db8:abcd:12::/64",
+    );
+    assert.equal(normalizeRateLimitIpKey("::1"), "0:0:0:0::/64");
+  });
+
+  it("rechaza configuraciones inválidas de PUBLIC_PORT y TRUSTED_PROXY_IPS", () => {
+    const base = { BOOTLEAGUE_TOKEN: TOKEN, PORT: "8080", NODE_ENV: "test" };
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "8080" }), /PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "0" }), /PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "70000" }), /PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...base, PUBLIC_PORT: "abc" }), /PUBLIC_PORT/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "*" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "0.0.0.0/0" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::/0" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "10.0.0.1/33" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::1/129" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "::ffff:10.0.0.1/64" }), /TRUSTED_PROXY_IPS/);
+    assert.throws(() => loadConfig({ ...base, TRUSTED_PROXY_IPS: "basura" }), /TRUSTED_PROXY_IPS/);
+
+    const ok = loadConfig({ ...base, PUBLIC_PORT: "8081", TRUSTED_PROXY_IPS: "172.18.0.0/16, 127.0.0.1, fc00::/7" });
+    assert.equal(ok.publicPort, 8081);
+    assert.equal(ok.publicHost, "127.0.0.1");
+    assert.equal(ok.trustedProxyIps.isTrusted("172.18.0.5"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("::ffff:172.18.0.5"), true);
+    assert.equal(ok.trustedProxyIps.isTrusted("198.51.100.1"), false);
+  });
+
+  it("resuelve X-Forwarded-For de derecha a izquierda solo desde proxies confiables y descarta malformados", () => {
+    const trusted = parseTrustedProxyIps("127.0.0.1/32, 172.18.0.0/16");
+    const fakeReq = (remoteAddress: string, xff?: string) =>
+      ({
+        socket: { remoteAddress },
+        headers: xff !== undefined ? { "x-forwarded-for": xff } : {},
+      }) as unknown as IncomingMessage;
+
+    assert.equal(resolveClientIp(fakeReq("198.51.100.9", "1.2.3.4"), trusted), "198.51.100.9");
+    assert.equal(resolveClientIp(fakeReq("::ffff:127.0.0.1", "1.1.1.1, 203.0.113.5, 172.18.0.4"), trusted), "203.0.113.5");
+    assert.equal(resolveClientIp(fakeReq("127.0.0.1", "203.0.113.5, basura"), trusted), "127.0.0.1");
+    assert.equal(resolveClientIp(fakeReq("127.0.0.1", "basura, 203.0.113.5"), trusted), "203.0.113.5");
+    assert.equal(resolveClientIp(fakeReq("127.0.0.1", "172.18.0.2"), trusted), "127.0.0.1");
+  });
+
+  it("no abre listener público por defecto cuando PUBLIC_PORT no está definido", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-default-"));
+    const config = loadConfig({
+      BOOTLEAGUE_TOKEN: TOKEN,
+      CATALOG_PATH: path.join(dir, "catalog.json"),
+      BOOTLEAGUE_AUTH_DB: path.join(dir, "auth.db"),
+      NODE_ENV: "test",
+    });
+    const app = createApp(config);
+    try {
+      assert.equal(app.publicServer, null);
+    } finally {
+      await app.shutdown();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("separación de ingreso público y administrativo (PR #92)", () => {
+  it("aísla todas las rutas administrativas, pairing legacy, /health y /health/ready con 404 incluso con credenciales admin", async () => {
+    const stack = await startDualStack({ corsOrigins: "https://app.example" });
+    try {
+      const adminDev = stack.authStore.createLectorDevice("Admin", new Date(stack.clock.now()).toISOString());
+      stack.authStore.updateDevice(adminDev.deviceId, { role: "admin" }, { allowLastAdmin: true });
+      const fakeId = "11111111-1111-4111-8111-111111111111";
+
+      const blocked: Array<[string, string]> = [
+        ["GET", "/health"],
+        ["GET", "/health/ready"],
+        ["POST", "/v1/pairing"],
+        ["POST", "/v1/pairing/redeem"],
+        ["GET", "/v1/devices"],
+        ["PATCH", `/v1/devices/${fakeId}`],
+        ["DELETE", `/v1/devices/${fakeId}`],
+        ["GET", "/v1/m3u-sources"],
+        ["POST", "/v1/m3u-sources"],
+        ["PUT", `/v1/m3u-sources/${fakeId}`],
+        ["DELETE", `/v1/m3u-sources/${fakeId}`],
+        ["POST", `/v1/m3u-sources/${fakeId}/refresh`],
+        ["POST", "/v1/catalog/check"],
+        ["POST", "/v1/import/m3u"],
+        ["POST", "/v1/channels"],
+        ["PATCH", `/v1/channels/${fakeId}`],
+        ["DELETE", `/v1/channels/${fakeId}`],
+        ["POST", `/v1/channels/${fakeId}/sources`],
+        ["PUT", `/v1/channels/${fakeId}/sources/order`],
+        ["PATCH", `/v1/sources/${fakeId}`],
+        ["DELETE", `/v1/sources/${fakeId}`],
+        ["POST", "/v1/events"],
+        ["POST", "/v1/events/import"],
+        ["DELETE", `/v1/events/${fakeId}`],
+        ["DELETE", `/v1/sessions/${fakeId}`],
+        ["POST", "/v1/catalog"],
+        ["DELETE", "/v1/events"],
+        ["PUT", "/v1/me"],
+      ];
+
+      for (const token of [TOKEN, adminDev.token]) {
+        for (const [method, routePath] of blocked) {
+          const res = await rawHttpRequest(stack.publicPort, method, routePath, {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+          });
+          assert.equal(res.status, 404, `${method} ${routePath} debe devolver 404 en público`);
+        }
+      }
+
+      // En el listener privado /health y /v1/devices siguen funcionando
+      const adminHealth = await fetch(`${stack.adminBase}/health`);
+      assert.equal(adminHealth.status, 200);
+      const adminDevices = await fetch(`${stack.adminBase}/v1/devices`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(adminDevices.status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("rechaza HEAD y OPTIONS sin emitir cabeceras CORS en el listener público", async () => {
+    const stack = await startDualStack({
+      corsOrigins: "https://app.example",
+      webRoot: true,
+    });
+    try {
+      const lector = stack.authStore.createLectorDevice("Lector", new Date(stack.clock.now()).toISOString());
+      const fakeId = "11111111-1111-4111-8111-111111111111";
+
+      for (const headPath of ["/health/live", "/v1/catalog", `/v1/hls/${fakeId}/index.m3u8`, "/"]) {
+        const res = await rawHttpRequest(stack.publicPort, "HEAD", headPath, {
+          authorization: `Bearer ${lector.token}`,
+        });
+        assert.equal(res.status, 404, `HEAD ${headPath} debe devolver 404 en público`);
+      }
+
+      for (const optPath of ["/v1/catalog", "/v1/sessions", "/v1/devices"]) {
+        const res = await rawHttpRequest(stack.publicPort, "OPTIONS", optPath, {
+          origin: "https://app.example",
+          "access-control-request-method": "GET",
+          "access-control-request-headers": "Authorization",
+        });
+        assert.equal(res.status, 404, `OPTIONS ${optPath} debe devolver 404 en público`);
+        assert.equal(res.headers["access-control-allow-origin"], undefined);
+        assert.equal(res.headers["access-control-allow-methods"], undefined);
+      }
+
+      // GET real en público con Origin configurado tampoco emite cabeceras Access-Control-*
+      const pubGet = await rawHttpRequest(stack.publicPort, "GET", "/v1/catalog", {
+        authorization: `Bearer ${lector.token}`,
+        origin: "https://app.example",
+      });
+      assert.equal(pubGet.status, 200);
+      assert.equal(pubGet.headers["access-control-allow-origin"], undefined);
+      assert.equal(pubGet.headers["access-control-allow-credentials"], undefined);
+
+      // En el listener admin CORS sigue intacto
+      const adminOpt = await rawHttpRequest(stack.adminPort, "OPTIONS", "/v1/catalog", {
+        origin: "https://app.example",
+      });
+      assert.equal(adminOpt.status, 204);
+      assert.equal(adminOpt.headers["access-control-allow-origin"], "https://app.example");
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("rechaza BOOTLEAGUE_TOKEN y credenciales admin (Bearer y cookie HLS) en todas las rutas públicas incluido /media", async () => {
+    const stack = await startDualStack();
+    try {
+      const aceId = ace("a");
+      await stack.addChannel(aceId);
+
+      // Abrir sesión desde admin para tener sessionId y ruta media real en allowlist
+      const openAdmin = await fetch(`${stack.adminBase}/v1/sessions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ aceId }),
+      });
+      assert.equal(openAdmin.status, 201);
+      const session = await openAdmin.json() as { sessionId: string; manifestUrl: string };
+      const manifestRes = await fetch(`${stack.adminBase}${session.manifestUrl}`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(manifestRes.status, 200);
+      const manifestText = await manifestRes.text();
+      const mediaPath = manifestText.split("\n").find((line) => line.startsWith("/v1/hls/")) ?? "";
+      assert.ok(mediaPath, "el manifiesto debe contener una ruta /v1/hls/.../media");
+
+      // Dispositivo admin y cookies firmadas para master y para el dispositivo admin
+      const adminDev = stack.authStore.createLectorDevice("Dueño", new Date(stack.clock.now()).toISOString());
+      stack.authStore.updateDevice(adminDev.deviceId, { role: "admin" }, { allowLastAdmin: true });
+      const signer = createHlsCookieSigner(stack.authStore.getHmacSecret());
+      const masterCookie = `${HLS_COOKIE_NAME}=${signer.issue(stack.clock.now(), 3_600, "master")}`;
+      const adminCookie = `${HLS_COOKIE_NAME}=${signer.issue(stack.clock.now(), 3_600, adminDev.deviceId)}`;
+
+      // Bearer master y admin en rutas permitidas
+      for (const bearer of [TOKEN, adminDev.token]) {
+        const auth = { authorization: `Bearer ${bearer}` };
+        assert.equal((await fetch(`${stack.publicBase}/v1/me`, { headers: auth })).status, 401);
+        assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: auth })).status, 401);
+        assert.equal(
+          (await fetch(`${stack.publicBase}/v1/sessions`, {
+            method: "POST",
+            headers: { ...auth, "content-type": "application/json" },
+            body: JSON.stringify({ aceId }),
+          })).status,
+          401,
+        );
+        const hlsManifest = await fetch(`${stack.publicBase}${session.manifestUrl}`, { headers: auth });
+        assert.equal(hlsManifest.status, 401);
+        assert.match(hlsManifest.headers.get("set-cookie") ?? "", /Secure/i);
+
+        const hlsMediaRes = await fetch(`${stack.publicBase}${mediaPath}`, { headers: auth });
+        assert.equal(hlsMediaRes.status, 401);
+        assert.match(hlsMediaRes.headers.get("set-cookie") ?? "", /Secure/i);
+      }
+
+      // Cookies HLS de master y de admin en manifest y en /media
+      for (const cookie of [masterCookie, adminCookie]) {
+        const hlsManifest = await fetch(`${stack.publicBase}${session.manifestUrl}`, {
+          headers: { cookie },
+        });
+        assert.equal(hlsManifest.status, 401);
+        assert.match(hlsManifest.headers.get("set-cookie") ?? "", /Max-Age=0.*Secure/i);
+
+        const hlsMediaCookieRes = await fetch(`${stack.publicBase}${mediaPath}`, {
+          headers: { cookie },
+        });
+        assert.equal(hlsMediaCookieRes.status, 401);
+        assert.match(hlsMediaCookieRes.headers.get("set-cookie") ?? "", /Max-Age=0.*Secure/i);
+      }
+
+      // lastSeenAt del dispositivo admin no debe haberse actualizado por los intentos en público
+      const devices = stack.authStore.listDevices();
+      const storedAdmin = devices.find((d) => d.id === adminDev.deviceId);
+      assert.equal(storedAdmin?.lastSeenAt, null);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("rechaza con 404 rutas con .., //, \\, %2e, %2f, %5c, %25 y NUL antes de la allowlist sin romper queries legítimas", async () => {
+    const stack = await startDualStack({ webRoot: true });
+    try {
+      const lector = stack.authStore.createLectorDevice("Lector", new Date(stack.clock.now()).toISOString());
+      const badPaths = [
+        "/v1/catalog/../devices",
+        "/v1//catalog",
+        "/v1\\catalog",
+        "/v1/%2e%2e/devices",
+        "/v1/%2E%2e/devices",
+        "/v1/%252e%252e/devices",
+        "/v1/catalog%2f..%2fdevices",
+        "/v1/catalog%252f",
+        "/v1/catalog%5c",
+        "/v1/catalog%00",
+        "/health//live",
+        "//v1/catalog",
+      ];
+      for (const bad of badPaths) {
+        const res = await rawHttpRequest(stack.publicPort, "GET", bad, {
+          authorization: `Bearer ${lector.token}`,
+        });
+        assert.equal(res.status, 404, `la ruta malformada ${bad} debe devolver 404`);
+      }
+
+      // Estático PWA funciona, pero rutas /v1/* o /health/* nunca caen a serveStatic
+      const rootRes = await fetch(`${stack.publicBase}/`);
+      assert.equal(rootRes.status, 200);
+      assert.match(await rootRes.text(), /BootLeague PWA/);
+      assert.equal((await fetch(`${stack.publicBase}/health/ready`)).status, 404);
+      assert.equal((await fetch(`${stack.publicBase}/v1/devices`)).status, 404);
+
+      // Precedencia: HEAD, OPTIONS, rutas admin y rutas malformadas con ?token=x siguen devolviendo 404
+      const tokenInDisallowed: Array<[string, string]> = [
+        ["HEAD", "/v1/catalog?token=secret"],
+        ["OPTIONS", "/v1/catalog?token=secret"],
+        ["GET", "/v1/devices?token=secret"],
+        ["GET", "/v1/catalog/../devices?token=secret"],
+        ["GET", "/v1//catalog?token=secret"],
+        ["GET", "/v1/%252e%252e/devices?token=secret"],
+      ];
+      for (const [method, rawPath] of tokenInDisallowed) {
+        const res = await rawHttpRequest(stack.publicPort, method, rawPath);
+        assert.equal(res.status, 404, `${method} ${rawPath} debe devolver 404 y no 400`);
+      }
+
+      // En una ruta pública permitida, ?token=x sí devuelve 400
+      const allowedWithQueryToken = await rawHttpRequest(stack.publicPort, "GET", "/v1/catalog?token=secret");
+      assert.equal(allowedWithQueryToken.status, 400);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("permite /v1/logo?url=... con query codificada en el listener público para lectores válidos", async () => {
+    const requestedUrls: string[] = [];
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const logoProxy: LogoProxy = {
+      async fetchLogo(_deviceId, targetUrl) {
+        requestedUrls.push(targetUrl);
+        return { ok: true, status: 200, mime: "image/png", body: fakePng };
+      },
+    };
+    const stack = await startDualStack({ logoProxy });
+    try {
+      const lector = stack.authStore.createLectorDevice("LogoLector", new Date(stack.clock.now()).toISOString());
+      const encodedUrl = encodeURIComponent("https://cdn.example/crests/team%201.png");
+      const res = await fetch(`${stack.publicBase}/v1/logo?url=${encodedUrl}`, {
+        headers: { authorization: `Bearer ${lector.token}` },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "image/png");
+      assert.deepEqual(Buffer.from(await res.arrayBuffer()), fakePng);
+      assert.deepEqual(requestedUrls, ["https://cdn.example/crests/team%201.png"]);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("ejecuta flujo completo de lector en público con cookie siempre Secure y revocación inmediata desde privado", async () => {
+    const stack = await startDualStack({ secureCookie: "false", webRoot: true });
+    try {
+      const aceId = ace("b");
+      const { source } = await stack.addChannel(aceId, "Canal Dos");
+      const lector = stack.authStore.createLectorDevice("TV Salon", new Date(stack.clock.now()).toISOString());
+      const auth = { authorization: `Bearer ${lector.token}` };
+
+      assert.equal((await fetch(`${stack.publicBase}/health/live`)).status, 200);
+      const me = await fetch(`${stack.publicBase}/v1/me`, { headers: auth });
+      assert.equal(me.status, 200);
+      assert.deepEqual(await me.json(), { role: "lector", deviceId: lector.deviceId });
+
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: auth })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}/v1/events`, { headers: auth })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}/v1/stats`, { headers: auth })).status, 200);
+
+      // Abrir sesión en público: Set-Cookie lleva Secure incluso con BOOTLEAGUE_SECURE_COOKIE=false
+      const open = await fetch(`${stack.publicBase}/v1/sessions`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ aceId }),
+      });
+      assert.equal(open.status, 201);
+      const setCookie = open.headers.get("set-cookie") ?? "";
+      assert.match(setCookie, /bootleague_hls=/);
+      assert.match(setCookie, /HttpOnly/i);
+      assert.match(setCookie, /Secure/i);
+      const cookiePair = setCookie.split(";")[0]!;
+      const session = await open.json() as { sessionId: string; playbackId: string; manifestUrl: string };
+
+      // Leer manifest y segmento /media con cookie HLS (query ?path=%2Face%2F... funciona)
+      const manifestRes = await fetch(`${stack.publicBase}${session.manifestUrl}`, {
+        headers: { cookie: cookiePair },
+      });
+      assert.equal(manifestRes.status, 200);
+      const manifestText = await manifestRes.text();
+      const mediaLine = manifestText.split("\n").find((line) => line.startsWith("/v1/hls/"));
+      assert.ok(mediaLine);
+      const mediaRes = await fetch(`${stack.publicBase}${mediaLine}`, {
+        headers: { cookie: cookiePair },
+      });
+      assert.equal(mediaRes.status, 200);
+      assert.ok((await mediaRes.arrayBuffer()).byteLength > 0);
+
+      // Stat, health report y liberación de viewer
+      assert.equal((await fetch(`${stack.publicBase}/v1/sessions/${session.sessionId}/stat`, { headers: auth })).status, 200);
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/sources/${source.id}/health`, {
+          method: "POST",
+          headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify({ ok: true }),
+        })).status,
+        200,
+      );
+
+      // Revocación desde admin corta inmediatamente Bearer y cookie HLS en público
+      const revokeRes = await fetch(`${stack.adminBase}/v1/devices/${lector.deviceId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(revokeRes.status, 200);
+
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: auth })).status, 401);
+      assert.equal((await fetch(`${stack.publicBase}${mediaLine}`, { headers: { cookie: cookiePair } })).status, 401);
+
+      // DELETE /v1/hls/auth con otro lector activo limpia cookie con Secure
+      const lector2 = stack.authStore.createLectorDevice("Movil", new Date(stack.clock.now()).toISOString());
+      const clearRes = await fetch(`${stack.publicBase}/v1/hls/auth`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${lector2.token}` },
+      });
+      assert.equal(clearRes.status, 200);
+      assert.match(clearRes.headers.get("set-cookie") ?? "", /Max-Age=0.*Secure/i);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("comparte bucket unauth en IPv6 /64, no expulsa entradas activas con Map lleno y nunca bloquea a lectores válidos", async () => {
+    const stack = await startDualStack({
+      trustedProxyIps: "127.0.0.1/32",
+      publicUnauthRateLimit: 30,
+      publicRateLimitMaxKeys: 3,
+    });
+    try {
+      const lector = stack.authStore.createLectorDevice("Familiar", new Date(stack.clock.now()).toISOString());
+
+      // 50 direcciones distintas dentro del mismo /64 comparten un único bucket unauth (límite 30)
+      let got401 = 0;
+      let got429 = 0;
+      for (let i = 1; i <= 50; i += 1) {
+        const ipv6 = `2001:db8:abcd:0012::${i.toString(16)}`;
+        const res = await fetch(`${stack.publicBase}/v1/catalog`, {
+          headers: {
+            "x-forwarded-for": ipv6,
+            authorization: "Bearer token-invalido",
+          },
+        });
+        if (res.status === 401) got401 += 1;
+        else if (res.status === 429) {
+          got429 += 1;
+          assert.ok(Number(res.headers.get("retry-after")) >= 1);
+        }
+      }
+      assert.equal(got401, 30);
+      assert.equal(got429, 20);
+
+      // Un lector válido desde ese mismo /64 agotado sigue funcionando con 200
+      const validSameSubnet = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: {
+          "x-forwarded-for": "2001:db8:abcd:12::9999",
+          authorization: `Bearer ${lector.token}`,
+        },
+      });
+      assert.equal(validSameSubnet.status, 200);
+
+      // Llenar el Map (maxKeys=3: ya hay 1 entrada activa, añadimos 2 prefijos /64 distintos más)
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/catalog`, { headers: { "x-forwarded-for": "2001:db8:1:1::1" } })).status,
+        401,
+      );
+      assert.equal(
+        (await fetch(`${stack.publicBase}/v1/catalog`, { headers: { "x-forwarded-for": "2001:db8:2:2::1" } })).status,
+        401,
+      );
+      // Map lleno: un cuarto prefijo /64 nuevo sin autenticar recibe 429 sin expulsar el primero
+      const overflowRes = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: { "x-forwarded-for": "2001:db8:3:3::1" },
+      });
+      assert.equal(overflowRes.status, 429);
+
+      // El primer /64 sigue en 429 (no fue expulsado)
+      const stillBlocked = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: { "x-forwarded-for": "2001:db8:abcd:12::beef" },
+      });
+      assert.equal(stillBlocked.status, 429);
+
+      // El lector válido sigue respondiendo 200 pese al Map de unauth lleno
+      const validDuringFlood = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: {
+          "x-forwarded-for": "2001:db8:99:99::1",
+          authorization: `Bearer ${lector.token}`,
+        },
+      });
+      assert.equal(validDuringFlood.status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("acota los mapas api y hls por deviceId sin expulsar entradas activas y libera el bucket al revocar", async () => {
+    const stack = await startDualStack({
+      publicApiRateLimit: 2,
+      publicHlsRateLimit: 2,
+      publicRateLimitMaxKeys: 2,
+    });
+    try {
+      const d1 = stack.authStore.createLectorDevice("D1", new Date(stack.clock.now()).toISOString());
+      const d2 = stack.authStore.createLectorDevice("D2", new Date(stack.clock.now()).toISOString());
+      const d3 = stack.authStore.createLectorDevice("D3", new Date(stack.clock.now()).toISOString());
+
+      // d1 agota su límite de 2 peticiones API; d2 sigue funcionando en la misma IP
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 200);
+
+      // Map api lleno (maxKeys=2): d3 recibe 429 sin expulsar a d1
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+
+      // Revocar d1 elimina su bucket api inmediatamente y permite a d3 entrar
+      const rev = await fetch(`${stack.adminBase}/v1/devices/${d1.deviceId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(rev.status, 200);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("acota el mapa hls a su capacidad máxima sin expulsar entradas activas y libera el bucket al revocar", async () => {
+    const stack = await startDualStack({
+      publicApiRateLimit: 10,
+      publicHlsRateLimit: 2,
+      publicRateLimitMaxKeys: 2,
+    });
+    try {
+      const aceId = ace("e");
+      await stack.addChannel(aceId, "Canal HLS Limit");
+      const d1 = stack.authStore.createLectorDevice("HLS1", new Date(stack.clock.now()).toISOString());
+      const d2 = stack.authStore.createLectorDevice("HLS2", new Date(stack.clock.now()).toISOString());
+      const d3 = stack.authStore.createLectorDevice("HLS3", new Date(stack.clock.now()).toISOString());
+
+      const openFor = async (token: string) => {
+        const res = await fetch(`${stack.adminBase}/v1/sessions`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ aceId }),
+        });
+        assert.equal(res.status, 201);
+        return res.json() as Promise<{ manifestUrl: string }>;
+      };
+
+      const s1 = await openFor(d1.token);
+      const s2 = await openFor(d2.token);
+      const s3 = await openFor(d3.token);
+
+      // d1 llena su bucket (2/2) y d2 ocupa la segunda clave del Map hls (maxKeys=2)
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}${s2.manifestUrl}`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 200);
+
+      // Map hls lleno (maxKeys=2): d3 recibe 429 y d1 no es expulsado (sigue en 429)
+      assert.equal((await fetch(`${stack.publicBase}${s3.manifestUrl}`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+
+      // Revocar d1 elimina su entrada del Map hls inmediatamente y permite a d3 reproducir
+      const rev = await fetch(`${stack.adminBase}/v1/devices/${d1.deviceId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
+      assert.equal(rev.status, 200);
+      assert.equal((await fetch(`${stack.publicBase}${s3.manifestUrl}`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("ignora X-Forwarded-For cuando el peer no está en TRUSTED_PROXY_IPS", async () => {
+    const stack = await startDualStack({
+      trustedProxyIps: "10.99.0.1/32",
+      publicUnauthRateLimit: 2,
+    });
+    try {
+      // Peer real es 127.0.0.1 (no confiable): cambiar X-Forwarded-For no evade el límite
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { "x-forwarded-for": "198.51.100.1" } })).status, 401);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { "x-forwarded-for": "198.51.100.2" } })).status, 401);
+      assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { "x-forwarded-for": "198.51.100.3" } })).status, 429);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("soporta 8 dispositivos lector concurrentes detrás de la misma IP pública reproduciendo HLS sin falsos 429", async () => {
+    const stack = await startDualStack({
+      trustedProxyIps: "127.0.0.1/32",
+      publicUnauthRateLimit: 10,
+      publicApiRateLimit: 300,
+      publicHlsRateLimit: 1_200,
+      maxViewers: 10,
+    });
+    try {
+      const aceId = ace("c");
+      await stack.addChannel(aceId, "Canal Partido");
+      const sharedIp = "203.0.113.50";
+
+      // Un atacante en la misma IP agota el bucket unauth
+      for (let i = 0; i < 15; i += 1) {
+        await fetch(`${stack.publicBase}/v1/catalog`, {
+          headers: { "x-forwarded-for": sharedIp, authorization: "Bearer bad-key" },
+        });
+      }
+      const blockedAttacker = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: { "x-forwarded-for": sharedIp, authorization: "Bearer bad-key" },
+      });
+      assert.equal(blockedAttacker.status, 429);
+
+      // 8 dispositivos lector en la misma IP abren sesión, reproducen HLS y consultan stats/events
+      const devices = Array.from({ length: 8 }, (_, idx) =>
+        stack.authStore.createLectorDevice(`Familiar-${idx + 1}`, new Date(stack.clock.now()).toISOString()),
+      );
+
+      const results = await Promise.all(
+        devices.map(async (dev) => {
+          const h = { authorization: `Bearer ${dev.token}`, "x-forwarded-for": sharedIp };
+          const open = await fetch(`${stack.publicBase}/v1/sessions`, {
+            method: "POST",
+            headers: { ...h, "content-type": "application/json" },
+            body: JSON.stringify({ aceId }),
+          });
+          assert.equal(open.status, 201);
+          const session = await open.json() as { sessionId: string; manifestUrl: string };
+          const statuses: number[] = [];
+          for (let round = 0; round < 3; round += 1) {
+            const m = await fetch(`${stack.publicBase}${session.manifestUrl}`, { headers: h });
+            statuses.push(m.status);
+            const text = await m.text();
+            const seg = text.split("\n").find((l) => l.startsWith("/v1/hls/"));
+            assert.ok(seg);
+            const s = await fetch(`${stack.publicBase}${seg}`, { headers: h });
+            statuses.push(s.status);
+            await s.arrayBuffer();
+            statuses.push((await fetch(`${stack.publicBase}/v1/stats`, { headers: h })).status);
+            statuses.push((await fetch(`${stack.publicBase}/v1/events`, { headers: h })).status);
+          }
+          return statuses;
+        }),
+      );
+
+      for (const devStatuses of results) {
+        assert.equal(devStatuses.every((code) => code === 200), true, `no debe haber ningún 429: ${devStatuses.join(",")}`);
+      }
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("hace rollback completo del listener privado si falla el bind del listener público", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "bootleague-rollback-"));
+    // Ocupar un puerto para forzar EADDRINUSE en el listener público
+    const blocker = createServer((_req, res) => res.end());
+    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    const busyPort = (blocker.address() as AddressInfo).port;
+
+    // Obtener un puerto libre para el listener privado
+    const probe = createServer((_req, res) => res.end());
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const freeAdminPort = (probe.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+
+    try {
+      const config = loadConfig({
+        BOOTLEAGUE_TOKEN: TOKEN,
+        HOST: "127.0.0.1",
+        PORT: String(freeAdminPort),
+        PUBLIC_HOST: "127.0.0.1",
+        PUBLIC_PORT: String(busyPort),
+        CATALOG_PATH: path.join(dir, "catalog.json"),
+        BOOTLEAGUE_AUTH_DB: path.join(dir, "auth.db"),
+        NODE_ENV: "test",
+      });
+
+      await assert.rejects(
+        () => startGatewayServers(config),
+        (error: NodeJS.ErrnoException) => error.code === "EADDRINUSE",
+      );
+
+      // El puerto privado debe haber quedado libre (sin socket huérfano)
+      const verifyBind = createServer((_req, res) => res.end());
+      await new Promise<void>((resolve, reject) => {
+        verifyBind.once("error", reject);
+        verifyBind.listen(freeAdminPort, "127.0.0.1", resolve);
+      });
+      await new Promise<void>((resolve) => verifyBind.close(() => resolve()));
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("aborta streams HLS activos, cierra conexiones cliente y no deja sesiones huérfanas durante shutdown()", async () => {
+    let upstreamAborted = false;
+    let firstChunkSent!: () => void;
+    const firstChunkPromise = new Promise<void>((resolve) => {
+      firstChunkSent = resolve;
+    });
+    let stopCalls = 0;
+
+    const handle: PlaybackHandle = {
+      aceId: ace("d"),
+      infohash: ace("d"),
+      playbackPath: "/ace/m/sess1/index.m3u8",
+      commandPath: "/ace/cmd/sess1/tok",
+      statPath: null,
+    };
+
+    const streamingEngine: Engine = {
+      async probe() {
+        return { ok: true, version: "test" };
+      },
+      async open() {
+        return handle;
+      },
+      async stop() {
+        stopCalls += 1;
+      },
+      async stat() {
+        return { ok: false, reason: "no_stat_url" };
+      },
+      async fetch(enginePath, opts) {
+        if (enginePath.endsWith(".m3u8")) {
+          const body = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:2.0,\n/ace/c/sess1/live.ts\n";
+          return {
+            status: 200,
+            contentType: "application/vnd.apple.mpegurl",
+            contentLength: String(Buffer.byteLength(body)),
+            contentRange: null,
+            acceptRanges: null,
+            stream: null,
+            async text() {
+              return body;
+            },
+          };
+        }
+        // Segmento lento/colgado que envía un primer trozo y espera al abort de shutdown()
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([0x47, 0x40, 0x00, 0x10]));
+            firstChunkSent();
+            opts?.signal?.addEventListener("abort", () => {
+              upstreamAborted = true;
+              try {
+                controller.error(new Error("aborted"));
+              } catch {
+                // ignore
+              }
+            });
+          },
+        });
+        return {
+          status: 200,
+          contentType: "video/mp2t",
+          contentLength: null,
+          contentRange: null,
+          acceptRanges: null,
+          stream,
+          async text() {
+            return "";
+          },
+        };
+      },
+    };
+
+    const stack = await startDualStack({ engine: streamingEngine, shutdownTimeoutMs: 1_500 });
+    try {
+      const aceId = ace("d");
+      await stack.addChannel(aceId, "Canal Directo");
+      const lector = stack.authStore.createLectorDevice("Tele", new Date(stack.clock.now()).toISOString());
+      const auth = { authorization: `Bearer ${lector.token}` };
+
+      const open = await fetch(`${stack.publicBase}/v1/sessions`, {
+        method: "POST",
+        headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ aceId }),
+      });
+      assert.equal(open.status, 201);
+      const session = await open.json() as { sessionId: string; manifestUrl: string };
+      const manifestRes = await fetch(`${stack.publicBase}${session.manifestUrl}`, { headers: auth });
+      assert.equal(manifestRes.status, 200);
+      const segLine = (await manifestRes.text()).split("\n").find((l) => l.startsWith("/v1/hls/"));
+      assert.ok(segLine);
+
+      // Iniciar streaming HLS y esperar a que el cliente reciba realmente bytes por TCP
+      let clientStreamClosed = false;
+      let clientReceivedData!: () => void;
+      const clientReceivedPromise = new Promise<void>((resolve) => {
+        clientReceivedData = resolve;
+      });
+      const clientStreamDone = new Promise<void>((resolve) => {
+        const req = httpRequest(
+          { host: "127.0.0.1", port: stack.publicPort, method: "GET", path: segLine, headers: auth },
+          (res) => {
+            res.once("data", () => clientReceivedData());
+            res.on("data", () => {});
+            res.on("end", () => {
+              clientStreamClosed = true;
+              resolve();
+            });
+            res.on("close", () => {
+              clientStreamClosed = true;
+              resolve();
+            });
+            res.on("error", () => {
+              clientStreamClosed = true;
+              resolve();
+            });
+          },
+        );
+        req.on("error", () => {
+          clientStreamClosed = true;
+          resolve();
+        });
+        req.end();
+      });
+
+      await Promise.all([firstChunkPromise, clientReceivedPromise]);
+      await stack.app.shutdown();
+      await clientStreamDone;
+
+      assert.equal(upstreamAborted, true, "el fetch upstream debe recibir abort");
+      assert.equal(clientStreamClosed, true, "la conexión HLS del cliente debe cerrarse realmente");
+      assert.equal(stopCalls, 1, "la sesión AceStream debe haberse detenido en shutdown()");
+      assert.equal(stack.app.listening, false, "el listener privado debe dejar de escuchar");
+      assert.equal(stack.app.publicServer?.listening, false, "el listener público debe dejar de escuchar");
+    } finally {
+      await stack.close();
+    }
+  });
+});

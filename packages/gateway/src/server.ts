@@ -74,10 +74,20 @@ import {
   parseUpsertM3uSource,
   validateM3uImport,
 } from "./payloads.ts";
+import {
+  classifyPublicRoute,
+  createBoundedRateLimiter,
+  DEFAULT_RATE_LIMIT_MAX_KEYS,
+  hasUnsafeRawPath,
+} from "./publicIngress.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
 import { serveStatic } from "./static.ts";
+import { normalizeRateLimitIpKey, resolveClientIp } from "./trustedProxy.ts";
 
 const TOKEN_IN_QUERY = "La clave no se acepta en la query. Usa la cabecera Authorization: Bearer.";
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
+
+export type IngressKind = "admin" | "public";
 
 export type AppDeps = {
   engine?: Engine;
@@ -99,9 +109,13 @@ export type AppDeps = {
   catalogCheckerOptions?: Omit<CatalogCheckerOptions, "readCatalog" | "clock" | "engineProbe">;
   realCatalogCheckRateLimit?: number;
   realCatalogCheckRateWindowMs?: number;
+  enablePublicListener?: boolean;
+  publicRateLimitMaxKeys?: number;
+  shutdownTimeoutMs?: number;
 };
 
 export type AppServer = Server & {
+  publicServer: Server | null;
   shutdown(): Promise<void>;
 };
 
@@ -160,6 +174,31 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   const realCatalogCheckHits = new Map<string, number[]>();
   const realCatalogCheckRateLimit = deps.realCatalogCheckRateLimit ?? DEFAULT_REAL_CATALOG_CHECK_RATE_LIMIT;
   const realCatalogCheckRateWindowMs = deps.realCatalogCheckRateWindowMs ?? DEFAULT_REAL_CATALOG_CHECK_RATE_WINDOW_MS;
+  const publicRateLimitMaxKeys = deps.publicRateLimitMaxKeys ?? DEFAULT_RATE_LIMIT_MAX_KEYS;
+  const publicUnauthLimiter = createBoundedRateLimiter({
+    limit: config.publicUnauthRateLimit,
+    windowMs: config.publicRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const publicApiLimiter = createBoundedRateLimiter({
+    limit: config.publicApiRateLimit,
+    windowMs: config.publicRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const publicHlsLimiter = createBoundedRateLimiter({
+    limit: config.publicHlsRateLimit,
+    windowMs: config.publicRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  const activeHlsStreams = new Set<{
+    controller: AbortController;
+    res: ServerResponse;
+    done: Promise<void>;
+  }>();
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
   const catalogChecker = deps.catalogChecker ?? createCatalogChecker({
@@ -172,43 +211,73 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     ...deps.catalogCheckerOptions,
   });
 
-  const server = createServer((req, res) => {
-    void handle(req, res).catch((error: unknown) => {
-      if (res.headersSent) {
-        res.destroy();
-        return;
-      }
-      if (error instanceof HttpError) {
-        if (error.status === 499) {
+  function createListener(ingress: IngressKind): Server {
+    return createServer((req, res) => {
+      void handle(req, res, ingress).catch((error: unknown) => {
+        if (res.headersSent) {
           res.destroy();
           return;
         }
-        const payload = error.code
-          ? { error: error.message, code: error.code }
-          : { error: error.message };
-        sendJson(
-          res,
-          error.status,
-          payload,
-          error.status === 413 ? { connection: "close" } : undefined,
-        );
-        return;
-      }
-      if (error instanceof CatalogError) {
-        const status = error.code === "duplicate" || error.code === "last_source"
-          ? 409
-          : error.code === "not_found"
-            ? 404
-            : 400;
-        sendJson(res, status, { error: error.message });
-        return;
-      }
-      log("error", "petición fallida", { message: error instanceof Error ? error.message : "error" });
-      sendJson(res, 500, { error: "Error interno." });
+        if (error instanceof HttpError) {
+          if (error.status === 499) {
+            res.destroy();
+            return;
+          }
+          const payload = error.code
+            ? { error: error.message, code: error.code }
+            : { error: error.message };
+          sendJson(
+            res,
+            error.status,
+            payload,
+            error.status === 413 ? { connection: "close" } : undefined,
+          );
+          return;
+        }
+        if (error instanceof CatalogError) {
+          const status = error.code === "duplicate" || error.code === "last_source"
+            ? 409
+            : error.code === "not_found"
+              ? 404
+              : 400;
+          sendJson(res, status, { error: error.message });
+          return;
+        }
+        log("error", "petición fallida", { message: error instanceof Error ? error.message : "error" });
+        sendJson(res, 500, { error: "Error interno." });
+      });
     });
-  });
+  }
+
+  const server = createListener("admin");
+  const publicServer = (config.publicPort !== null || deps.enablePublicListener === true)
+    ? createListener("public")
+    : null;
 
   let shutdownPromise: Promise<void> | null = null;
+
+  function registerActiveHlsStream(res: ServerResponse): {
+    controller: AbortController;
+    finish: () => void;
+  } {
+    const controller = new AbortController();
+    let resolveDone!: () => void;
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const entry = { controller, res, done };
+    activeHlsStreams.add(entry);
+    let finished = false;
+    return {
+      controller,
+      finish: () => {
+        if (finished) return;
+        finished = true;
+        activeHlsStreams.delete(entry);
+        resolveDone();
+      },
+    };
+  }
 
   async function mutateCatalog<T>(
     fn: (current: Catalog) => { catalog: Catalog; value: T },
@@ -217,29 +286,36 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return catalog.change(fn);
   }
 
-  function secureCookieFor(req: IncomingMessage): boolean {
+  function secureCookieFor(req: IncomingMessage, ingress: IngressKind): boolean {
+    if (ingress === "public") return true;
     return resolveSecureCookie(config.secureCookie, {
       encrypted: (req.socket as { encrypted?: boolean }).encrypted,
       remoteAddress: req.socket.remoteAddress ?? null,
       forwardedProto: headerOne(req.headers["x-forwarded-proto"]),
+      trustedProxies: config.trustedProxyIps,
     });
   }
 
-  function issueHlsCookie(req: IncomingMessage, deviceId: string): string {
+  function issueHlsCookie(req: IncomingMessage, deviceId: string, ingress: IngressKind): string {
     return formatHlsSetCookie(
       hlsCookies.issue(config.clock.now(), config.hlsCookieTtlSec, deviceId),
-      { maxAge: config.hlsCookieTtlSec, secure: secureCookieFor(req) },
+      { maxAge: config.hlsCookieTtlSec, secure: secureCookieFor(req, ingress) },
     );
   }
 
-  function maybeRenewHlsCookie(req: IncomingMessage, res: ServerResponse, deviceId: string): void {
+  function maybeRenewHlsCookie(
+    req: IncomingMessage,
+    res: ServerResponse,
+    deviceId: string,
+    ingress: IngressKind,
+  ): void {
     const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
     if (!hlsCookies.shouldRenew(cookieHeader, config.clock.now(), config.hlsCookieTtlSec)) return;
-    res.setHeader("set-cookie", issueHlsCookie(req, deviceId));
+    res.setHeader("set-cookie", issueHlsCookie(req, deviceId, ingress));
   }
 
-  function rejectHlsAuth(req: IncomingMessage, res: ServerResponse): void {
-    res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req)));
+  function rejectHlsAuth(req: IncomingMessage, res: ServerResponse, ingress: IngressKind): void {
+    res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req, ingress)));
     sendJson(res, 401, { error: "No autorizado." });
   }
 
@@ -317,7 +393,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     return probeValue;
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse) {
+  async function handle(req: IncomingMessage, res: ServerResponse, ingress: IngressKind) {
     security(res);
     let url: URL;
     try {
@@ -326,10 +402,17 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 400, { error: "URL no válida." });
       return;
     }
+
+    if (ingress === "public") {
+      await handlePublic(req, res, url);
+      return;
+    }
+
     if (queryCarriesToken(url)) {
       sendJson(res, 400, { error: TOKEN_IN_QUERY });
       return;
     }
+
     if (applyCors(req, res, config.corsOrigins)) return;
 
     if (req.method === "GET" && url.pathname === "/health/live") {
@@ -382,7 +465,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         const verified = hlsCookies.verify(cookieHeader, config.clock.now());
         const activeRole = verified.ok ? authStore.activeDeviceRole(verified.deviceId) : null;
         if (!verified.ok || !activeRole) {
-          rejectHlsAuth(req, res);
+          rejectHlsAuth(req, res, "admin");
           return;
         }
         ctx = {
@@ -394,7 +477,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         sendJson(res, authResult.status, { error: authResult.error });
         return;
       }
-      if (await routeApi(req, res, url, ctx)) return;
+      if (await routeApi(req, res, url, ctx, "admin")) return;
       sendJson(res, 404, { error: "No existe." });
       return;
     }
@@ -406,11 +489,113 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     sendJson(res, 404, { error: "No existe." });
   }
 
+  async function handlePublic(req: IncomingMessage, res: ServerResponse, url: URL) {
+    if (hasUnsafeRawPath(req.url, url.pathname)) {
+      sendJson(res, 404, { error: "No existe." });
+      return;
+    }
+    const route = classifyPublicRoute(req.method, url.pathname, Boolean(config.webRoot));
+    if (!route.allowed) {
+      sendJson(res, 404, { error: "No existe." });
+      return;
+    }
+    if (queryCarriesToken(url)) {
+      sendJson(res, 400, { error: TOKEN_IN_QUERY });
+      return;
+    }
+    if (route.kind === "health_live") {
+      sendJson(res, 200, { status: "live" });
+      return;
+    }
+    if (route.kind === "static") {
+      const served = await serveStatic(config.webRoot!, url.pathname, res);
+      if (!served) sendJson(res, 404, { error: "No existe." });
+      return;
+    }
+
+    const clientIp = resolveClientIp(req, config.trustedProxyIps);
+    const unauthKey = normalizeRateLimitIpKey(clientIp);
+    const authHeader = headerOne(req.headers.authorization) ?? undefined;
+    const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+    const hasAuthHeader = Boolean(authHeader?.trim());
+    const hasCookieHeader = route.kind === "hls" && Boolean(cookieHeader?.trim());
+
+    const sendPublicUnauth = () => {
+      if (route.kind === "hls") {
+        res.setHeader("set-cookie", clearHlsSetCookie(true));
+      }
+      const unauthHit = publicUnauthLimiter.consume(unauthKey);
+      if (!unauthHit.ok) {
+        sendJson(
+          res,
+          429,
+          { error: "Demasiados intentos no autorizados. Espera un momento." },
+          { "retry-after": String(unauthHit.retryAfterSec) },
+        );
+        return;
+      }
+      sendJson(res, 401, { error: "No autorizado." });
+    };
+
+    if (!hasAuthHeader && !hasCookieHeader) {
+      sendPublicUnauth();
+      return;
+    }
+
+    let ctx: AuthContext | null = null;
+    if (hasAuthHeader) {
+      const authResult = authStore.resolveBearer(authHeader, config.token);
+      if (authResult.ok && !authResult.ctx.isMaster && authResult.ctx.role === "lector") {
+        ctx = authResult.ctx;
+        authStore.touchLastSeen(ctx.deviceId, config.clock.now());
+      } else if (authResult.ok) {
+        // Credencial maestra o de administrador prohibida en la entrada pública.
+        sendPublicUnauth();
+        return;
+      }
+    }
+
+    if (!ctx && route.kind === "hls" && hasCookieHeader) {
+      const verified = hlsCookies.verify(cookieHeader, config.clock.now());
+      if (verified.ok && verified.deviceId !== "master") {
+        const activeRole = authStore.activeDeviceRole(verified.deviceId);
+        if (activeRole === "lector") {
+          ctx = {
+            deviceId: verified.deviceId,
+            role: "lector",
+            isMaster: false,
+          };
+        }
+      }
+    }
+
+    if (!ctx) {
+      sendPublicUnauth();
+      return;
+    }
+
+    const deviceLimiter = route.kind === "hls" ? publicHlsLimiter : publicApiLimiter;
+    const deviceHit = deviceLimiter.consume(ctx.deviceId);
+    if (!deviceHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiadas peticiones. Espera un momento." },
+        { "retry-after": String(deviceHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    if (await routeApi(req, res, url, ctx, "public")) return;
+    sendJson(res, 404, { error: "No existe." });
+  }
+
   async function routeApi(
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
     ctx: AuthContext,
+    ingress: IngressKind,
   ): Promise<boolean> {
     if (req.method === "GET" && url.pathname === "/v1/me") {
       sendJson(res, 200, { role: ctx.role, deviceId: ctx.deviceId });
@@ -476,6 +661,8 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         return true;
       }
       await sessions.releaseDevice(deviceMatch[1]);
+      publicApiLimiter.deleteKey(deviceMatch[1]);
+      publicHlsLimiter.deleteKey(deviceMatch[1]);
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -612,12 +799,12 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         }
       }
       const session = await sessions.open(aceId, { deviceId: ctx.deviceId, role: ctx.role });
-      res.setHeader("set-cookie", issueHlsCookie(req, ctx.deviceId));
+      res.setHeader("set-cookie", issueHlsCookie(req, ctx.deviceId, ingress));
       sendJson(res, 201, session);
       return true;
     }
     if (req.method === "DELETE" && url.pathname === "/v1/hls/auth") {
-      res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req)));
+      res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req, ingress)));
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -810,7 +997,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const manifest = /^\/v1\/hls\/([^/]+)\/index\.m3u8$/.exec(url.pathname);
     if (req.method === "GET" && manifest?.[1]) {
       if (!isUuid(manifest[1])) throw new HttpError(404, "No hay esa sesión.");
-      await proxyManifest(req, res, manifest[1], ctx);
+      await proxyManifest(req, res, manifest[1], ctx, ingress);
       return true;
     }
     const media = /^\/v1\/hls\/([^/]+)\/media$/.exec(url.pathname);
@@ -827,51 +1014,56 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     res: ServerResponse,
     sessionId: string,
     ctx: AuthContext,
+    ingress: IngressKind,
   ) {
     requireSessionAccess(sessionId, ctx);
     const session = sessions.get(sessionId);
     if (!session) throw new HttpError(404, "No hay esa sesión.");
-    maybeRenewHlsCookie(req, res, ctx.deviceId);
+    maybeRenewHlsCookie(req, res, ctx.deviceId, ingress);
     const gone = clientGone(req, res);
-    let upstream: EngineResponse;
+    const activeStream = registerActiveHlsStream(res);
+    const signal = AbortSignal.any([session.controller.signal, gone, activeStream.controller.signal]);
     try {
-      upstream = await engine.fetch(session.handle.playbackPath, {
-        signal: AbortSignal.any([session.controller.signal, gone]),
-      });
-    } catch (error) {
-      if (gone.aborted) return;
-      if (!isTransientUpstreamFailure(error)) throw error;
-      sendRetryLater(res, upstreamFetchRetryReason(error));
-      return;
-    }
-    let text: string;
-    try {
-      text = await upstream.text();
-    } catch (error) {
-      if (gone.aborted) return;
-      if (!isTransientUpstreamFailure(error)) throw error;
-      sendRetryLater(res, upstreamFetchRetryReason(error));
-      return;
-    }
-    if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
-      sendRetryLater(res, manifestRetryReason(upstream.status, text));
-      return;
-    }
-    if (!sessions.beginManifestDelivery(session.sessionId)) {
-      throw new HttpError(404, "No hay esa sesión.");
-    }
-    try {
-      const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
-      session.allowPlaylists(rewritten.playlists);
-      session.allowSegments(rewritten.segments);
-      sessions.markManifestDelivered(session.sessionId);
-      res.writeHead(200, {
-        "content-type": "application/vnd.apple.mpegurl",
-        "cache-control": "no-store",
-      });
-      res.end(rewritten.body);
+      let upstream: EngineResponse;
+      try {
+        upstream = await engine.fetch(session.handle.playbackPath, { signal });
+      } catch (error) {
+        if (gone.aborted || activeStream.controller.signal.aborted) return;
+        if (!isTransientUpstreamFailure(error)) throw error;
+        sendRetryLater(res, upstreamFetchRetryReason(error));
+        return;
+      }
+      let text: string;
+      try {
+        text = await upstream.text();
+      } catch (error) {
+        if (gone.aborted || activeStream.controller.signal.aborted) return;
+        if (!isTransientUpstreamFailure(error)) throw error;
+        sendRetryLater(res, upstreamFetchRetryReason(error));
+        return;
+      }
+      if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
+        sendRetryLater(res, manifestRetryReason(upstream.status, text));
+        return;
+      }
+      if (!sessions.beginManifestDelivery(session.sessionId)) {
+        throw new HttpError(404, "No hay esa sesión.");
+      }
+      try {
+        const rewritten = rewritePlaylist(text, session.sessionId, session.handle.playbackPath, aceOrigin);
+        session.allowPlaylists(rewritten.playlists);
+        session.allowSegments(rewritten.segments);
+        sessions.markManifestDelivered(session.sessionId);
+        res.writeHead(200, {
+          "content-type": "application/vnd.apple.mpegurl",
+          "cache-control": "no-store",
+        });
+        res.end(rewritten.body);
+      } finally {
+        sessions.endManifestDelivery(session.sessionId);
+      }
     } finally {
-      sessions.endManifestDelivery(session.sessionId);
+      activeStream.finish();
     }
   }
 
@@ -892,75 +1084,110 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (!session.isMediaAllowed(normalizedPath)) throw new HttpError(403, "Ruta no permitida.");
 
     const gone = clientGone(req, res);
-    let upstream: EngineResponse;
+    const activeStream = registerActiveHlsStream(res);
+    const signal = AbortSignal.any([session.controller.signal, gone, activeStream.controller.signal]);
     try {
-      upstream = await engine.fetch(normalizedPath, {
-        signal: AbortSignal.any([session.controller.signal, gone]),
-        range: headerOne(req.headers.range),
-      });
-    } catch (error) {
-      if (gone.aborted) return;
-      if (!isTransientUpstreamFailure(error)) throw error;
-      sendRetryLater(res, upstreamFetchRetryReason(error));
-      return;
-    }
-    const type = upstream.contentType ?? "";
-    if (normalizedPath.includes(".m3u8") || /mpegurl/i.test(type)) {
-      let text: string;
+      let upstream: EngineResponse;
       try {
-        text = await upstream.text();
+        upstream = await engine.fetch(normalizedPath, {
+          signal,
+          range: headerOne(req.headers.range),
+        });
       } catch (error) {
-        if (gone.aborted) return;
+        if (gone.aborted || activeStream.controller.signal.aborted) return;
         if (!isTransientUpstreamFailure(error)) throw error;
         sendRetryLater(res, upstreamFetchRetryReason(error));
         return;
       }
-      if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
-        sendRetryLater(res, manifestRetryReason(upstream.status, text));
+      const type = upstream.contentType ?? "";
+      if (normalizedPath.includes(".m3u8") || /mpegurl/i.test(type)) {
+        let text: string;
+        try {
+          text = await upstream.text();
+        } catch (error) {
+          if (gone.aborted || activeStream.controller.signal.aborted) return;
+          if (!isTransientUpstreamFailure(error)) throw error;
+          sendRetryLater(res, upstreamFetchRetryReason(error));
+          return;
+        }
+        if (upstream.status !== 200 || !text.includes("#EXTM3U")) {
+          sendRetryLater(res, manifestRetryReason(upstream.status, text));
+          return;
+        }
+        const rewritten = rewritePlaylist(text, session.sessionId, normalizedPath, aceOrigin);
+        session.allowPlaylists(rewritten.playlists);
+        session.allowSegments(rewritten.segments);
+        res.writeHead(200, {
+          "content-type": "application/vnd.apple.mpegurl",
+          "cache-control": "no-store",
+        });
+        res.end(rewritten.body);
         return;
       }
-      const rewritten = rewritePlaylist(text, session.sessionId, normalizedPath, aceOrigin);
-      session.allowPlaylists(rewritten.playlists);
-      session.allowSegments(rewritten.segments);
-      res.writeHead(200, {
-        "content-type": "application/vnd.apple.mpegurl",
+      const responseHeaders: Record<string, string> = {
+        "content-type": type || "application/octet-stream",
         "cache-control": "no-store",
-      });
-      res.end(rewritten.body);
-      return;
-    }
-    const responseHeaders: Record<string, string> = {
-      "content-type": type || "application/octet-stream",
-      "cache-control": "no-store",
-    };
-    if (upstream.contentLength) responseHeaders["content-length"] = upstream.contentLength;
-    if (upstream.contentRange) responseHeaders["content-range"] = upstream.contentRange;
-    if (upstream.acceptRanges) responseHeaders["accept-ranges"] = upstream.acceptRanges;
-    res.writeHead(upstream.status, responseHeaders);
-    if (!upstream.stream) {
-      res.end();
-      return;
-    }
-    try {
-      await pipeline(Readable.fromWeb(upstream.stream as never), res);
-    } catch (error) {
-      if (gone.aborted || session.controller.signal.aborted) return;
-      throw error;
+      };
+      if (upstream.contentLength) responseHeaders["content-length"] = upstream.contentLength;
+      if (upstream.contentRange) responseHeaders["content-range"] = upstream.contentRange;
+      if (upstream.acceptRanges) responseHeaders["accept-ranges"] = upstream.acceptRanges;
+      res.writeHead(upstream.status, responseHeaders);
+      if (!upstream.stream) {
+        res.end();
+        return;
+      }
+      try {
+        await pipeline(Readable.fromWeb(upstream.stream as never), res);
+      } catch (error) {
+        if (gone.aborted || session.controller.signal.aborted || activeStream.controller.signal.aborted) return;
+        throw error;
+      }
+    } finally {
+      activeStream.finish();
     }
   }
 
+  function closeHttpServer(srv: Server | null): Promise<void> {
+    if (!srv || !srv.listening) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      srv.close((error) => (error ? reject(error) : resolve()));
+      srv.closeIdleConnections?.();
+    });
+  }
+
   return Object.assign(server, {
+    publicServer,
     async shutdown() {
       if (shutdownPromise) return shutdownPromise;
       shutdownPromise = (async () => {
-        const closed = server.listening
-          ? new Promise<void>((resolve, reject) => {
-              server.close((error) => (error ? reject(error) : resolve()));
-              server.closeIdleConnections?.();
-            })
-          : Promise.resolve();
+        // 1. Dejar de aceptar nuevas conexiones en ambos listeners antes de limpiar estado.
+        const closeServers = Promise.all([
+          closeHttpServer(server),
+          closeHttpServer(publicServer),
+        ]);
+
+        // 2. Abortar streams HLS activos (upstream y respuesta cliente) con timeout acotado.
+        const streamDonePromises: Promise<void>[] = [];
+        for (const stream of activeHlsStreams) {
+          streamDonePromises.push(stream.done);
+          stream.controller.abort();
+          if (!stream.res.writableEnded) {
+            stream.res.destroy();
+          }
+        }
+        if (streamDonePromises.length > 0) {
+          await waitWithTimeout(Promise.allSettled(streamDonePromises), shutdownTimeoutMs);
+        }
+
+        // 3. Liberar sesiones, fuentes M3U y finalizar cierre de sockets con timeout acotado.
+        const serversDrained = waitWithTimeout(closeServers, shutdownTimeoutMs).then((timedOut) => {
+          if (timedOut) {
+            server.closeAllConnections?.();
+            publicServer?.closeAllConnections?.();
+          }
+        });
         try {
-          await Promise.all([sessions.dispose(), m3uSources.dispose(), closed]);
+          await Promise.all([sessions.dispose(), m3uSources.dispose(), serversDrained]);
         } finally {
           try {
             await health.dispose();
@@ -971,6 +1198,66 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       })();
       return shutdownPromise;
     },
+  });
+}
+
+function listenServer(srv: Server, host: string, port: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onError = (error: Error) => {
+      srv.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      srv.off("error", onError);
+      resolve();
+    };
+    srv.once("error", onError);
+    srv.once("listening", onListening);
+    srv.listen(port, host);
+  });
+}
+
+/**
+ * Arranca el listener privado y, si PUBLIC_PORT está configurado, el listener público.
+ * Si el segundo bind falla, ejecuta rollback cerrando el listener privado y sus recursos.
+ */
+export async function startGatewayServers(config: Config, deps: AppDeps = {}): Promise<AppServer> {
+  const app = createApp(config, deps);
+  try {
+    await listenServer(app, config.host, config.port);
+    if (config.publicPort !== null && app.publicServer) {
+      await listenServer(app.publicServer, config.publicHost, config.publicPort);
+    }
+    return app;
+  } catch (error) {
+    await app.shutdown().catch(() => {});
+    throw error;
+  }
+}
+
+function waitWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(true);
+    }, Math.max(0, timeoutMs));
+    timer.unref();
+    void promise.then(
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(false);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(false);
+      },
+    );
   });
 }
 

@@ -41,6 +41,9 @@ services:
       NODE_ENV: production
       HOST: 0.0.0.0
       PORT: "8080"
+      PUBLIC_HOST: ${PUBLIC_HOST:-127.0.0.1}
+      PUBLIC_PORT: ${PUBLIC_PORT:-}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
       BOOTLEAGUE_TOKEN: ${BOOTLEAGUE_TOKEN:?Define BOOTLEAGUE_TOKEN en .env}
       ACE_BASE: http://engine:6878
       MAX_P2P_SESSIONS: "5"
