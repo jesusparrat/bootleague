@@ -16,6 +16,8 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.match(compose, /127\.0\.0\.1:8080:8080/);
     assert.doesNotMatch(compose, /:8081\b/);
     assert.match(compose, /PUBLIC_PORT:\s*\$\{PUBLIC_PORT:-\}/);
+    assert.match(compose, /MAX_VIEWERS_PER_SESSION:\s*\$\{MAX_VIEWERS_PER_SESSION:-10\}/);
+    assert.match(compose, /INVITE_IP_RATE_LIMIT:\s*\$\{INVITE_IP_RATE_LIMIT:-20\}/);
   });
 
   it("los Caddyfiles de Opcion A y B apuntan solo al puerto 8081, usan ACME DNS-01, redirigen /tv y NO cachean HLS", async () => {

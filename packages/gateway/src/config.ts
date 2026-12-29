@@ -102,12 +102,12 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     token,
     aceBase: (env.ACE_BASE ?? "http://127.0.0.1:6878").replace(/\/$/, ""),
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
-    maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
+    maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10, MAX_VIEWERS_PER_SESSION_CAP),
     maxSessionsPerDevice: positive(env.MAX_SESSIONS_PER_DEVICE, 2),
     maxSessionsPerAccount: positive(env.MAX_SESSIONS_PER_ACCOUNT, 3),
     maxDevicesPerAccount: positive(env.MAX_DEVICES_PER_ACCOUNT, 8),
     inviteTtlHours: positive(env.INVITE_TTL_HOURS, 72, 72),
-    inviteIpRateLimit: positive(env.INVITE_IP_RATE_LIMIT, 5),
+    inviteIpRateLimit: positive(env.INVITE_IP_RATE_LIMIT, 20),
     inviteTokenRateLimit: positive(env.INVITE_TOKEN_RATE_LIMIT, 5),
     inviteRateWindowMs: positive(env.INVITE_RATE_WINDOW_MS, 900_000, MAX_TIMER_MS),
     deviceFlowStartIpRateLimit: positive(env.DEVICE_FLOW_START_IP_RATE_LIMIT, 10),
@@ -246,6 +246,8 @@ function parseSecureCookie(value: string | undefined): SecureCookieMode {
 const MAX_TIMER_MS = 2_147_483_647;
 /** Tope para que ttlSec * 1000 siga siendo un entero seguro al firmar la cookie HLS. */
 const MAX_HLS_COOKIE_TTL_SEC = Math.floor(Number.MAX_SAFE_INTEGER / 1_000);
+/** Tope operativo de espectadores concurrentes por sesión para evitar saturar el ancho de banda doméstico. */
+const MAX_VIEWERS_PER_SESSION_CAP = 20;
 
 function positive(value: string | undefined, fallback: number, max?: number): number {
   if (value == null || value === "") return fallback;

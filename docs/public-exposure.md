@@ -56,7 +56,7 @@ La distribución estándar de Caddy **no incluye rate limiting**. Todo el contro
 | Peticiones sin auth / inválidas en público | `PUBLIC_UNAUTH_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_MS` | `30` / `60 s` | IPv4 o IPv6 `/64` | `429` solo a no autenticados; nunca bloquea a lectores válidos en el mismo NAT |
 | API autenticada en público | `PUBLIC_API_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_MS` | `300` / `60 s` | `deviceId` | `429` solo al dispositivo afectado (se borra al revocar) |
 | Lecturas HLS en público | `PUBLIC_HLS_RATE_LIMIT` / `PUBLIC_RATE_WINDOW_MS` | `1200` / `60 s` | `deviceId` | `429` solo al dispositivo afectado (se borra al revocar) |
-| Canje de invitaciones (por IP) | `INVITE_IP_RATE_LIMIT` / `INVITE_RATE_WINDOW_MS` | `5` / `15 min` | IPv4 o IPv6 `/64` | **Fail-closed:** `429` incluso con invitación válida |
+| Canje de invitaciones (por IP) | `INVITE_IP_RATE_LIMIT` / `INVITE_RATE_WINDOW_MS` | `20` / `15 min` | IPv4 o IPv6 `/64` | **Fail-closed:** `429` incluso con invitación válida |
 | Canje de invitaciones (por invitación) | `INVITE_TOKEN_RATE_LIMIT` / `INVITE_RATE_WINDOW_MS` | `5` / `15 min` | SHA-256 del token | **Fail-closed:** `429` incluso con invitación válida |
 | Inicio Device Flow TV | `DEVICE_FLOW_START_IP_RATE_LIMIT` / `DEVICE_FLOW_RATE_WINDOW_MS` | `10` / `15 min` | IPv4 o IPv6 `/64` | **Fail-closed:** `429` |
 | Aprobación Device Flow TV (IP y código) | `DEVICE_FLOW_APPROVE_IP_RATE_LIMIT`, `DEVICE_FLOW_APPROVE_CODE_RATE_LIMIT` | `5` / `15 min` | IP `/64` y SHA-256 código | **Fail-closed:** `429` incluso si acierta el código |
