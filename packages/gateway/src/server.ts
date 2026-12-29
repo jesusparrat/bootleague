@@ -402,13 +402,14 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 400, { error: "URL no válida." });
       return;
     }
-    if (queryCarriesToken(url)) {
-      sendJson(res, 400, { error: TOKEN_IN_QUERY });
-      return;
-    }
 
     if (ingress === "public") {
       await handlePublic(req, res, url);
+      return;
+    }
+
+    if (queryCarriesToken(url)) {
+      sendJson(res, 400, { error: TOKEN_IN_QUERY });
       return;
     }
 
@@ -496,6 +497,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const route = classifyPublicRoute(req.method, url.pathname, Boolean(config.webRoot));
     if (!route.allowed) {
       sendJson(res, 404, { error: "No existe." });
+      return;
+    }
+    if (queryCarriesToken(url)) {
+      sendJson(res, 400, { error: TOKEN_IN_QUERY });
       return;
     }
     if (route.kind === "health_live") {

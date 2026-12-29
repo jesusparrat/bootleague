@@ -11,6 +11,7 @@ import { createAuthStore } from "../src/authStore.ts";
 import { manualClock } from "../src/clock.ts";
 import { loadConfig } from "../src/config.ts";
 import type { Engine, PlaybackHandle } from "../src/engine.ts";
+import type { LogoProxy } from "../src/logoProxy.ts";
 import { createApp, startGatewayServers, type AppDeps } from "../src/server.ts";
 import {
   normalizeIpAddress,
@@ -66,6 +67,7 @@ async function startDualStack(opts: {
   maxSessionsPerDevice?: number;
   webRoot?: boolean;
   engine?: Engine;
+  logoProxy?: LogoProxy;
   shutdownTimeoutMs?: number;
 } = {}) {
   const clock = manualClock(1_000_000);
@@ -107,6 +109,7 @@ async function startDualStack(opts: {
     publicRateLimitMaxKeys: opts.publicRateLimitMaxKeys,
     shutdownTimeoutMs: opts.shutdownTimeoutMs,
     engine: opts.engine,
+    logoProxy: opts.logoProxy,
   };
   const app = createApp(config, deps);
   assert.ok(app.publicServer, "publicServer debe existir con enablePublicListener");
@@ -437,6 +440,49 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.match(await rootRes.text(), /BootLeague PWA/);
       assert.equal((await fetch(`${stack.publicBase}/health/ready`)).status, 404);
       assert.equal((await fetch(`${stack.publicBase}/v1/devices`)).status, 404);
+
+      // Precedencia: HEAD, OPTIONS, rutas admin y rutas malformadas con ?token=x siguen devolviendo 404
+      const tokenInDisallowed: Array<[string, string]> = [
+        ["HEAD", "/v1/catalog?token=secret"],
+        ["OPTIONS", "/v1/catalog?token=secret"],
+        ["GET", "/v1/devices?token=secret"],
+        ["GET", "/v1/catalog/../devices?token=secret"],
+        ["GET", "/v1//catalog?token=secret"],
+        ["GET", "/v1/%252e%252e/devices?token=secret"],
+      ];
+      for (const [method, rawPath] of tokenInDisallowed) {
+        const res = await rawHttpRequest(stack.publicPort, method, rawPath);
+        assert.equal(res.status, 404, `${method} ${rawPath} debe devolver 404 y no 400`);
+      }
+
+      // En una ruta pública permitida, ?token=x sí devuelve 400
+      const allowedWithQueryToken = await rawHttpRequest(stack.publicPort, "GET", "/v1/catalog?token=secret");
+      assert.equal(allowedWithQueryToken.status, 400);
+    } finally {
+      await stack.close();
+    }
+  });
+
+  it("permite /v1/logo?url=... con query codificada en el listener público para lectores válidos", async () => {
+    const requestedUrls: string[] = [];
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const logoProxy: LogoProxy = {
+      async fetchLogo(_deviceId, targetUrl) {
+        requestedUrls.push(targetUrl);
+        return { ok: true, status: 200, mime: "image/png", body: fakePng };
+      },
+    };
+    const stack = await startDualStack({ logoProxy });
+    try {
+      const lector = stack.authStore.createLectorDevice("LogoLector", new Date(stack.clock.now()).toISOString());
+      const encodedUrl = encodeURIComponent("https://cdn.example/crests/team%201.png");
+      const res = await fetch(`${stack.publicBase}/v1/logo?url=${encodedUrl}`, {
+        headers: { authorization: `Bearer ${lector.token}` },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "image/png");
+      assert.deepEqual(Buffer.from(await res.arrayBuffer()), fakePng);
+      assert.deepEqual(requestedUrls, ["https://cdn.example/crests/team%201.png"]);
     } finally {
       await stack.close();
     }
@@ -614,35 +660,61 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 429);
       assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
 
-      // Revocar d1 elimina su bucket inmediatamente y permite a d3 entrar
+      // Revocar d1 elimina su bucket api inmediatamente y permite a d3 entrar
       const rev = await fetch(`${stack.adminBase}/v1/devices/${d1.deviceId}`, {
         method: "DELETE",
         headers: { authorization: `Bearer ${TOKEN}` },
       });
       assert.equal(rev.status, 200);
       assert.equal((await fetch(`${stack.publicBase}/v1/catalog`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 200);
+    } finally {
+      await stack.close();
+    }
+  });
 
-      // Comprobar también cota y aislamiento del bucket hls por deviceId
+  it("acota el mapa hls a su capacidad máxima sin expulsar entradas activas y libera el bucket al revocar", async () => {
+    const stack = await startDualStack({
+      publicApiRateLimit: 10,
+      publicHlsRateLimit: 2,
+      publicRateLimitMaxKeys: 2,
+    });
+    try {
       const aceId = ace("e");
       await stack.addChannel(aceId, "Canal HLS Limit");
-      const open2 = await fetch(`${stack.publicBase}/v1/sessions`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${d2.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ aceId }),
-      });
-      assert.equal(open2.status, 201);
-      const s2 = await open2.json() as { manifestUrl: string };
-      assert.equal((await fetch(`${stack.publicBase}${s2.manifestUrl}`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 200);
-      assert.equal((await fetch(`${stack.publicBase}${s2.manifestUrl}`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 200);
-      assert.equal((await fetch(`${stack.publicBase}${s2.manifestUrl}`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 429);
+      const d1 = stack.authStore.createLectorDevice("HLS1", new Date(stack.clock.now()).toISOString());
+      const d2 = stack.authStore.createLectorDevice("HLS2", new Date(stack.clock.now()).toISOString());
+      const d3 = stack.authStore.createLectorDevice("HLS3", new Date(stack.clock.now()).toISOString());
 
-      const open3 = await fetch(`${stack.publicBase}/v1/sessions`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${d3.token}`, "content-type": "application/json" },
-        body: JSON.stringify({ aceId }),
+      const openFor = async (token: string) => {
+        const res = await fetch(`${stack.adminBase}/v1/sessions`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ aceId }),
+        });
+        assert.equal(res.status, 201);
+        return res.json() as Promise<{ manifestUrl: string }>;
+      };
+
+      const s1 = await openFor(d1.token);
+      const s2 = await openFor(d2.token);
+      const s3 = await openFor(d3.token);
+
+      // d1 llena su bucket (2/2) y d2 ocupa la segunda clave del Map hls (maxKeys=2)
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 200);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}${s2.manifestUrl}`, { headers: { authorization: `Bearer ${d2.token}` } })).status, 200);
+
+      // Map hls lleno (maxKeys=2): d3 recibe 429 y d1 no es expulsado (sigue en 429)
+      assert.equal((await fetch(`${stack.publicBase}${s3.manifestUrl}`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 429);
+      assert.equal((await fetch(`${stack.publicBase}${s1.manifestUrl}`, { headers: { authorization: `Bearer ${d1.token}` } })).status, 429);
+
+      // Revocar d1 elimina su entrada del Map hls inmediatamente y permite a d3 reproducir
+      const rev = await fetch(`${stack.adminBase}/v1/devices/${d1.deviceId}`, {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${TOKEN}` },
       });
-      assert.equal(open3.status, 201);
-      const s3 = await open3.json() as { manifestUrl: string };
+      assert.equal(rev.status, 200);
       assert.equal((await fetch(`${stack.publicBase}${s3.manifestUrl}`, { headers: { authorization: `Bearer ${d3.token}` } })).status, 200);
     } finally {
       await stack.close();
@@ -863,12 +935,17 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
       const segLine = (await manifestRes.text()).split("\n").find((l) => l.startsWith("/v1/hls/"));
       assert.ok(segLine);
 
-      // Iniciar streaming HLS y esperar a que el cliente reciba el primer trozo
+      // Iniciar streaming HLS y esperar a que el cliente reciba realmente bytes por TCP
       let clientStreamClosed = false;
+      let clientReceivedData!: () => void;
+      const clientReceivedPromise = new Promise<void>((resolve) => {
+        clientReceivedData = resolve;
+      });
       const clientStreamDone = new Promise<void>((resolve) => {
         const req = httpRequest(
           { host: "127.0.0.1", port: stack.publicPort, method: "GET", path: segLine, headers: auth },
           (res) => {
+            res.once("data", () => clientReceivedData());
             res.on("data", () => {});
             res.on("end", () => {
               clientStreamClosed = true;
@@ -891,7 +968,7 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
         req.end();
       });
 
-      await firstChunkPromise;
+      await Promise.all([firstChunkPromise, clientReceivedPromise]);
       await stack.app.shutdown();
       await clientStreamDone;
 
