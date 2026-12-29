@@ -17,6 +17,8 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.doesNotMatch(compose, /:8081\b/);
     assert.match(compose, /PUBLIC_PORT:\s*\$\{PUBLIC_PORT:-\}/);
     assert.match(compose, /MAX_VIEWERS_PER_SESSION:\s*\$\{MAX_VIEWERS_PER_SESSION:-10\}/);
+    assert.match(compose, /MAX_HLS_STREAMS_PER_DEVICE:\s*\$\{MAX_HLS_STREAMS_PER_DEVICE:-8\}/);
+    assert.match(compose, /MAX_HLS_STREAMS_GLOBAL:\s*\$\{MAX_HLS_STREAMS_GLOBAL:-50\}/);
     assert.match(compose, /INVITE_IP_RATE_LIMIT:\s*\$\{INVITE_IP_RATE_LIMIT:-20\}/);
   });
 
@@ -31,6 +33,11 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
       assert.match(content, /header_up\s+X-Forwarded-Proto\s+https/, `${name} debe fijar X-Forwarded-Proto https`);
       assert.match(content, /header_up\s+X-Forwarded-Host\s+\{hostport\}/, `${name} debe conservar puerto con {hostport}`);
       assert.doesNotMatch(content, /header_up\s+X-Forwarded-Host\s+\{host\}\s*$/m, `${name} no debe usar {host} sin puerto`);
+      assert.match(content, /protocols\s+h1\s+h2\b/, `${name} debe limitar protocolos a h1 y h2 sin HTTP/3`);
+      assert.match(content, /read_header\s+10s\b/, `${name} debe fijar read_header 10s`);
+      assert.match(content, /read_body\s+30s\b/, `${name} debe fijar read_body 30s`);
+      assert.match(content, /idle\s+2m\b/, `${name} debe fijar idle 2m`);
+      assert.doesNotMatch(content, /^\s*write\s+\d/m, `${name} no debe fijar write global corto`);
       assert.match(content, /redir\s+@tv_apk\b.*302/, `${name} debe redirigir /tv con 302`);
       assert.doesNotMatch(content, /\bcache\s*\{/, `${name} no debe activar caché HLS en Caddy`);
       assert.doesNotMatch(content, /:8080\b/, `${name} nunca debe apuntar al puerto admin 8080`);
@@ -92,6 +99,11 @@ describe("Fase 5: guardias de despliegue público (Caddy, Compose overlays y doc
     assert.match(exposure, /github\.com\/caddy-dns\/duckdns@v0\.4\.0/);
     assert.match(exposure, /CADDY_DNS_PROVIDER=duckdns/);
     assert.match(exposure, /PUBLIC_ORIGIN/);
+    assert.match(exposure, /MAX_HLS_STREAMS_PER_DEVICE/);
+    assert.match(exposure, /MAX_HLS_STREAMS_GLOBAL/);
+    assert.match(exposure, /protocols h1 h2/);
+    assert.match(exposure, /headersTimeout/);
+    assert.match(exposure, /requestTimeout/);
     assert.doesNotMatch(exposure, /msi-jesus/i);
 
     assert.match(envExample, /github\.com\/caddy-dns\/duckdns@v0\.4\.0/);
