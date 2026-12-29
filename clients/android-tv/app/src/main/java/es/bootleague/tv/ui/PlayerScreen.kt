@@ -205,12 +205,17 @@ fun PlayerScreen(
         }
     }
 
+    val canMinimize = PlayerHudStateMachine.canMinimize(hudState)
+    val hudFocusKey = PlayerHudStateMachine.hudFocusKey(
+        state = hudState,
+        activeSourceId = activeSource.id,
+        hasAlternativeSource = hasAlternativeSource,
+    )
+
     // Gestión explícita del foco entre vídeo, HUD y selector de fuentes.
-    LaunchedEffect(
-        hudState.hudVisible,
-        hudState.sourcePickerOpen,
-        activeSource.id,
-    ) {
+    // Re-enfoca también al llegar el primer fotograma (canMinimize false -> true)
+    // o al entrar en error terminal, cuando se reemplaza la fila de botones del HUD.
+    LaunchedEffect(hudFocusKey) {
         withFrameNanos { }
         when {
             hudState.hudVisible && hudState.sourcePickerOpen -> {
@@ -263,7 +268,6 @@ fun PlayerScreen(
     val fadeDuration = if (reducedMotion) 0 else 180
     val telemetryLine = TelemetryFormat.format(state.telemetry)
     val showRebufferPill = PlayerHudStateMachine.shouldShowRebufferPill(hudState)
-    val canMinimize = PlayerHudStateMachine.canMinimize(hudState)
     val activeSourceIndex = sources.indexOfFirst { it.id == activeSource.id }.coerceAtLeast(0)
     val activeHealth = SourceHealthLabel.format(activeSource.health)
 

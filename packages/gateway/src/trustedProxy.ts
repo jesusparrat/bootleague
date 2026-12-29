@@ -7,12 +7,14 @@ export type TrustedProxyMatcher = {
   isTrusted(remoteAddress: string | null | undefined): boolean;
 };
 
+const MIN_IPV4_PREFIX = 8;
+const MIN_IPV6_PREFIX = 32;
+const MIN_IPV4_MAPPED_PREFIX = 96 + MIN_IPV4_PREFIX;
+
 const IPV4_MAPPED_DOTTED = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i;
 const IPV4_MAPPED_HEX = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i;
 
-function parseIpv4MappedHex(hiHex: string, loHex: string): string | null {
-  const hi = Number.parseInt(hiHex, 16);
-  const lo = Number.parseInt(loHex, 16);
+function ipv4FromHextets(hi: number, lo: number): string | null {
   if (!Number.isInteger(hi) || !Number.isInteger(lo) || hi < 0 || hi > 0xffff || lo < 0 || lo > 0xffff) {
     return null;
   }
@@ -24,9 +26,29 @@ function parseIpv4MappedHex(hiHex: string, loHex: string): string | null {
   return isIP(candidate) === 4 ? candidate : null;
 }
 
+function parseIpv4MappedHex(hiHex: string, loHex: string): string | null {
+  return ipv4FromHextets(Number.parseInt(hiHex, 16), Number.parseInt(loHex, 16));
+}
+
+function extractIpv4MappedFromIpv6(ip: string): string | null {
+  const hextets = expandIpv6Hextets(ip);
+  if (!hextets) return null;
+  if (
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0xffff
+  ) {
+    return ipv4FromHextets(hextets[6]!, hextets[7]!);
+  }
+  return null;
+}
+
 /**
- * Normaliza una IP IPv4 o IPv6 (incluyendo ::ffff:a.b.c.d y ::ffff:xxxx:yyyy)
- * y devuelve null si no es una dirección IP sintácticamente válida.
+ * Normaliza una IP IPv4 o IPv6 (incluyendo ::ffff:a.b.c.d, ::ffff:xxxx:yyyy y formas expandidas
+ * equivalentes como 0:0:0:0:0:ffff:xxxx:yyyy) y devuelve null si no es una dirección IP válida.
  */
 export function normalizeIpAddress(
   raw: string | null | undefined,
@@ -57,7 +79,11 @@ export function normalizeIpAddress(
 
   const family = isIP(trimmed);
   if (family === 4) return trimmed;
-  if (family === 6) return trimmed.toLowerCase();
+  if (family === 6) {
+    const mapped = extractIpv4MappedFromIpv6(trimmed);
+    if (mapped) return mapped;
+    return trimmed.toLowerCase();
+  }
   return null;
 }
 
@@ -153,19 +179,39 @@ export function parseTrustedProxyIps(raw: string | undefined): TrustedProxyMatch
       }
       const normalizedFamily = isIP(normalized);
       if (rawFamily === 4) {
-        if (prefix < 1 || prefix > 32) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        if (prefix < MIN_IPV4_PREFIX || prefix > 32) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv4 mínimo /${MIN_IPV4_PREFIX}): ${entry}`,
+          );
         }
         blockList.addSubnet(normalized, prefix, "ipv4");
       } else if (normalizedFamily === 4) {
-        // IPv4-mapped IPv6 subnet: exigir rango efectivo sobre los 32 bits IPv4 (97..128)
-        if (prefix < 97 || prefix > 128) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        // IPv4-mapped IPv6 subnet: exigir rango efectivo equivalente a IPv4 >= /8 (104..128)
+        if (prefix < MIN_IPV4_MAPPED_PREFIX || prefix > 128) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv4-mapped mínimo /${MIN_IPV4_MAPPED_PREFIX}): ${entry}`,
+          );
         }
         blockList.addSubnet(normalized, prefix - 96, "ipv4");
       } else {
-        if (prefix < 1 || prefix > 128) {
-          throw new Error(`TRUSTED_PROXY_IPS no válido: ${entry}`);
+        if (prefix < MIN_IPV6_PREFIX || prefix > 128) {
+          throw new Error(
+            `TRUSTED_PROXY_IPS no válido (prefijo IPv6 mínimo /${MIN_IPV6_PREFIX}): ${entry}`,
+          );
+        }
+        // Rechazar cualquier subred IPv6 que cubra el espacio IPv4-mapped (::ffff:0:0/96)
+        // con un prefijo más amplio que /104 (equivalente a IPv4 < /8), p.ej. ::/32 o ::/80.
+        if (prefix < MIN_IPV4_MAPPED_PREFIX) {
+          const probe = new BlockList();
+          probe.addSubnet(normalized, prefix, "ipv6");
+          if (
+            probe.check("0:0:0:0:0:ffff:0:0", "ipv6") ||
+            probe.check("0:0:0:0:0:ffff:ffff:ffff", "ipv6")
+          ) {
+            throw new Error(
+              `TRUSTED_PROXY_IPS no válido (cubre espacio IPv4-mapped con prefijo menor que /${MIN_IPV4_MAPPED_PREFIX}): ${entry}`,
+            );
+          }
         }
         blockList.addSubnet(normalized, prefix, "ipv6");
       }

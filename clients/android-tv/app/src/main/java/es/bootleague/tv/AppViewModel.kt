@@ -645,9 +645,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var cachedChannelIndex: Pair<List<Channel>, EventMatching.PreparedChannels>? = null
+
     fun matchedChannels(event: AgendaEvent): List<Channel> {
-        val catalog = _home.value.catalog ?: return emptyList()
-        return EventMatching.matchChannelsForEvent(event, catalog.channels)
+        val channels = _home.value.catalog?.channels ?: return emptyList()
+        val current = cachedChannelIndex
+        val prepared = if (current != null && current.first === channels) {
+            current.second
+        } else {
+            EventMatching.prepareChannels(channels).also {
+                cachedChannelIndex = channels to it
+            }
+        }
+        return prepared.match(event)
     }
 
     fun clientOrNull(): GatewayClient? {

@@ -18,6 +18,15 @@ data class PlayerHudState(
     val autoHideToken: Int = 0,
 )
 
+data class PlayerHudFocusKey(
+    val hudVisible: Boolean,
+    val sourcePickerOpen: Boolean,
+    val activeSourceId: String,
+    val canMinimize: Boolean,
+    val hasTerminalError: Boolean,
+    val showRetryNextAction: Boolean,
+)
+
 /**
  * Máquina de estados pura para el HUD del reproductor en Android TV.
  * - El HUD nunca se queda atascado tras empezar el vídeo: se oculta solo tras AUTO_HIDE_MS
@@ -66,6 +75,27 @@ object PlayerHudStateMachine {
 
     fun canMinimize(state: PlayerHudState): Boolean {
         return state.hasRenderedFirstFrame && !state.hasTerminalError
+    }
+
+    /**
+     * Clave de transición de foco para el HUD: cambia cada vez que los controles
+     * primarios del HUD se reconstruyen (visibilidad, selector de fuentes, cambio de fuente,
+     * llegada del primer fotograma o transición a error terminal).
+     */
+    fun hudFocusKey(
+        state: PlayerHudState,
+        activeSourceId: String,
+        hasAlternativeSource: Boolean,
+    ): PlayerHudFocusKey {
+        val minimizable = canMinimize(state)
+        return PlayerHudFocusKey(
+            hudVisible = state.hudVisible,
+            sourcePickerOpen = state.sourcePickerOpen,
+            activeSourceId = activeSourceId,
+            canMinimize = minimizable,
+            hasTerminalError = state.hasTerminalError,
+            showRetryNextAction = !minimizable && state.hasTerminalError && hasAlternativeSource,
+        )
     }
 
     fun shouldAutoHide(state: PlayerHudState): Boolean {

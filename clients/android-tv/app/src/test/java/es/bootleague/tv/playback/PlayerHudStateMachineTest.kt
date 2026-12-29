@@ -290,4 +290,48 @@ class PlayerHudStateMachineTest {
         assertTrue(erroredAfterTap.hudVisible)
         assertEquals(errored.autoHideToken + 1, erroredAfterTap.autoHideToken)
     }
+
+    @Test
+    fun hudFocusKeyChangesOnFirstFrameAndTerminalErrorSoDpadFocusReattaches() {
+        val connecting = PlayerHudState()
+        val connectingKey = PlayerHudStateMachine.hudFocusKey(
+            state = connecting,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertFalse(connectingKey.canMinimize)
+        assertFalse(connectingKey.hasTerminalError)
+        assertFalse(connectingKey.showRetryNextAction)
+
+        // Al llegar el primer fotograma cambia canMinimize (false -> true): la clave debe cambiar
+        val playing = PlayerHudStateMachine.onFirstFrame(connecting)
+        val playingKey = PlayerHudStateMachine.hudFocusKey(
+            state = playing,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertTrue(playingKey.canMinimize)
+        assertTrue(playingKey != connectingKey)
+
+        // Al pasar a error terminal con fuente alternativa aparece "Probar siguiente fuente"
+        val errored = PlayerHudStateMachine.onTerminalError(playing)
+        val erroredKey = PlayerHudStateMachine.hudFocusKey(
+            state = errored,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertFalse(erroredKey.canMinimize)
+        assertTrue(erroredKey.hasTerminalError)
+        assertTrue(erroredKey.showRetryNextAction)
+        assertTrue(erroredKey != playingKey)
+
+        // Sin fuente alternativa la clave distingue la ausencia del botón de reintento
+        val erroredSingleKey = PlayerHudStateMachine.hudFocusKey(
+            state = errored,
+            activeSourceId = "src-1",
+            hasAlternativeSource = false,
+        )
+        assertFalse(erroredSingleKey.showRetryNextAction)
+        assertTrue(erroredSingleKey != erroredKey)
+    }
 }
