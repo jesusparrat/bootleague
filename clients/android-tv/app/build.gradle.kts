@@ -10,11 +10,12 @@ plugins {
 }
 
 fun validateBuildDefaultServerUrl(raw: String?): String {
-    val trimmed = raw?.trim().orEmpty()
-    if (trimmed.isEmpty()) return ""
-    if (trimmed.any { it.code < 0x20 || it.code == 0x7F }) {
+    val original = raw.orEmpty()
+    if (original.any { it.code < 0x20 || it.code == 0x7F || it.isISOControl() }) {
         throw GradleException("BOOTLEAGUE_DEFAULT_SERVER_URL contiene caracteres de control no permitidos.")
     }
+    val trimmed = original.trim()
+    if (trimmed.isEmpty()) return ""
     val uri = try {
         URI(trimmed)
     } catch (_: Exception) {
@@ -169,6 +170,7 @@ val verifyDefaultServerUrlValidator by tasks.registering {
         check(validateBuildDefaultServerUrl(null) == "")
         check(validateBuildDefaultServerUrl("") == "")
         check(validateBuildDefaultServerUrl("   ") == "")
+        check(validateBuildDefaultServerUrl("  https://TV.EXAMPLE.COM:8443/  ") == "https://tv.example.com:8443")
         check(validateBuildDefaultServerUrl("https://TV.EXAMPLE.COM:8443/") == "https://tv.example.com:8443")
         check(validateBuildDefaultServerUrl("https://tv.example.com:443/") == "https://tv.example.com")
         check(validateBuildDefaultServerUrl("http://127.0.0.1:8080/") == "http://127.0.0.1:8080")
@@ -176,6 +178,17 @@ val verifyDefaultServerUrlValidator by tasks.registering {
         check(validateBuildDefaultServerUrl("http://[::1]:8080") == "http://[::1]:8080")
 
         val rejectedCases = listOf(
+            "\nhttps://tv.example.com",
+            "https://tv.example.com\r",
+            "\thttps://tv.example.com",
+            "https://tv.example.com\t",
+            "https://tv.example.com\n",
+            "\u0000https://tv.example.com",
+            "https://tv.example.com\u0000",
+            "https://tv.example.com\u007F",
+            "https://tv.ex\nample.com",
+            "\n",
+            "\t",
             "https://usuario:secreto@tv.example.com",
             "https://usuario@tv.example.com",
             "http://tv.example.com",
