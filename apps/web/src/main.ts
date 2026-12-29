@@ -376,10 +376,15 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
     }
   });
   dialog.addEventListener("close", () => {
-    const anyOpen = syncModalScrollLock();
+    syncModalScrollLock();
     const prev = dialogReturnFocus.get(dialog);
     dialogReturnFocus.delete(dialog);
-    if (anyOpen || !prev || !prev.isConnected) return;
+    if (!prev || !prev.isConnected) return;
+    const blockingDialogOpen =
+      (dom.channelDialog.open && !dom.channelDialog.contains(prev))
+      || (dom.linkTvDialog.open && !dom.linkTvDialog.contains(prev))
+      || (dom.settingsDialog.open && !dom.settingsDialog.contains(prev));
+    if (blockingDialogOpen) return;
     const active = document.activeElement;
     const shouldRestore =
       !active
@@ -387,7 +392,7 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
       || active === document.documentElement
       || dialog.contains(active);
     if (shouldRestore) {
-      prev.focus();
+      prev.focus({ preventScroll: true });
     }
   });
   dialog.addEventListener("cancel", () => {

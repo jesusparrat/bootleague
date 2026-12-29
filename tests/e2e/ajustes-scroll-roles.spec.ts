@@ -194,8 +194,9 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
       await accountInput.fill("Familia Scroll");
       await expect(accountInput).toBeFocused();
 
-      // Probar #channel-dialog (tercer diálogo compartido) y cierre con Escape
-      await page.locator("#manage-channels-list").getByRole("button", { name: "Editar Canal Scroll Test" }).click();
+      // Probar #channel-dialog (tercer diálogo compartido), cierre con Escape y restauración de foco
+      const editChannelBtn = page.locator("#manage-channels-list").getByRole("button", { name: "Editar Canal Scroll Test" });
+      await editChannelBtn.click();
       await expect(page.locator("#channel-dialog")).toBeVisible();
       const channelDialogLayout = await page.evaluate(() => {
         const dialog = document.querySelector<HTMLElement>("#channel-dialog")!;
@@ -211,9 +212,11 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
       expect(channelDialogLayout.bodyOverflowY).toBe("auto");
       await page.keyboard.press("Escape");
       await expect(page.locator("#channel-dialog")).toBeHidden();
+      await expect(editChannelBtn).toBeFocused();
 
-      // Probar #link-tv-dialog (segundo diálogo compartido) y cierre con Escape
-      await page.locator("#link-tv-open").click();
+      // Probar #link-tv-dialog (segundo diálogo compartido), cierre con Escape y restauración de foco
+      const linkTvOpen = page.locator("#link-tv-open");
+      await linkTvOpen.click();
       await expect(page.locator("#link-tv-dialog")).toBeVisible();
       const linkDialogLayout = await page.evaluate(() => {
         const dialog = document.querySelector<HTMLElement>("#link-tv-dialog")!;
@@ -229,6 +232,7 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
       expect(linkDialogLayout.bodyOverflowY).toBe("auto");
       await page.keyboard.press("Escape");
       await expect(page.locator("#link-tv-dialog")).toBeHidden();
+      await expect(linkTvOpen).toBeFocused();
 
       // Cerrar Ajustes con Escape y verificar restauración de foco en #settings-open
       await page.keyboard.press("Escape");
