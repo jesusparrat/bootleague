@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -19,13 +20,19 @@ import {
 } from "@bootleague/domain";
 import {
   clearHlsSetCookie,
+  clearSessionSetCookie,
   createHlsCookieSigner,
+  createSessionCookieSigner,
   formatHlsSetCookie,
+  formatSessionSetCookie,
   queryCarriesToken,
   resolveSecureCookie,
+  tokenHashMatchesPrefix,
+  validateCsrfRequest,
 } from "./auth.ts";
 import {
   createAuthStore,
+  normalizeAccountName,
   sanitizeDeviceName,
   type AuthContext,
   type AuthStore,
@@ -79,6 +86,7 @@ import {
   createBoundedRateLimiter,
   DEFAULT_RATE_LIMIT_MAX_KEYS,
   hasUnsafeRawPath,
+  isMutatingMethod,
 } from "./publicIngress.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
 import { serveStatic } from "./static.ts";
@@ -142,6 +150,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     maxSessions: config.maxSessions,
     maxViewers: config.maxViewers,
     maxSessionsPerDevice: config.maxSessionsPerDevice,
+    maxSessionsPerAccount: config.maxSessionsPerAccount,
     ttlMs: config.ttlMs,
     viewerGraceMs: config.viewerGraceMs,
     startupTimeoutMs: config.startupTimeoutMs,
@@ -170,6 +179,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     });
   });
   const hlsCookies = createHlsCookieSigner(authStore.getHmacSecret());
+  const sessionCookies = createSessionCookieSigner(authStore.getSessionHmacSecret());
   const sessionOpenHits = new Map<string, number[]>();
   const realCatalogCheckHits = new Map<string, number[]>();
   const realCatalogCheckRateLimit = deps.realCatalogCheckRateLimit ?? DEFAULT_REAL_CATALOG_CHECK_RATE_LIMIT;
@@ -193,11 +203,25 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     maxKeys: publicRateLimitMaxKeys,
     clock: config.clock,
   });
+  const inviteIpLimiter = createBoundedRateLimiter({
+    limit: config.inviteIpRateLimit,
+    windowMs: config.inviteRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
+  const inviteTokenLimiter = createBoundedRateLimiter({
+    limit: config.inviteTokenRateLimit,
+    windowMs: config.inviteRateWindowMs,
+    maxKeys: publicRateLimitMaxKeys,
+    clock: config.clock,
+  });
   const shutdownTimeoutMs = deps.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
   const activeHlsStreams = new Set<{
     controller: AbortController;
     res: ServerResponse;
     done: Promise<void>;
+    deviceId: string;
+    accountId: string | null;
   }>();
   let probeAt = Number.NEGATIVE_INFINITY;
   let probeValue = { ok: false, version: null as string | null };
@@ -256,7 +280,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
   let shutdownPromise: Promise<void> | null = null;
 
-  function registerActiveHlsStream(res: ServerResponse): {
+  function registerActiveHlsStream(
+    res: ServerResponse,
+    ctx: AuthContext,
+  ): {
     controller: AbortController;
     finish: () => void;
   } {
@@ -265,7 +292,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const done = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
-    const entry = { controller, res, done };
+    const entry = {
+      controller,
+      res,
+      done,
+      deviceId: ctx.deviceId,
+      accountId: ctx.accountId ?? null,
+    };
     activeHlsStreams.add(entry);
     let finished = false;
     return {
@@ -277,6 +310,36 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         resolveDone();
       },
     };
+  }
+
+  function abortStreamsForDevice(deviceId: string): void {
+    for (const stream of activeHlsStreams) {
+      if (stream.deviceId !== deviceId) continue;
+      stream.controller.abort();
+      if (!stream.res.writableEnded) {
+        stream.res.destroy();
+      }
+    }
+  }
+
+  function abortStreamsForAccount(accountId: string): void {
+    for (const stream of activeHlsStreams) {
+      if (stream.accountId !== accountId) continue;
+      stream.controller.abort();
+      if (!stream.res.writableEnded) {
+        stream.res.destroy();
+      }
+    }
+  }
+
+  function appendSetCookie(res: ServerResponse, cookie: string): void {
+    const existing = res.getHeader("set-cookie");
+    if (!existing) {
+      res.setHeader("set-cookie", cookie);
+      return;
+    }
+    const list = Array.isArray(existing) ? existing.map(String) : [String(existing)];
+    res.setHeader("set-cookie", [...list, cookie]);
   }
 
   async function mutateCatalog<T>(
@@ -303,6 +366,132 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     );
   }
 
+  function issueSessionCookie(req: IncomingMessage, deviceId: string, tokenHash: string, ingress: IngressKind): string {
+    return formatSessionSetCookie(
+      sessionCookies.issue(config.clock.now(), config.sessionCookieTtlSec, deviceId, tokenHash),
+      { maxAge: config.sessionCookieTtlSec, secure: secureCookieFor(req, ingress) },
+    );
+  }
+
+  function resolveSessionCookie(
+    req: IncomingMessage,
+    res: ServerResponse,
+    cookieHeader: string | undefined,
+    ingress: IngressKind,
+  ): AuthContext | null {
+    const now = config.clock.now();
+    const verified = sessionCookies.verify(cookieHeader, now);
+    if (!verified.ok) return null;
+    const info = authStore.activeDeviceInfo(verified.deviceId);
+    if (!info) return null;
+    if (!tokenHashMatchesPrefix(info.tokenHash, verified.tokenHashPrefix)) return null;
+    if (ingress === "public" && info.role !== "lector") return null;
+    authStore.touchLastSeen(info.deviceId, now);
+    if (sessionCookies.shouldRenew(cookieHeader, now, config.sessionCookieTtlSec)) {
+      appendSetCookie(res, issueSessionCookie(req, info.deviceId, info.tokenHash, ingress));
+    }
+    return {
+      deviceId: info.deviceId,
+      role: info.role,
+      isMaster: false,
+      accountId: info.accountId,
+      accountName: info.accountName,
+    };
+  }
+
+  function requireCsrf(req: IncomingMessage, res: ServerResponse, ingress: IngressKind): boolean {
+    const check = validateCsrfRequest(req, {
+      trustedProxies: config.trustedProxyIps,
+      allowLoopbackProxy: ingress === "admin",
+      allowedOrigins: ingress === "admin" ? config.corsOrigins : undefined,
+    });
+    if (check.ok) return true;
+    sendJson(res, 403, {
+      error: "Petición rechazada por protección CSRF.",
+      code: "csrf_rejected",
+    });
+    return false;
+  }
+
+  async function handleInviteRedeem(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ingress: IngressKind,
+  ): Promise<void> {
+    if (!isApplicationJsonContentType(req.headers["content-type"])) {
+      sendJson(res, 415, { error: "Se requiere Content-Type application/json." });
+      return;
+    }
+    if (!requireCsrf(req, res, ingress)) return;
+
+    // Límite fail-closed por IP (/64 en IPv6) antes de consultar SQLite: bloquea incluso si la invitación es válida.
+    const clientIp = resolveClientIp(req, config.trustedProxyIps);
+    const ipKey = normalizeRateLimitIpKey(clientIp);
+    const ipHit = inviteIpLimiter.consume(ipKey);
+    if (!ipHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiados intentos de activación. Espera un momento.", code: "too_many_attempts" },
+        { "retry-after": String(ipHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const body = await readJson(req);
+    const rawToken = stringField(body.token).trim();
+    if (!rawToken || rawToken.length > 256) {
+      sendJson(res, 400, { error: "Falta el enlace o código de invitación.", code: "invalid_invite" });
+      return;
+    }
+
+    // Límite fail-closed por invitación (clave = SHA-256 del token) antes de consultar SQLite.
+    const tokenKey = createHash("sha256").update(rawToken, "utf8").digest("hex");
+    const tokenHit = inviteTokenLimiter.consume(tokenKey);
+    if (!tokenHit.ok) {
+      sendJson(
+        res,
+        429,
+        { error: "Demasiados intentos sobre esta invitación. Espera un momento.", code: "too_many_attempts" },
+        { "retry-after": String(tokenHit.retryAfterSec) },
+      );
+      return;
+    }
+
+    const deviceName = sanitizeDeviceName(body.name);
+    const redeemed = authStore.redeemInvite(
+      rawToken,
+      deviceName,
+      config.clock.now(),
+      config.maxDevicesPerAccount,
+    );
+    if (!redeemed.ok) {
+      sendJson(res, redeemed.status, { error: redeemed.error, code: redeemed.code });
+      return;
+    }
+
+    appendSetCookie(res, issueSessionCookie(req, redeemed.deviceId, redeemed.tokenHash, ingress));
+    sendJson(res, 201, {
+      accountId: redeemed.accountId,
+      accountName: redeemed.accountName,
+      deviceId: redeemed.deviceId,
+      role: "lector",
+    });
+  }
+
+  function handleLogout(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ingress: IngressKind,
+    hasBearer: boolean,
+  ): void {
+    if (!hasBearer && !requireCsrf(req, res, ingress)) return;
+    const secure = secureCookieFor(req, ingress);
+    appendSetCookie(res, clearSessionSetCookie(secure));
+    appendSetCookie(res, clearHlsSetCookie(secure));
+    sendJson(res, 200, { ok: true });
+  }
+
   function maybeRenewHlsCookie(
     req: IncomingMessage,
     res: ServerResponse,
@@ -311,11 +500,15 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
   ): void {
     const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
     if (!hlsCookies.shouldRenew(cookieHeader, config.clock.now(), config.hlsCookieTtlSec)) return;
-    res.setHeader("set-cookie", issueHlsCookie(req, deviceId, ingress));
+    appendSetCookie(res, issueHlsCookie(req, deviceId, ingress));
   }
 
   function rejectHlsAuth(req: IncomingMessage, res: ServerResponse, ingress: IngressKind): void {
-    res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req, ingress)));
+    const secure = secureCookieFor(req, ingress);
+    appendSetCookie(res, clearHlsSetCookie(secure));
+    if (sessionCookies.hasCookie(headerOne(req.headers.cookie) ?? undefined)) {
+      appendSetCookie(res, clearSessionSetCookie(secure));
+    }
     sendJson(res, 401, { error: "No autorizado." });
   }
 
@@ -453,30 +646,70 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/v1/invites/redeem") {
+      await handleInviteRedeem(req, res, "admin");
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/v1/auth/logout") {
+      const hasBearer = Boolean(headerOne(req.headers.authorization)?.trim());
+      handleLogout(req, res, "admin", hasBearer);
+      return;
+    }
+
     if (url.pathname.startsWith("/v1/")) {
       const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
-      const authResult = authStore.resolveBearer(req.headers.authorization, config.token);
+      const authHeader = headerOne(req.headers.authorization) ?? undefined;
+      const hasAuthHeader = Boolean(authHeader?.trim());
       let ctx: AuthContext | null = null;
+      let usedCookieAuth = false;
 
-      if (authResult.ok) {
-        ctx = authResult.ctx;
-        authStore.touchLastSeen(ctx.deviceId, config.clock.now());
-      } else if (isHlsReadRequest(req.method, url.pathname)) {
-        const verified = hlsCookies.verify(cookieHeader, config.clock.now());
-        const activeRole = verified.ok ? authStore.activeDeviceRole(verified.deviceId) : null;
-        if (!verified.ok || !activeRole) {
-          rejectHlsAuth(req, res, "admin");
+      if (hasAuthHeader) {
+        const authResult = authStore.resolveBearer(authHeader, config.token);
+        if (authResult.ok) {
+          ctx = authResult.ctx;
+          authStore.touchLastSeen(ctx.deviceId, config.clock.now());
+        } else {
+          sendJson(res, authResult.status, { error: authResult.error });
           return;
         }
-        ctx = {
-          deviceId: verified.deviceId,
-          role: activeRole,
-          isMaster: verified.deviceId === "master",
-        };
       } else {
-        sendJson(res, authResult.status, { error: authResult.error });
-        return;
+        const cookieCtx = resolveSessionCookie(req, res, cookieHeader, "admin");
+        if (cookieCtx) {
+          ctx = cookieCtx;
+          usedCookieAuth = true;
+        } else if (isHlsReadRequest(req.method, url.pathname)) {
+          const verified = hlsCookies.verify(cookieHeader, config.clock.now());
+          const info = verified.ok
+            ? (verified.deviceId === "master"
+              ? { deviceId: "master", role: "admin" as const, accountId: null, accountName: null }
+              : authStore.activeDeviceInfo(verified.deviceId))
+            : null;
+          if (!verified.ok || !info) {
+            rejectHlsAuth(req, res, "admin");
+            return;
+          }
+          ctx = {
+            deviceId: info.deviceId,
+            role: info.role,
+            isMaster: info.deviceId === "master",
+            accountId: info.accountId,
+            accountName: info.accountName,
+          };
+          usedCookieAuth = true;
+        } else {
+          if (sessionCookies.hasCookie(cookieHeader)) {
+            appendSetCookie(res, clearSessionSetCookie(secureCookieFor(req, "admin")));
+          }
+          sendJson(res, 401, { error: "No autorizado." });
+          return;
+        }
       }
+
+      if (usedCookieAuth && isMutatingMethod(req.method)) {
+        if (!requireCsrf(req, res, "admin")) return;
+      }
+
       if (await routeApi(req, res, url, ctx, "admin")) return;
       sendJson(res, 404, { error: "No existe." });
       return;
@@ -507,6 +740,15 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 200, { status: "live" });
       return;
     }
+    if (route.kind === "invite_redeem") {
+      await handleInviteRedeem(req, res, "public");
+      return;
+    }
+    if (route.kind === "auth_logout") {
+      const hasBearer = Boolean(headerOne(req.headers.authorization)?.trim());
+      handleLogout(req, res, "public", hasBearer);
+      return;
+    }
     if (route.kind === "static") {
       const served = await serveStatic(config.webRoot!, url.pathname, res);
       if (!served) sendJson(res, 404, { error: "No existe." });
@@ -518,11 +760,15 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     const authHeader = headerOne(req.headers.authorization) ?? undefined;
     const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
     const hasAuthHeader = Boolean(authHeader?.trim());
-    const hasCookieHeader = route.kind === "hls" && Boolean(cookieHeader?.trim());
+    const hasSessionCookie = sessionCookies.hasCookie(cookieHeader);
+    const hasHlsCookie = route.kind === "hls" && Boolean(cookieHeader?.trim());
 
     const sendPublicUnauth = () => {
       if (route.kind === "hls") {
-        res.setHeader("set-cookie", clearHlsSetCookie(true));
+        appendSetCookie(res, clearHlsSetCookie(true));
+      }
+      if (hasSessionCookie) {
+        appendSetCookie(res, clearSessionSetCookie(true));
       }
       const unauthHit = publicUnauthLimiter.consume(unauthKey);
       if (!unauthHit.ok) {
@@ -537,12 +783,13 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 401, { error: "No autorizado." });
     };
 
-    if (!hasAuthHeader && !hasCookieHeader) {
+    if (!hasAuthHeader && !hasSessionCookie && !hasHlsCookie) {
       sendPublicUnauth();
       return;
     }
 
     let ctx: AuthContext | null = null;
+    let usedCookieAuth = false;
     if (hasAuthHeader) {
       const authResult = authStore.resolveBearer(authHeader, config.token);
       if (authResult.ok && !authResult.ctx.isMaster && authResult.ctx.role === "lector") {
@@ -555,16 +802,27 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       }
     }
 
-    if (!ctx && route.kind === "hls" && hasCookieHeader) {
+    if (!ctx && hasSessionCookie) {
+      const cookieCtx = resolveSessionCookie(req, res, cookieHeader, "public");
+      if (cookieCtx) {
+        ctx = cookieCtx;
+        usedCookieAuth = true;
+      }
+    }
+
+    if (!ctx && route.kind === "hls" && hasHlsCookie) {
       const verified = hlsCookies.verify(cookieHeader, config.clock.now());
       if (verified.ok && verified.deviceId !== "master") {
-        const activeRole = authStore.activeDeviceRole(verified.deviceId);
-        if (activeRole === "lector") {
+        const info = authStore.activeDeviceInfo(verified.deviceId);
+        if (info && info.role === "lector") {
           ctx = {
-            deviceId: verified.deviceId,
+            deviceId: info.deviceId,
             role: "lector",
             isMaster: false,
+            accountId: info.accountId,
+            accountName: info.accountName,
           };
+          usedCookieAuth = true;
         }
       }
     }
@@ -572,6 +830,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (!ctx) {
       sendPublicUnauth();
       return;
+    }
+
+    if (usedCookieAuth && isMutatingMethod(req.method)) {
+      if (!requireCsrf(req, res, "public")) return;
     }
 
     const deviceLimiter = route.kind === "hls" ? publicHlsLimiter : publicApiLimiter;
@@ -598,7 +860,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     ingress: IngressKind,
   ): Promise<boolean> {
     if (req.method === "GET" && url.pathname === "/v1/me") {
-      sendJson(res, 200, { role: ctx.role, deviceId: ctx.deviceId });
+      const payload = ctx.accountId
+        ? { role: ctx.role, deviceId: ctx.deviceId, accountId: ctx.accountId, accountName: ctx.accountName ?? null }
+        : { role: ctx.role, deviceId: ctx.deviceId };
+      sendJson(res, 200, payload);
       return true;
     }
     if (req.method === "GET" && url.pathname === "/v1/stats") {
@@ -660,9 +925,98 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
         sendJson(res, result.status, { error: result.error });
         return true;
       }
+      abortStreamsForDevice(deviceMatch[1]);
       await sessions.releaseDevice(deviceMatch[1]);
       publicApiLimiter.deleteKey(deviceMatch[1]);
       publicHlsLimiter.deleteKey(deviceMatch[1]);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/accounts") {
+      if (!requireAdmin(ctx, res)) return true;
+      sendJson(res, 200, { accounts: authStore.listAccounts() });
+      return true;
+    }
+    if (req.method === "POST" && url.pathname === "/v1/accounts") {
+      if (!requireAdmin(ctx, res)) return true;
+      const body = await readJson(req);
+      const name = normalizeAccountName(body.name);
+      if (!name) throw new HttpError(400, "El nombre de la cuenta debe tener entre 1 y 80 caracteres.");
+      const account = authStore.createAccount(name, new Date(config.clock.now()).toISOString());
+      sendJson(res, 201, { account });
+      return true;
+    }
+    const accountInvitesMatch = /^\/v1\/accounts\/([^/]+)\/invites$/.exec(url.pathname);
+    if (accountInvitesMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const accountId = accountInvitesMatch[1];
+      if (!isUuid(accountId)) throw new HttpError(400, "Identificador de cuenta no válido.");
+      if (req.method === "GET") {
+        const invites = authStore.listInvites(accountId);
+        if (!invites) throw new HttpError(404, "No existe esa cuenta.");
+        sendJson(res, 200, { invites });
+        return true;
+      }
+      if (req.method === "POST") {
+        const body = await readJson(req);
+        let ttlHours = config.inviteTtlHours;
+        if (body.ttlHours !== undefined) {
+          if (
+            typeof body.ttlHours !== "number" ||
+            !Number.isInteger(body.ttlHours) ||
+            body.ttlHours < 1 ||
+            body.ttlHours > 72
+          ) {
+            throw new HttpError(400, "ttlHours debe ser un entero entre 1 y 72.");
+          }
+          ttlHours = body.ttlHours;
+        }
+        const now = config.clock.now();
+        const createdAtIso = new Date(now).toISOString();
+        const expiresAtIso = new Date(now + ttlHours * 3_600_000).toISOString();
+        const created = authStore.createInvite(accountId, createdAtIso, expiresAtIso);
+        if (!created.ok) {
+          sendJson(res, created.status, { error: created.error });
+          return true;
+        }
+        sendJson(res, 201, {
+          invite: created.invite,
+          token: created.token,
+          inviteFragment: `#invite=${encodeURIComponent(created.token)}`,
+        });
+        return true;
+      }
+    }
+    const accountMatch = /^\/v1\/accounts\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && accountMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const accountId = accountMatch[1];
+      if (!isUuid(accountId)) throw new HttpError(400, "Identificador de cuenta no válido.");
+      const result = authStore.revokeAccount(accountId, new Date(config.clock.now()).toISOString());
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
+      abortStreamsForAccount(accountId);
+      for (const deviceId of result.revokedDeviceIds) {
+        abortStreamsForDevice(deviceId);
+        publicApiLimiter.deleteKey(deviceId);
+        publicHlsLimiter.deleteKey(deviceId);
+        await sessions.releaseDevice(deviceId);
+      }
+      sendJson(res, 200, { ok: true, revokedDevices: result.revokedDeviceIds.length });
+      return true;
+    }
+    const inviteMatch = /^\/v1\/invites\/([^/]+)$/.exec(url.pathname);
+    if (req.method === "DELETE" && inviteMatch?.[1]) {
+      if (!requireAdmin(ctx, res)) return true;
+      const inviteId = inviteMatch[1];
+      if (!isUuid(inviteId)) throw new HttpError(400, "Identificador de invitación no válido.");
+      const result = authStore.revokeInvite(inviteId, new Date(config.clock.now()).toISOString());
+      if (!result.ok) {
+        sendJson(res, result.status, { error: result.error });
+        return true;
+      }
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -798,13 +1152,17 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
           throw new HttpError(403, "Ese canal no está en el catálogo.");
         }
       }
-      const session = await sessions.open(aceId, { deviceId: ctx.deviceId, role: ctx.role });
-      res.setHeader("set-cookie", issueHlsCookie(req, ctx.deviceId, ingress));
+      const session = await sessions.open(aceId, {
+        deviceId: ctx.deviceId,
+        role: ctx.role,
+        accountId: ctx.accountId ?? null,
+      });
+      appendSetCookie(res, issueHlsCookie(req, ctx.deviceId, ingress));
       sendJson(res, 201, session);
       return true;
     }
     if (req.method === "DELETE" && url.pathname === "/v1/hls/auth") {
-      res.setHeader("set-cookie", clearHlsSetCookie(secureCookieFor(req, ingress)));
+      appendSetCookie(res, clearHlsSetCookie(secureCookieFor(req, ingress)));
       sendJson(res, 200, { ok: true });
       return true;
     }
@@ -1021,7 +1379,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (!session) throw new HttpError(404, "No hay esa sesión.");
     maybeRenewHlsCookie(req, res, ctx.deviceId, ingress);
     const gone = clientGone(req, res);
-    const activeStream = registerActiveHlsStream(res);
+    const activeStream = registerActiveHlsStream(res, ctx);
     const signal = AbortSignal.any([session.controller.signal, gone, activeStream.controller.signal]);
     try {
       let upstream: EngineResponse;
@@ -1084,7 +1442,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     if (!session.isMediaAllowed(normalizedPath)) throw new HttpError(403, "Ruta no permitida.");
 
     const gone = clientGone(req, res);
-    const activeStream = registerActiveHlsStream(res);
+    const activeStream = registerActiveHlsStream(res, ctx);
     const signal = AbortSignal.any([session.controller.signal, gone, activeStream.controller.signal]);
     try {
       let upstream: EngineResponse;

@@ -26,6 +26,13 @@ export type Config = {
   maxSessions: number;
   maxViewers: number;
   maxSessionsPerDevice: number;
+  maxSessionsPerAccount: number;
+  maxDevicesPerAccount: number;
+  inviteTtlHours: number;
+  inviteIpRateLimit: number;
+  inviteTokenRateLimit: number;
+  inviteRateWindowMs: number;
+  sessionCookieTtlSec: number;
   sessionOpenRateLimit: number;
   sessionOpenRateWindowMs: number;
   ttlMs: number;
@@ -87,6 +94,13 @@ export function loadConfig(env: NodeJS.ProcessEnv, clock: Clock = systemClock())
     maxSessions: positive(env.MAX_P2P_SESSIONS, 5),
     maxViewers: positive(env.MAX_VIEWERS_PER_SESSION, 10),
     maxSessionsPerDevice: positive(env.MAX_SESSIONS_PER_DEVICE, 2),
+    maxSessionsPerAccount: positive(env.MAX_SESSIONS_PER_ACCOUNT, 3),
+    maxDevicesPerAccount: positive(env.MAX_DEVICES_PER_ACCOUNT, 8),
+    inviteTtlHours: positive(env.INVITE_TTL_HOURS, 72, 72),
+    inviteIpRateLimit: positive(env.INVITE_IP_RATE_LIMIT, 5),
+    inviteTokenRateLimit: positive(env.INVITE_TOKEN_RATE_LIMIT, 5),
+    inviteRateWindowMs: positive(env.INVITE_RATE_WINDOW_MS, 900_000, MAX_TIMER_MS),
+    sessionCookieTtlSec: positive(env.SESSION_COOKIE_TTL_SEC, 2_592_000, MAX_HLS_COOKIE_TTL_SEC),
     sessionOpenRateLimit: positive(env.SESSION_OPEN_RATE_LIMIT, 15),
     sessionOpenRateWindowMs: positive(env.SESSION_OPEN_RATE_WINDOW_MS, 60_000, MAX_TIMER_MS),
     ttlMs: positive(env.SESSION_TTL_MS, 120_000, MAX_TIMER_MS),

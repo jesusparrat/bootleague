@@ -139,7 +139,7 @@ let mediaSessionOwner: symbol | null = null;
 export function createPlayer(
   video: HTMLVideoElement,
   api: Api,
-  token: string,
+  token: string | null,
   onState: (state: PlayerState) => void,
   callbacks: PlayerCallbacks = {},
 ): Player {
@@ -509,9 +509,11 @@ export function createPlayer(
     video.removeAttribute("src");
     video.load();
     if (!leaving) return;
+    const headers = new Headers();
+    if (token) headers.set("authorization", `Bearer ${token}`);
     void fetch(`/v1/sessions/${leaving.sessionId}/viewers/${leaving.playbackId}`, {
       method: "DELETE",
-      headers: { authorization: `Bearer ${token}` },
+      headers,
       credentials: "same-origin",
       keepalive: true,
     });
@@ -855,11 +857,12 @@ export function createPlayer(
               levelLoadingMaxRetry: 6,
               fragLoadingMaxRetry: 6,
               xhrSetup(xhr) {
-                xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+                xhr.withCredentials = true;
+                if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
               },
               fetchSetup(context, initParams: RequestInit) {
                 const headers = new Headers(initParams.headers ?? undefined);
-                headers.set("Authorization", `Bearer ${token}`);
+                if (token) headers.set("Authorization", `Bearer ${token}`);
                 return new Request(context.url, { ...initParams, headers, credentials: "same-origin" });
               },
             });

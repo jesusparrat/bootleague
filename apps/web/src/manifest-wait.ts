@@ -42,7 +42,7 @@ export function sleep(ms: number, signal: AbortSignal): Promise<void> {
  */
 export async function waitForPlayableManifest(
   manifestUrl: string,
-  token: string,
+  token: string | null,
   signal: AbortSignal,
   options: ManifestWaitOptions = {},
 ): Promise<boolean> {
@@ -77,8 +77,10 @@ export async function waitForPlayableManifest(
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (inner.aborted) return fail();
       try {
+        const headers = new Headers();
+        if (token) headers.set("authorization", `Bearer ${token}`);
         const response = await fetch(manifestUrl, {
-          headers: { authorization: `Bearer ${token}` },
+          headers,
           credentials: "same-origin",
           signal: inner,
         });

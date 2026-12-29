@@ -267,3 +267,66 @@ export type CatalogCheckResponse = {
   summary: CatalogCheckSummary;
   reordered?: boolean;
 };
+
+export type AccountRecord = {
+  id: string;
+  name: string;
+  createdAt: string;
+  revokedAt: string | null;
+  activeDevices: number;
+  pendingInvites: number;
+};
+
+export type ListAccountsResponse = {
+  accounts: AccountRecord[];
+};
+
+export type CreateAccountRequest = {
+  name: string;
+};
+
+export type CreateAccountResponse = {
+  account: AccountRecord;
+};
+
+export type RevokeAccountResponse = {
+  ok: true;
+  revokedDevices: number;
+};
+
+export type InviteRecord = {
+  id: string;
+  accountId: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedDeviceId: string | null;
+  revokedAt: string | null;
+};
+
+export type ListInvitesResponse = {
+  invites: InviteRecord[];
+};
+
+export type CreateInviteRequest = {
+  ttlHours?: number;
+};
+
+export type CreateInviteResponse = {
+  invite: InviteRecord;
+  token: string;
+  inviteFragment: string;
+};
+
+export type RedeemInviteRequest = {
+  token: string;
+  name?: string;
+};
+
+export type RedeemInviteResponse = {
+  accountId: string;
+  accountName: string;
+  deviceId: string;
+  role: "lector";
+};
+

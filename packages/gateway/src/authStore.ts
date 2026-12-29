@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Clock } from "./clock.ts";
 
 const META_HMAC_KEY = "hls_hmac_secret";
+const META_SESSION_HMAC_KEY = "session_hmac_secret";
 export const LAST_SEEN_THROTTLE_MS = 60_000;
 export const LAST_SEEN_WRITES_MAX = 256;
 
@@ -14,15 +15,45 @@ export type AuthContext = {
   role: DeviceRole;
   deviceId: string;
   isMaster: boolean;
+  accountId?: string | null;
+  accountName?: string | null;
 };
 
 export type PublicDevice = {
   id: string;
   name: string;
   role: DeviceRole;
+  accountId: string | null;
   createdAt: string;
   lastSeenAt: string | null;
   revokedAt: string | null;
+};
+
+export type PublicAccount = {
+  id: string;
+  name: string;
+  createdAt: string;
+  revokedAt: string | null;
+  activeDevices: number;
+  pendingInvites: number;
+};
+
+export type PublicInvite = {
+  id: string;
+  accountId: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedDeviceId: string | null;
+  revokedAt: string | null;
+};
+
+export type ActiveDeviceInfo = {
+  deviceId: string;
+  role: DeviceRole;
+  accountId: string | null;
+  accountName: string | null;
+  tokenHash: string;
 };
 
 export type ResolveAuthResult =
@@ -32,6 +63,7 @@ export type ResolveAuthResult =
 export type CreateDeviceResult = {
   deviceId: string;
   token: string;
+  tokenHash: string;
 };
 
 export type RevokeDeviceResult =
@@ -55,15 +87,55 @@ export type DeviceAdminMutationOptions = {
   allowLastAdmin?: boolean;
 };
 
+export type RevokeAccountResult =
+  | { ok: true; status: 200; revokedDeviceIds: string[] }
+  | { ok: false; status: 404; error: string };
+
+export type CreateInviteResult =
+  | { ok: true; status: 201; invite: PublicInvite; token: string }
+  | { ok: false; status: 404; error: string }
+  | { ok: false; status: 409; error: string };
+
+export type RevokeInviteResult =
+  | { ok: true; status: 200 }
+  | { ok: false; status: 404; error: string };
+
+export type RedeemInviteResult =
+  | {
+    ok: true;
+    status: 201;
+    accountId: string;
+    accountName: string;
+    deviceId: string;
+    token: string;
+    tokenHash: string;
+  }
+  | { ok: false; status: 401; error: string; code: "invite_invalid_or_expired" }
+  | { ok: false; status: 409; error: string; code: "account_device_quota" };
+
 export type AuthStore = {
   resolveBearer(authorization: string | undefined, masterToken: string): ResolveAuthResult;
   touchLastSeen(deviceId: string, nowMs: number): void;
   getHmacSecret(): Buffer;
-  createLectorDevice(name: string, createdAtIso: string): CreateDeviceResult;
+  getSessionHmacSecret(): Buffer;
+  createLectorDevice(name: string, createdAtIso: string, accountId?: string | null): CreateDeviceResult;
   listDevices(): PublicDevice[];
   revokeDevice(id: string, revokedAtIso: string, opts?: DeviceAdminMutationOptions): RevokeDeviceResult;
   updateDevice(id: string, patch: DevicePatch, opts?: DeviceAdminMutationOptions): UpdateDeviceResult;
   activeDeviceRole(deviceId: string): DeviceRole | null;
+  activeDeviceInfo(deviceId: string): ActiveDeviceInfo | null;
+  createAccount(name: string, createdAtIso: string): PublicAccount;
+  listAccounts(): PublicAccount[];
+  revokeAccount(accountId: string, revokedAtIso: string): RevokeAccountResult;
+  createInvite(accountId: string, createdAtIso: string, expiresAtIso: string): CreateInviteResult;
+  listInvites(accountId: string): PublicInvite[] | null;
+  revokeInvite(inviteId: string, revokedAtIso: string): RevokeInviteResult;
+  redeemInvite(
+    token: string,
+    deviceName: string,
+    nowMs: number,
+    maxDevicesPerAccount: number,
+  ): RedeemInviteResult;
   close(): void;
 };
 
@@ -123,6 +195,13 @@ function enableWalWithRetry(db: DatabaseSync, timeoutMs = BUSY_TIMEOUT_MS): void
   }
 }
 
+function ensureColumn(db: DatabaseSync, table: string, column: string, ddl: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!columns.some((col) => col.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl};`);
+  }
+}
+
 export function createAuthStore(opts: {
   dbPath: string;
   clock: Clock;
@@ -135,13 +214,30 @@ export function createAuthStore(opts: {
     db.exec("PRAGMA synchronous = FULL;");
 
     db.exec(`
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
       CREATE TABLE IF NOT EXISTS devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('admin','lector')),
         token_hash TEXT NOT NULL UNIQUE,
+        account_id TEXT REFERENCES accounts(id),
         created_at TEXT NOT NULL,
         last_seen_at TEXT,
+        revoked_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS invites (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id),
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        used_device_id TEXT REFERENCES devices(id),
         revoked_at TEXT
       );
       CREATE TABLE IF NOT EXISTS meta (
@@ -150,8 +246,19 @@ export function createAuthStore(opts: {
       );
     `);
 
+    ensureColumn(db, "devices", "account_id", "account_id TEXT REFERENCES accounts(id)");
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_devices_account_id ON devices(account_id);
+      CREATE INDEX IF NOT EXISTS idx_invites_account_id ON invites(account_id);
+    `);
+
     const secretBytes = randomBytes(32).toString("base64url");
     db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(META_HMAC_KEY, secretBytes);
+    const sessionSecretBytes = randomBytes(32).toString("base64url");
+    db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)").run(
+      META_SESSION_HMAC_KEY,
+      sessionSecretBytes,
+    );
     restrictAuthDbFiles(opts.dbPath);
   } catch (error) {
     db.close();
@@ -184,12 +291,13 @@ export function createAuthStore(opts: {
   function readPublicDevice(id: string): PublicDevice | undefined {
     const row = db
       .prepare(
-        "SELECT id, name, role, created_at, last_seen_at, revoked_at FROM devices WHERE id = ? LIMIT 1",
+        "SELECT id, name, role, account_id, created_at, last_seen_at, revoked_at FROM devices WHERE id = ? LIMIT 1",
       )
       .get(id) as {
       id: string;
       name: string;
       role: DeviceRole;
+      account_id: string | null;
       created_at: string;
       last_seen_at: string | null;
       revoked_at: string | null;
@@ -199,6 +307,7 @@ export function createAuthStore(opts: {
       id: row.id,
       name: row.name,
       role: row.role,
+      accountId: row.account_id,
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
       revokedAt: row.revoked_at,
@@ -208,7 +317,7 @@ export function createAuthStore(opts: {
   function countActiveAdmins(): number {
     const row = db
       .prepare(
-        "SELECT COUNT(*) AS n FROM devices WHERE role = 'admin' AND revoked_at IS NULL",
+        "SELECT COUNT(*) AS n FROM devices d LEFT JOIN accounts a ON a.id = d.account_id WHERE d.role = 'admin' AND d.revoked_at IS NULL AND (a.id IS NULL OR a.revoked_at IS NULL)",
       )
       .get() as { n: number };
     return row.n;
@@ -233,16 +342,26 @@ export function createAuthStore(opts: {
       if (safeEqualStrings(presented, masterToken)) {
         return {
           ok: true,
-          ctx: { role: "admin", deviceId: "master", isMaster: true },
+          ctx: { role: "admin", deviceId: "master", isMaster: true, accountId: null, accountName: null },
         };
       }
       const tokenHash = hashToken(presented);
       const row = db
         .prepare(
-          "SELECT id, role, revoked_at FROM devices WHERE token_hash = ? LIMIT 1",
+          `SELECT d.id, d.role, d.account_id, d.revoked_at, a.name AS account_name, a.revoked_at AS account_revoked_at
+           FROM devices d
+           LEFT JOIN accounts a ON a.id = d.account_id
+           WHERE d.token_hash = ? LIMIT 1`,
         )
-        .get(tokenHash) as { id: string; role: DeviceRole; revoked_at: string | null } | undefined;
-      if (!row || row.revoked_at) {
+        .get(tokenHash) as {
+        id: string;
+        role: DeviceRole;
+        account_id: string | null;
+        revoked_at: string | null;
+        account_name: string | null;
+        account_revoked_at: string | null;
+      } | undefined;
+      if (!row || row.revoked_at || row.account_revoked_at) {
         return { ok: false, status: 401, error: "No autorizado." };
       }
       return {
@@ -251,6 +370,8 @@ export function createAuthStore(opts: {
           role: row.role,
           deviceId: row.id,
           isMaster: false,
+          accountId: row.account_id,
+          accountName: row.account_name,
         },
       };
     },
@@ -274,25 +395,34 @@ export function createAuthStore(opts: {
       return Buffer.from(row.value, "base64url");
     },
 
-    createLectorDevice(name, createdAtIso) {
+    getSessionHmacSecret() {
+      const row = db
+        .prepare("SELECT value FROM meta WHERE key = ? LIMIT 1")
+        .get(META_SESSION_HMAC_KEY) as { value: string } | undefined;
+      if (!row?.value) throw new Error("Secreto de sesión no inicializado.");
+      return Buffer.from(row.value, "base64url");
+    },
+
+    createLectorDevice(name, createdAtIso, accountId = null) {
       const token = randomBytes(32).toString("base64url");
       const deviceId = randomUUID();
       const tokenHash = hashToken(token);
       db.prepare(
-        "INSERT INTO devices (id, name, role, token_hash, created_at) VALUES (?, ?, 'lector', ?, ?)",
-      ).run(deviceId, name, tokenHash, createdAtIso);
-      return { deviceId, token };
+        "INSERT INTO devices (id, name, role, token_hash, account_id, created_at) VALUES (?, ?, 'lector', ?, ?, ?)",
+      ).run(deviceId, name, tokenHash, accountId ?? null, createdAtIso);
+      return { deviceId, token, tokenHash };
     },
 
     listDevices() {
       const rows = db
         .prepare(
-          "SELECT id, name, role, created_at, last_seen_at, revoked_at FROM devices ORDER BY created_at ASC",
+          "SELECT id, name, role, account_id, created_at, last_seen_at, revoked_at FROM devices ORDER BY created_at ASC",
         )
         .all() as Array<{
         id: string;
         name: string;
         role: DeviceRole;
+        account_id: string | null;
         created_at: string;
         last_seen_at: string | null;
         revoked_at: string | null;
@@ -301,6 +431,7 @@ export function createAuthStore(opts: {
         id: row.id,
         name: row.name,
         role: row.role,
+        accountId: row.account_id,
         createdAt: row.created_at,
         lastSeenAt: row.last_seen_at,
         revokedAt: row.revoked_at,
@@ -391,10 +522,288 @@ export function createAuthStore(opts: {
 
     activeDeviceRole(deviceId) {
       if (deviceId === "master") return "admin";
+      const info = store.activeDeviceInfo(deviceId);
+      return info?.role ?? null;
+    },
+
+    activeDeviceInfo(deviceId) {
+      if (deviceId === "master") return null;
       const row = db
-        .prepare("SELECT role FROM devices WHERE id = ? AND revoked_at IS NULL LIMIT 1")
-        .get(deviceId) as { role: DeviceRole } | undefined;
-      return row?.role ?? null;
+        .prepare(
+          `SELECT d.id, d.role, d.account_id, d.token_hash, d.revoked_at,
+                  a.name AS account_name, a.revoked_at AS account_revoked_at
+           FROM devices d
+           LEFT JOIN accounts a ON a.id = d.account_id
+           WHERE d.id = ? LIMIT 1`,
+        )
+        .get(deviceId) as {
+        id: string;
+        role: DeviceRole;
+        account_id: string | null;
+        token_hash: string;
+        revoked_at: string | null;
+        account_name: string | null;
+        account_revoked_at: string | null;
+      } | undefined;
+      if (!row || row.revoked_at || row.account_revoked_at) return null;
+      return {
+        deviceId: row.id,
+        role: row.role,
+        accountId: row.account_id,
+        accountName: row.account_name,
+        tokenHash: row.token_hash,
+      };
+    },
+
+    createAccount(name, createdAtIso) {
+      const id = randomUUID();
+      db.prepare("INSERT INTO accounts (id, name, created_at) VALUES (?, ?, ?)").run(id, name, createdAtIso);
+      return {
+        id,
+        name,
+        createdAt: createdAtIso,
+        revokedAt: null,
+        activeDevices: 0,
+        pendingInvites: 0,
+      };
+    },
+
+    listAccounts() {
+      const nowIso = new Date(opts.clock.now()).toISOString();
+      const rows = db
+        .prepare(
+          `SELECT a.id, a.name, a.created_at, a.revoked_at,
+                  (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) AS active_devices,
+                  (SELECT COUNT(*) FROM invites i WHERE i.account_id = a.id AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > ?) AS pending_invites
+           FROM accounts a
+           ORDER BY a.created_at ASC`,
+        )
+        .all(nowIso) as Array<{
+        id: string;
+        name: string;
+        created_at: string;
+        revoked_at: string | null;
+        active_devices: number;
+        pending_invites: number;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        createdAt: row.created_at,
+        revokedAt: row.revoked_at,
+        activeDevices: row.active_devices,
+        pendingInvites: row.pending_invites,
+      }));
+    },
+
+    revokeAccount(accountId, revokedAtIso) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const account = db
+          .prepare("SELECT id, revoked_at FROM accounts WHERE id = ? LIMIT 1")
+          .get(accountId) as { id: string; revoked_at: string | null } | undefined;
+        if (!account) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe esa cuenta." };
+        }
+        const devices = db
+          .prepare("SELECT id FROM devices WHERE account_id = ?")
+          .all(accountId) as Array<{ id: string }>;
+        const deviceIds = devices.map((d) => d.id);
+
+        db.prepare("UPDATE accounts SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
+          .run(revokedAtIso, accountId);
+        db.prepare("UPDATE invites SET revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ? AND used_at IS NULL")
+          .run(revokedAtIso, accountId);
+        db.prepare("UPDATE devices SET revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ?")
+          .run(revokedAtIso, accountId);
+
+        for (const deviceId of deviceIds) {
+          lastSeenWrites.delete(deviceId);
+        }
+        db.exec("COMMIT");
+        return { ok: true, status: 200, revokedDeviceIds: deviceIds };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido revocar la cuenta.");
+      }
+    },
+
+    createInvite(accountId, createdAtIso, expiresAtIso) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const account = db
+          .prepare("SELECT id, revoked_at FROM accounts WHERE id = ? LIMIT 1")
+          .get(accountId) as { id: string; revoked_at: string | null } | undefined;
+        if (!account) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe esa cuenta." };
+        }
+        if (account.revoked_at) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 409, error: "La cuenta está revocada." };
+        }
+        const id = randomUUID();
+        const token = randomBytes(32).toString("base64url");
+        const tokenHash = hashToken(token);
+        db.prepare(
+          "INSERT INTO invites (id, account_id, token_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+        ).run(id, accountId, tokenHash, createdAtIso, expiresAtIso);
+        db.exec("COMMIT");
+        return {
+          ok: true,
+          status: 201,
+          invite: {
+            id,
+            accountId,
+            createdAt: createdAtIso,
+            expiresAt: expiresAtIso,
+            usedAt: null,
+            usedDeviceId: null,
+            revokedAt: null,
+          },
+          token,
+        };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido crear la invitación.");
+      }
+    },
+
+    listInvites(accountId) {
+      const account = db
+        .prepare("SELECT id FROM accounts WHERE id = ? LIMIT 1")
+        .get(accountId) as { id: string } | undefined;
+      if (!account) return null;
+      const rows = db
+        .prepare(
+          "SELECT id, account_id, created_at, expires_at, used_at, used_device_id, revoked_at FROM invites WHERE account_id = ? ORDER BY created_at DESC",
+        )
+        .all(accountId) as Array<{
+        id: string;
+        account_id: string;
+        created_at: string;
+        expires_at: string;
+        used_at: string | null;
+        used_device_id: string | null;
+        revoked_at: string | null;
+      }>;
+      return rows.map((row) => ({
+        id: row.id,
+        accountId: row.account_id,
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        usedAt: row.used_at,
+        usedDeviceId: row.used_device_id,
+        revokedAt: row.revoked_at,
+      }));
+    },
+
+    revokeInvite(inviteId, revokedAtIso) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const current = db
+          .prepare("SELECT id, revoked_at FROM invites WHERE id = ? LIMIT 1")
+          .get(inviteId) as { id: string; revoked_at: string | null } | undefined;
+        if (!current) {
+          db.exec("ROLLBACK");
+          return { ok: false, status: 404, error: "No existe esa invitación." };
+        }
+        db.prepare("UPDATE invites SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?")
+          .run(revokedAtIso, inviteId);
+        db.exec("COMMIT");
+        return { ok: true, status: 200 };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido revocar la invitación.");
+      }
+    },
+
+    redeemInvite(token, deviceName, nowMs, maxDevicesPerAccount) {
+      const invalid: RedeemInviteResult = {
+        ok: false,
+        status: 401,
+        error: "La invitación no es válida, ya se ha usado o ha caducado.",
+        code: "invite_invalid_or_expired",
+      };
+      const cleanToken = token.trim();
+      if (!cleanToken) return invalid;
+
+      const inviteHash = hashToken(cleanToken);
+      const nowIso = new Date(nowMs).toISOString();
+
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const row = db
+          .prepare(
+            `SELECT i.id, i.account_id, i.expires_at, i.used_at, i.revoked_at,
+                    a.name AS account_name, a.revoked_at AS account_revoked_at
+             FROM invites i
+             JOIN accounts a ON a.id = i.account_id
+             WHERE i.token_hash = ? LIMIT 1`,
+          )
+          .get(inviteHash) as {
+          id: string;
+          account_id: string;
+          expires_at: string;
+          used_at: string | null;
+          revoked_at: string | null;
+          account_name: string;
+          account_revoked_at: string | null;
+        } | undefined;
+
+        if (!row || row.used_at || row.revoked_at || row.account_revoked_at) {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+        const expiresMs = Date.parse(row.expires_at);
+        if (!Number.isFinite(expiresMs) || expiresMs <= nowMs) {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+
+        const countRow = db
+          .prepare("SELECT COUNT(*) AS n FROM devices WHERE account_id = ? AND revoked_at IS NULL")
+          .get(row.account_id) as { n: number };
+        if (countRow.n >= maxDevicesPerAccount) {
+          db.exec("ROLLBACK");
+          return {
+            ok: false,
+            status: 409,
+            error: "Esta cuenta ya ha alcanzado el límite de dispositivos.",
+            code: "account_device_quota",
+          };
+        }
+
+        const deviceToken = randomBytes(32).toString("base64url");
+        const deviceId = randomUUID();
+        const deviceTokenHash = hashToken(deviceToken);
+        db.prepare(
+          "INSERT INTO devices (id, name, role, token_hash, account_id, created_at) VALUES (?, ?, 'lector', ?, ?, ?)",
+        ).run(deviceId, deviceName, deviceTokenHash, row.account_id, nowIso);
+
+        const updated = db
+          .prepare("UPDATE invites SET used_at = ?, used_device_id = ? WHERE id = ? AND used_at IS NULL")
+          .run(nowIso, deviceId, row.id);
+        if (Number(updated.changes) !== 1) {
+          db.exec("ROLLBACK");
+          return invalid;
+        }
+
+        db.exec("COMMIT");
+        return {
+          ok: true,
+          status: 201,
+          accountId: row.account_id,
+          accountName: row.account_name,
+          deviceId,
+          token: deviceToken,
+          tokenHash: deviceTokenHash,
+        };
+      } catch {
+        db.exec("ROLLBACK");
+        throw new Error("No se ha podido canjear la invitación.");
+      }
     },
 
     close() {
@@ -427,7 +836,7 @@ function stripDeviceName(raw: string): string {
   return withoutControls.trim().replace(/\s+/g, " ");
 }
 
-/** Nombre de dispositivo seguro para emparejamiento. */
+/** Nombre de dispositivo seguro para emparejamiento o invitación. */
 export function sanitizeDeviceName(raw: unknown): string {
   if (typeof raw !== "string") return "Dispositivo";
   const trimmed = stripDeviceName(raw);
@@ -444,7 +853,7 @@ function hasControlOrZeroWidth(raw: string): boolean {
   return false;
 }
 
-/** Nombre válido para PATCH: recortado, sin controles ni ancho cero y de 1 a 80 caracteres. */
+/** Nombre válido para dispositivos y cuentas: recortado, sin controles ni ancho cero y de 1 a 80 caracteres. */
 export function normalizeDeviceName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   if (hasControlOrZeroWidth(raw)) return null;
@@ -452,3 +861,8 @@ export function normalizeDeviceName(raw: unknown): string | null {
   if (!trimmed || trimmed.length > DEVICE_NAME_MAX) return null;
   return trimmed;
 }
+
+export function normalizeAccountName(raw: unknown): string | null {
+  return normalizeDeviceName(raw);
+}
+

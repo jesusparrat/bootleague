@@ -35,6 +35,22 @@
       <section id="gate-panel" class="gate-panel" aria-labelledby="gate-title" hidden>
         <h1 id="gate-title">Entrar a BootLeague</h1>
         <p class="gate-note">Reproductor en casa. La señal no sale de esta red.</p>
+        <section id="invite-panel" class="invite-panel" aria-labelledby="invite-panel-title" hidden>
+          <h2 id="invite-panel-title">Activar invitación</h2>
+          <p class="form-note">Enlace de un solo uso. Pulsa el botón para activar este dispositivo.</p>
+          <div id="invite-browser-notice" class="invite-browser-notice" role="status" hidden>
+            <p id="invite-browser-notice-text" class="form-note"></p>
+            <button type="button" id="invite-copy-link" class="btn-outline" hidden>Copiar enlace para Safari</button>
+          </div>
+          <form id="invite-redeem-form" class="gate">
+            <label>Nombre de este dispositivo (opcional)
+              <input id="invite-redeem-name" name="name" type="text" maxlength="80" autocomplete="off" />
+            </label>
+            <button type="submit" id="invite-redeem-submit" class="btn-solid">Activar mi acceso</button>
+            <button type="button" id="invite-cancel" class="btn-outline">Volver al acceso normal</button>
+            <p id="invite-redeem-error" class="form-note" role="alert"></p>
+          </form>
+        </section>
         <form id="pair-redeem-form" class="gate">
           <label>Código de 6 dígitos
             <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="16" autocomplete="one-time-code" required />
@@ -391,6 +407,7 @@
           </div>
         </section>
 
+        <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
         <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
       </div>
     </dialog>
