@@ -207,7 +207,13 @@ export function initAgenda(
     const competitions = state.agendaSportGroup
       ? extractCompetitionOptions(dayScopedEvents, state.agendaSportGroup)
       : [];
-    const showCompBar = Boolean(state.agendaSportGroup) && (competitions.length >= 2 || Boolean(state.agendaCompetition));
+    const showCompBar = Boolean(state.agendaSportGroup) && competitions.length >= 2;
+    const activeCompValid = showCompBar && competitions.some((c) => c.key === state.agendaCompetition);
+    if (state.agendaCompetition && !activeCompValid) {
+      state.agendaCompetition = "";
+      actions.onFilterChange?.("replace");
+    }
+
     dom.agendaCompetitionChips.hidden = !showCompBar;
     dom.agendaCompetitionChips.replaceChildren();
     if (showCompBar) {
@@ -225,9 +231,7 @@ export function initAgenda(
       });
       dom.agendaCompetitionChips.append(allBtn);
 
-      let activeIncluded = state.agendaCompetition === "";
       for (const comp of competitions) {
-        if (comp.key === state.agendaCompetition) activeIncluded = true;
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "agenda-chip agenda-comp-chip";
@@ -240,21 +244,6 @@ export function initAgenda(
           render();
         });
         dom.agendaCompetitionChips.append(btn);
-      }
-
-      if (!activeIncluded && state.agendaCompetition) {
-        const orphanBtn = document.createElement("button");
-        orphanBtn.type = "button";
-        orphanBtn.className = "agenda-chip agenda-comp-chip";
-        orphanBtn.dataset.competition = state.agendaCompetition;
-        orphanBtn.setAttribute("aria-pressed", "true");
-        orphanBtn.textContent = state.agendaCompetition;
-        orphanBtn.addEventListener("click", () => {
-          state.agendaCompetition = "";
-          actions.onFilterChange?.("push");
-          render();
-        });
-        dom.agendaCompetitionChips.append(orphanBtn);
       }
     }
 

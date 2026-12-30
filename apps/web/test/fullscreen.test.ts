@@ -240,7 +240,39 @@ describe("adaptador de fullscreen PC + iOS", () => {
       adapter.destroy();
     }
 
-    // Caso B: el usuario pausa deliberadamente dentro de fullscreen y sale tras > 1 s -> NO fuerza play().
+    // Caso B1: exactamente 1000 ms (límite inferior de pausa deliberada) -> NO fuerza play().
+    {
+      let clockMs = 10_000;
+      const doc = makeFakeDoc();
+      const notices: string[] = [];
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        now: () => clockMs,
+        postExitResumeDelayMs: 0,
+        onResumeBlocked: (msg) => notices.push(msg),
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.paused = true;
+      video.emit("pause");
+      clockMs += 1_000;
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+
+      assert.equal(adapter.isActive(), false);
+      assert.equal(video.playCalls, 0, "una pausa de exactamente 1000 ms debe respetarse sin llamar a play()");
+      assert.equal(notices.length, 1);
+      assert.match(notices[0] ?? "", /pausado/i);
+      adapter.destroy();
+    }
+
+    // Caso B2: el usuario pausa deliberadamente dentro de fullscreen y sale tras > 1 s -> NO fuerza play().
     {
       let clockMs = 10_000;
       const doc = makeFakeDoc();

@@ -383,7 +383,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
       pausedInFullscreen
       && !explicitManualPause
       && elapsedSincePause >= 0
-      && elapsedSincePause <= exitPauseGraceMs;
+      && elapsedSincePause < exitPauseGraceMs;
     const hadDeliberatePauseInFullscreen =
       explicitManualPause || (pausedInFullscreen && !isTransientSafariExitPause);
     const shouldResume = wasPlayingBeforeFullscreen && !hadDeliberatePauseInFullscreen && !video.ended;
