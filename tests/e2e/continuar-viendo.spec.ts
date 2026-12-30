@@ -81,7 +81,7 @@ test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión",
 
   await page.reload();
   await expect(page.locator("#app")).toBeVisible();
-  await expect(page.locator("#stage-overlay")).toBeVisible();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "idle");
 
   const continueBtn = page.locator("#continue-watching");
   await expect(continueBtn).toBeVisible();
@@ -130,6 +130,6 @@ test("continuar viendo pasa axe y foco por teclado", async ({ page }) => {
   }
   await expect(continueBtn).toBeFocused();
 
-  const a11y = await new AxeBuilder({ page }).include("#stage").analyze();
+  const a11y = await new AxeBuilder({ page }).include("main").analyze();
   expect(a11y.violations).toEqual([]);
 });

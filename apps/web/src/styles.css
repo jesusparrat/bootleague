@@ -998,6 +998,17 @@ textarea {
   overflow-wrap: anywhere;
 }
 
+.btn-continue-bar {
+  margin: 0 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-continue-bar[hidden] {
+  display: none;
+}
+
 .stage-bar {
   display: flex;
   justify-content: space-between;
@@ -1185,6 +1196,7 @@ textarea {
 .desk {
   grid-area: desk;
   min-width: 0;
+  max-width: 100%;
   border-left: 1px solid var(--line);
   padding-left: 20px;
 }
@@ -1444,10 +1456,17 @@ textarea {
   padding-top: 4px;
 }
 
+#panel-channels,
+#panel-agenda,
+#panel-admin {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .player-shell[data-player-layout="idle"] .channels li {
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background: var(--surface-tint);
+  background: var(--glass-base);
 }
 
 .channels-more-wrap {
@@ -1581,7 +1600,7 @@ textarea {
 .channel-dial {
   font-size: 12px;
   font-weight: 650;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .channel-text {
@@ -2386,6 +2405,8 @@ label.check {
 .agenda-form {
   display: grid;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .agenda-chips-bar {
@@ -2393,6 +2414,8 @@ label.check {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .agenda-day-chips,
@@ -2402,6 +2425,7 @@ label.check {
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .agenda-competition-chips[hidden] {
@@ -2497,6 +2521,8 @@ label.check {
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
+  min-width: 0;
+  max-width: 100%;
   max-height: 54vh;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -2522,7 +2548,7 @@ label.check {
 .player-shell[data-player-layout="idle"] .agenda-item {
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
-  background: var(--surface-tint);
+  background: var(--glass-base);
   padding: 12px 14px;
 }
 
@@ -2560,6 +2586,8 @@ label.check {
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
   align-content: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .agenda-item-main {
@@ -2619,6 +2647,8 @@ label.check {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .agenda-drawer summary {
@@ -2873,12 +2903,19 @@ label.check {
     grid-template-columns: 1fr;
   }
 
+  .agenda-chips-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
   .agenda-day-chips,
   .agenda-sport-chips,
   .agenda-competition-chips {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
+    width: 100%;
     max-width: 100%;
     padding-bottom: 2px;
   }

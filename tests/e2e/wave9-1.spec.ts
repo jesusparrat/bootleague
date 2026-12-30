@@ -102,12 +102,12 @@ test.describe("Ola 9.1 regresiones PWA", () => {
     await addChannel(page, "Canal Estable", "Fútbol", ACE_TWO, "HD");
     await addChannel(page, "Canal Tenis", "Tenis", ACE_TWO, "HD");
 
-    // 1. Foco por teclado en chips de grupo se preserva al activarlos.
-    const tenisChip = page.locator("#groups button", { hasText: "Tenis" });
+    // 1. Foco por teclado en chips de categoría se preserva al activarlos.
+    const tenisChip = page.locator("#groups button", { hasText: "Otros deportes" });
     await tenisChip.focus();
     await expect(tenisChip).toBeFocused();
     await page.keyboard.press("Enter");
-    const tenisChipAfter = page.locator("#groups button", { hasText: "Tenis" });
+    const tenisChipAfter = page.locator("#groups button", { hasText: "Otros deportes" });
     await expect(tenisChipAfter).toHaveAttribute("aria-pressed", "true");
     await expect(tenisChipAfter).toBeFocused();
 

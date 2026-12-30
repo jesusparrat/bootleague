@@ -84,7 +84,7 @@
                 <p class="kicker" id="stage-kicker">En espera</p>
                 <p class="stage-peers" id="stage-peers" hidden></p>
               </div>
-              <h1 id="stage-title">Elige un canal</h1>
+              <h2 id="stage-title">Elige un canal</h2>
             </div>
             <p class="clock" id="clock"></p>
           </div>
@@ -131,7 +131,6 @@
               <span id="overlay-rebuffer-pill" class="overlay-rebuffer-pill" aria-hidden="true" hidden>Esperando buffer...</span>
               <span id="overlay-rebuffer-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
               <div class="overlay-actions">
-                <button type="button" id="continue-watching" class="btn-overlay btn-continue" hidden>Continuar viendo</button>
                 <button type="button" id="overlay-play" class="btn-overlay" hidden>Reproducir ahora</button>
                 <button type="button" id="overlay-settings" class="btn-overlay" hidden>Añadir o importar canales</button>
                 <button type="button" id="overlay-retry" class="btn-overlay" hidden>Reintentar</button>
@@ -164,9 +163,10 @@
 
         <section class="desk" aria-labelledby="desk-title">
           <div class="desk-top">
-            <h2 id="desk-title">Canales</h2>
+            <h1 id="desk-title">Canales</h1>
             <p id="channel-count" class="channel-count"></p>
           </div>
+          <button type="button" id="continue-watching" class="btn-solid btn-continue btn-continue-bar" hidden>Continuar viendo</button>
 
           <div id="desk-tabs" class="desk-tabs" role="tablist" aria-label="Vistas de la guía" hidden>
             <button
