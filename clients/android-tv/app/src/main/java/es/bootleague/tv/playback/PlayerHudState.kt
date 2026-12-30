@@ -25,6 +25,7 @@ data class PlayerHudFocusKey(
     val canMinimize: Boolean,
     val hasTerminalError: Boolean,
     val showRetryNextAction: Boolean,
+    val showNextSourceAction: Boolean = false,
 )
 
 /**
@@ -95,6 +96,7 @@ object PlayerHudStateMachine {
             canMinimize = minimizable,
             hasTerminalError = state.hasTerminalError,
             showRetryNextAction = !minimizable && state.hasTerminalError && hasAlternativeSource,
+            showNextSourceAction = !state.hudVisible && state.showNextSourceAction && hasAlternativeSource,
         )
     }
 

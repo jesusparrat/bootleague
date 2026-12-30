@@ -1,6 +1,9 @@
 package es.bootleague.tv.domain
 
+import es.bootleague.tv.gateway.GatewayUrl
 import kotlinx.serialization.Serializable
+import java.net.URI
+import java.util.Locale
 
 @Serializable
 data class Catalog(
@@ -20,6 +23,7 @@ data class Channel(
     val sports: List<String> = emptyList(),
     val logoUrl: String? = null,
     val order: Long? = null,
+    val section: String? = null,
 )
 
 @Serializable
@@ -35,15 +39,43 @@ data class Source(
     val channelId: String,
     val acestreamId: String? = null,
     val kind: String? = null,
+    val hlsUrl: String? = null,
     val url: String? = null,
     val quality: String? = null,
     val label: String? = null,
     val priority: Int = 0,
     val health: SourceHealth = SourceHealth(),
 ) {
-    fun isDirectHls(): Boolean = kind == "hls" && !url.isNullOrBlank()
+    fun directHlsUrl(): String? {
+        if (kind != "hls") return null
+        val candidate = hlsUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: url?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return sanitizeDirectHlsUrl(candidate)
+    }
+
+    fun isDirectHls(): Boolean = directHlsUrl() != null
 
     fun isPlayable(): Boolean = isDirectHls() || !acestreamId.isNullOrBlank()
+
+    companion object {
+        internal fun sanitizeDirectHlsUrl(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.any { it.code < 0x20 || it.code == 0x7F || it.isISOControl() }) {
+                return null
+            }
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
+            if (scheme != "https" && scheme != "http") return null
+            if (uri.rawUserInfo != null) return null
+            val host = uri.host?.trim()?.lowercase(Locale.ROOT)
+            if (host.isNullOrBlank()) return null
+            if (uri.port != -1 && uri.port !in 1..65535) return null
+            if (scheme == "http" && !GatewayUrl.isCleartextAllowedHost(host)) return null
+            return trimmed
+        }
+    }
 }
 
 @Serializable

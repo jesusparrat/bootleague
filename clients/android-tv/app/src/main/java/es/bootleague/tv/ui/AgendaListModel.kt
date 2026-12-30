@@ -2,6 +2,8 @@ package es.bootleague.tv.ui
 
 import es.bootleague.tv.HomeFocusTarget
 import es.bootleague.tv.domain.AgendaEvent
+import es.bootleague.tv.domain.AgendaSportGroup
+import es.bootleague.tv.domain.AgendaView
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.ServiceDayGroup
 import es.bootleague.tv.domain.ServiceDayItem
@@ -146,34 +148,42 @@ object AgendaListModel {
     fun hasAlternativeChannels(matches: List<Channel>): Boolean = matches.size > 1
 
     fun formatSportCompetition(event: AgendaEvent): String {
-        val sport = sportLabel(event.sport)
+        val sportGroupLabel = AgendaView.classifyAgendaSportGroup(event).label
         val competition = event.competition.trim()
         return when {
-            competition.isEmpty() -> sport
-            competition.equals(sport, ignoreCase = true) -> sport
-            else -> "$sport · $competition"
+            competition.isEmpty() -> sportGroupLabel
+            competition.equals(sportGroupLabel, ignoreCase = true) -> sportGroupLabel
+            else -> "$sportGroupLabel · $competition"
         }
     }
 
+    /**
+     * Formatea la línea secundaria de canales de un evento.
+     * No duplica "Emisoras:" cuando ya existen canales coincidentes reproducibles.
+     */
     fun formatSecondaryMeta(
         event: AgendaEvent,
         matches: List<Channel>,
         emptyChannelLabel: String = "Sin canal asignado",
     ): String {
-        val channelsPart = if (matches.isEmpty()) {
-            emptyChannelLabel
-        } else {
-            matches.joinToString(" · ") { it.name }
+        if (matches.isNotEmpty()) {
+            return matches.joinToString(" · ") { it.name }
         }
         val broadcasters = event.broadcasters
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
         return if (broadcasters.isEmpty()) {
-            channelsPart
+            emptyChannelLabel
         } else {
-            "$channelsPart · Emisoras: ${broadcasters.joinToString(", ")}"
+            "$emptyChannelLabel · Emisoras: ${broadcasters.joinToString(", ")}"
         }
+    }
+
+    fun resolveSportGroup(events: List<AgendaEvent>, currentGroup: AgendaSportGroup): AgendaSportGroup {
+        if (currentGroup == AgendaSportGroup.All) return AgendaSportGroup.All
+        val hasMatch = events.any { AgendaView.classifyAgendaSportGroup(it) == currentGroup }
+        return if (hasMatch) currentGroup else AgendaSportGroup.All
     }
 
     fun slotFor(item: ServiceDayItem): AgendaTimeSlot? {

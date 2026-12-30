@@ -706,7 +706,13 @@ class PlaybackControllerTest {
         )
 
         val ch = testChannel("tdt")
-        val src = hlsSource("s-hls", "tdt", "https://stream.ejemplo.test/live.m3u8")
+        val src = Source(
+            id = "s-hls",
+            channelId = "tdt",
+            acestreamId = "",
+            kind = "hls",
+            hlsUrl = "https://stream.ejemplo.test/live.m3u8",
+        )
 
         controller.playChannel(gateway, ch, listOf(src))
         runCurrent()
@@ -715,6 +721,20 @@ class PlaybackControllerTest {
         assertEquals(1, engine.preparedCalls.size)
         assertEquals("https://stream.ejemplo.test/live.m3u8", engine.preparedCalls.single().uri)
         assertNull(engine.preparedCalls.single().authorizationHeader)
+
+        // Una fuente HLS con URL HTTP no loopback entra en error limpio sin preparar el motor
+        val unsafeSrc = Source(
+            id = "s-hls-unsafe",
+            channelId = "tdt",
+            acestreamId = "",
+            kind = "hls",
+            hlsUrl = "http://inseguro.ejemplo.test/live.m3u8",
+        )
+        controller.playChannel(gateway, ch, listOf(unsafeSrc), manualSourceId = "s-hls-unsafe", manual = true)
+        runCurrent()
+        assertEquals(1, engine.preparedCalls.size)
+        assertEquals(PlaybackPhase.Error, controller.uiState.value.phase)
+        assertTrue(controller.uiState.value.hasTerminalError)
 
         controller.stop()
         runCurrent()

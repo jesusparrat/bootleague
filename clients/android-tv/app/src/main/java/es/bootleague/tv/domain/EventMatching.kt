@@ -8,6 +8,10 @@ import java.util.Locale
  */
 object EventMatching {
     private val COMBINING_MARKS_REGEX = Regex("\\p{M}+")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val QUALITY_SUFFIX_REGEX = Regex(
+        "\\b(4k|uhd|fhd|hd|sd|1080p|1080|720p|720|480p|480|360p)\\b",
+    )
 
     class PreparedChannels internal constructor(
         private val entries: List<PreparedChannel>,
@@ -55,7 +59,7 @@ object EventMatching {
                 listOfNotNull(
                     channel.broadcaster,
                     channel.name,
-                    sortKey.replace(" ", ""),
+                    channelKey(channel.name),
                 ) + channel.aliases,
             )
             PreparedChannel(
@@ -85,17 +89,10 @@ object EventMatching {
 
     private fun scoreBroadcaster(entry: PreparedChannel, broadcasters: List<String>): Int {
         if (broadcasters.isEmpty() || entry.candidates.isEmpty()) return 0
-        var best = 0
         for (target in broadcasters) {
             if (entry.candidateSet.contains(target)) return 4
-            if (target.length < 2) continue
-            for (candidate in entry.candidates) {
-                if (candidate.length >= 2 && (candidate.contains(target) || target.contains(candidate))) {
-                    if (best < 2) best = 2
-                }
-            }
         }
-        return best
+        return 0
     }
 
     private fun uniqueNormalized(values: List<String>): List<String> {
@@ -110,9 +107,16 @@ object EventMatching {
     }
 
     fun normalize(value: String): String {
-        val lowered = value.trim().lowercase(Locale.ROOT)
-        if (lowered.isEmpty()) return ""
-        val decomposed = Normalizer.normalize(lowered, Normalizer.Form.NFD)
-        return COMBINING_MARKS_REGEX.replace(decomposed, "")
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return ""
+        val decomposed = Normalizer.normalize(trimmed, Normalizer.Form.NFD)
+        val stripped = COMBINING_MARKS_REGEX.replace(decomposed, "").lowercase(Locale.ROOT)
+        return WHITESPACE_REGEX.replace(stripped, " ").trim()
+    }
+
+    /** Nombre sin sufijo de calidad, paridad 1:1 con channelKey en packages/domain/src/text.ts. */
+    fun channelKey(name: String): String {
+        val cleaned = QUALITY_SUFFIX_REGEX.replace(normalize(name), " ")
+        return WHITESPACE_REGEX.replace(cleaned, " ").trim()
     }
 }

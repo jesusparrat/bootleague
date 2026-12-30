@@ -91,6 +91,8 @@ import kotlinx.coroutines.delay
 fun PlayerScreen(
     state: PlaybackUiState,
     client: GatewayClient? = null,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onSelectSource: (Source) -> Unit,
     onTryNextSource: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -212,9 +214,9 @@ fun PlayerScreen(
         hasAlternativeSource = hasAlternativeSource,
     )
 
-    // Gestión explícita del foco entre vídeo, HUD y selector de fuentes.
-    // Re-enfoca también al llegar el primer fotograma (canMinimize false -> true)
-    // o al entrar en error terminal, cuando se reemplaza la fila de botones del HUD.
+    // Gestión explícita del foco entre vídeo, HUD, selector de fuentes y píldora de rebuffering.
+    // Re-enfoca también al llegar el primer fotograma, al entrar en error terminal o cuando
+    // aparece/desaparece la píldora de rebuffering con el HUD oculto (devolviendo foco a rootFocus).
     LaunchedEffect(hudFocusKey) {
         withFrameNanos { }
         when {
@@ -230,17 +232,6 @@ fun PlayerScreen(
             else -> {
                 runCatching { rootFocus.requestFocus() }
             }
-        }
-    }
-
-    LaunchedEffect(
-        hudState.showNextSourceAction,
-        hudState.hudVisible,
-        hasAlternativeSource,
-    ) {
-        if (!hudState.hudVisible && hudState.showNextSourceAction && hasAlternativeSource) {
-            withFrameNanos { }
-            runCatching { rebufferNextSourceFocus.requestFocus() }
         }
     }
 
@@ -732,6 +723,17 @@ fun PlayerScreen(
                                         )
                                     }
                                     TvButton(
+                                        text = if (isFavorite) "★ Favorito" else "☆ Favorito",
+                                        variant = TvButtonVariant.Secondary,
+                                        selected = isFavorite,
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = {
+                                            onToggleFavorite()
+                                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                                        },
+                                    )
+                                    TvButton(
                                         text = "Minimizar",
                                         variant = TvButtonVariant.Secondary,
                                         contentPadding = hudActionPadding,
@@ -778,6 +780,17 @@ fun PlayerScreen(
                                             },
                                         )
                                     }
+                                    TvButton(
+                                        text = if (isFavorite) "★ Favorito" else "☆ Favorito",
+                                        variant = TvButtonVariant.Secondary,
+                                        selected = isFavorite,
+                                        contentPadding = hudActionPadding,
+                                        focusScale = TvFullWidthFocusScale,
+                                        onClick = {
+                                            onToggleFavorite()
+                                            hudState = PlayerHudStateMachine.onDpadInteraction(hudState)
+                                        },
+                                    )
                                     TvButton(
                                         text = if (hudState.hasTerminalError) "Detener" else "Cancelar",
                                         variant = TvButtonVariant.Secondary,

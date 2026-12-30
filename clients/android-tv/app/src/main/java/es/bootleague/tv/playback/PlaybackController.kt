@@ -352,8 +352,8 @@ class PlaybackController(
             generation = myGeneration,
         )
 
-        if (source.isDirectHls()) {
-            val directUrl = source.url!!.trim()
+        val directUrl = source.directHlsUrl()
+        if (directUrl != null) {
             engine.prepareHls(
                 uri = directUrl,
                 generation = myGeneration,
@@ -366,7 +366,13 @@ class PlaybackController(
         if (aceId.isEmpty()) {
             handleOpenFailure(
                 expectedGeneration = myGeneration,
-                error = GatewayException("Esta fuente no tiene una señal compatible."),
+                error = GatewayException(
+                    if (source.kind == "hls") {
+                        "Esta fuente HLS no tiene una dirección segura compatible."
+                    } else {
+                        "Esta fuente no tiene una señal compatible."
+                    },
+                ),
             )
             return
         }

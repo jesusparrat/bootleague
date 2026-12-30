@@ -5,10 +5,16 @@ import android.os.SystemClock
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import es.bootleague.tv.domain.AgendaDayFilter
 import es.bootleague.tv.domain.AgendaEvent
+import es.bootleague.tv.domain.AgendaSportGroup
+import es.bootleague.tv.domain.AgendaView
+import es.bootleague.tv.domain.AgendaViewResult
 import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.Channel
-import es.bootleague.tv.domain.ChannelOrdering
+import es.bootleague.tv.domain.ChannelCategoryFilter
+import es.bootleague.tv.domain.ChannelListViewResult
+import es.bootleague.tv.domain.ChannelTaxonomy
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.domain.EventMatching
 import es.bootleague.tv.domain.ServiceDayGroup
@@ -25,7 +31,6 @@ import es.bootleague.tv.gateway.ServerOrigin
 import es.bootleague.tv.prefs.ConnectionPreferences
 import es.bootleague.tv.prefs.FavoriteChannelsPreferences
 import es.bootleague.tv.prefs.UiPreferences
-import es.bootleague.tv.ui.AgendaListModel
 import es.bootleague.tv.ui.components.ChannelLogoCache
 import es.bootleague.tv.ui.theme.BootLeaguePalette
 import kotlinx.coroutines.CoroutineDispatcher
@@ -38,8 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import java.text.Collator
-import java.util.Locale
+import java.time.Instant
 
 enum class AppScreen {
     Settings,
@@ -76,9 +80,12 @@ data class HomeUi(
     val catalog: Catalog? = null,
     val events: List<AgendaEvent> = emptyList(),
     val selectedTab: HomeTab = HomeTab.Channels,
-    val selectedGroup: String = "Todos",
-    val selectedAgendaSport: String = AgendaListModel.ALL_SPORTS,
-    val showFinishedEvents: Boolean = false,
+    val selectedChannelCategory: ChannelCategoryFilter = ChannelCategoryFilter.All,
+    val selectedChannelSubcategory: String = "",
+    val expandedSecondaryChannels: Boolean = false,
+    val selectedAgendaDay: AgendaDayFilter = AgendaDayFilter.Today,
+    val selectedAgendaSportGroup: AgendaSportGroup = AgendaSportGroup.All,
+    val selectedAgendaCompetition: String = "",
     val favoriteChannelIds: Set<String> = emptySet(),
     val editingFavorites: Boolean = false,
     val loading: Boolean = false,
@@ -107,6 +114,37 @@ object HomeFocusResolver {
             }
         }
         return channels.first().channel.id
+    }
+
+    fun resolveChannelIdFromIds(
+        channelIds: List<String>,
+        target: HomeFocusTarget?,
+    ): String? {
+        if (channelIds.isEmpty()) return null
+        if (target is HomeFocusTarget.ChannelCard && channelIds.contains(target.channelId)) {
+            return target.channelId
+        }
+        return channelIds.first()
+    }
+
+    /**
+     * Decide si Canales debe solicitar foco en el grid.
+     * - Al volver del reproductor ([HomeFocusTarget.ChannelCard]), restaura una sola vez
+     *   por cada objetivo distinto.
+     * - Al entrar inicialmente (o cuando el catálogo pasa de vacío a disponible), enfoca
+     *   la primera tarjeta una sola vez.
+     * - Nunca roba el foco cuando el usuario pulsa chips de categoría, subcategoría o
+     *   el botón de expandir canales secundarios.
+     */
+    fun shouldRestoreChannelFocus(
+        lastFocusTarget: HomeFocusTarget?,
+        restoredTarget: HomeFocusTarget?,
+        didInitialFocus: Boolean,
+    ): Boolean {
+        return when (lastFocusTarget) {
+            is HomeFocusTarget.ChannelCard -> restoredTarget != lastFocusTarget
+            else -> !didInitialFocus
+        }
     }
 
     fun resolveAgendaActionKey(
@@ -794,22 +832,108 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun selectGroup(group: String) {
-        _home.value = _home.value.copy(selectedGroup = group)
+    fun selectChannelCategory(category: ChannelCategoryFilter) {
+        _home.value = _home.value.copy(
+            selectedChannelCategory = category,
+            selectedChannelSubcategory = "",
+            expandedSecondaryChannels = false,
+        )
     }
 
-    fun selectAgendaSport(sport: String) {
-        val normalized = sport.trim().lowercase().ifEmpty { AgendaListModel.ALL_SPORTS }
-        _home.value = _home.value.copy(selectedAgendaSport = normalized)
+    fun toggleChannelSubcategory(subcategoryKey: String) {
+        val clean = subcategoryKey.trim()
+        val next = if (_home.value.selectedChannelSubcategory == clean) "" else clean
+        _home.value = _home.value.copy(
+            selectedChannelSubcategory = next,
+            expandedSecondaryChannels = false,
+        )
     }
 
-    fun toggleShowFinishedEvents() {
-        _home.value = _home.value.copy(showFinishedEvents = !_home.value.showFinishedEvents)
+    fun clearChannelSubcategory() {
+        if (_home.value.selectedChannelSubcategory.isNotEmpty()) {
+            _home.value = _home.value.copy(
+                selectedChannelSubcategory = "",
+                expandedSecondaryChannels = false,
+            )
+        }
+    }
+
+    fun toggleExpandedSecondaryChannels() {
+        _home.value = _home.value.copy(
+            expandedSecondaryChannels = !_home.value.expandedSecondaryChannels,
+        )
+    }
+
+    fun setExpandedSecondaryChannels(expanded: Boolean) {
+        if (_home.value.expandedSecondaryChannels != expanded) {
+            _home.value = _home.value.copy(expandedSecondaryChannels = expanded)
+        }
+    }
+
+    fun selectAgendaDay(day: AgendaDayFilter, now: Instant = Instant.now()) {
+        val current = _home.value
+        val nextView = AgendaView.buildAgendaView(
+            events = current.events,
+            day = day,
+            sportGroup = current.selectedAgendaSportGroup,
+            competition = "",
+            now = now,
+            showFinished = false,
+        )
+        _home.value = current.copy(
+            selectedAgendaDay = day,
+            selectedAgendaSportGroup = nextView.effectiveSportGroup,
+            selectedAgendaCompetition = "",
+        )
+    }
+
+    fun selectAgendaSportGroup(group: AgendaSportGroup) {
+        _home.value = _home.value.copy(
+            selectedAgendaSportGroup = group,
+            selectedAgendaCompetition = "",
+        )
+    }
+
+    fun toggleAgendaCompetition(competitionKey: String) {
+        val clean = competitionKey.trim()
+        val next = if (_home.value.selectedAgendaCompetition == clean) "" else clean
+        _home.value = _home.value.copy(selectedAgendaCompetition = next)
+    }
+
+    fun clearAgendaCompetition() {
+        if (_home.value.selectedAgendaCompetition.isNotEmpty()) {
+            _home.value = _home.value.copy(selectedAgendaCompetition = "")
+        }
     }
 
     fun toggleFavoriteChannel(channelId: String) {
         val updated = favoritePrefs.toggleFavorite(channelId)
-        _home.value = _home.value.copy(favoriteChannelIds = updated)
+        val current = _home.value
+        val catalog = current.catalog
+        val hasPlayableFav = if (catalog != null) {
+            catalog.channels.any { ch ->
+                updated.contains(ch.id) &&
+                    SourceOrdering.sourcesForChannel(catalog.sources, ch.id).isNotEmpty()
+            }
+        } else {
+            updated.isNotEmpty()
+        }
+        val nextCategory = if (
+            current.selectedChannelCategory == ChannelCategoryFilter.Favorites && !hasPlayableFav
+        ) {
+            ChannelCategoryFilter.All
+        } else {
+            current.selectedChannelCategory
+        }
+        _home.value = current.copy(
+            favoriteChannelIds = updated,
+            selectedChannelCategory = nextCategory,
+            selectedChannelSubcategory = if (nextCategory != current.selectedChannelCategory) {
+                ""
+            } else {
+                current.selectedChannelSubcategory
+            },
+        )
     }
 
     fun toggleEditingFavorites() {
@@ -853,27 +977,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (connectionGeneration != connGen || homeReloadGeneration != reloadGen) return@launch
             _home.value = result.fold(
                 onSuccess = { (catalog, events) ->
-                    val availableGroups = playableGroupsFor(catalog)
-                    val currentGroup = _home.value.selectedGroup
-                    val validGroup = if (currentGroup == "Todos" || availableGroups.contains(currentGroup)) {
-                        currentGroup
-                    } else {
-                        "Todos"
-                    }
-                    val validSport = AgendaListModel.resolveSelectedSport(
+                    val current = _home.value
+                    val channelView = ChannelTaxonomy.buildChannelListView(
+                        channels = catalog.channels,
+                        sourcesForChannel = { id -> SourceOrdering.sourcesForChannel(catalog.sources, id) },
+                        favoriteChannelIds = current.favoriteChannelIds,
+                        category = current.selectedChannelCategory,
+                        subcategory = current.selectedChannelSubcategory,
+                        expandedSecondary = current.expandedSecondaryChannels,
+                    )
+                    val agendaView = AgendaView.buildAgendaView(
                         events = events,
-                        currentSport = _home.value.selectedAgendaSport,
+                        day = current.selectedAgendaDay,
+                        sportGroup = current.selectedAgendaSportGroup,
+                        competition = current.selectedAgendaCompetition,
+                        showFinished = false,
                     )
                     HomeUi(
                         loading = false,
                         catalog = catalog,
                         events = events,
-                        selectedTab = _home.value.selectedTab,
-                        selectedGroup = validGroup,
-                        selectedAgendaSport = validSport,
-                        showFinishedEvents = _home.value.showFinishedEvents,
-                        favoriteChannelIds = _home.value.favoriteChannelIds,
-                        editingFavorites = _home.value.editingFavorites,
+                        selectedTab = current.selectedTab,
+                        selectedChannelCategory = channelView.effectiveCategory,
+                        selectedChannelSubcategory = channelView.effectiveSubcategory,
+                        expandedSecondaryChannels = current.expandedSecondaryChannels,
+                        selectedAgendaDay = current.selectedAgendaDay,
+                        selectedAgendaSportGroup = agendaView.effectiveSportGroup,
+                        selectedAgendaCompetition = agendaView.effectiveCompetition,
+                        favoriteChannelIds = current.favoriteChannelIds,
+                        editingFavorites = current.editingFavorites,
                     )
                 },
                 onFailure = { error ->
@@ -927,74 +1059,66 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun catalogSourceCount(): Int = _home.value.catalog?.sources?.size ?: 0
 
-    fun channelsForHome(): List<ChannelRow> {
-        val catalog = _home.value.catalog ?: return emptyList()
-        val group = _home.value.selectedGroup
-        val orderedChannels = ChannelOrdering.sortChannelsForDisplay(
-            catalog.channels,
-            _home.value.favoriteChannelIds,
+    fun channelListView(activeChannelId: String? = null): ChannelListViewResult {
+        val current = _home.value
+        val catalog = current.catalog
+        return ChannelTaxonomy.buildChannelListView(
+            channels = catalog?.channels.orEmpty(),
+            sourcesForChannel = { id ->
+                if (catalog == null) emptyList() else SourceOrdering.sourcesForChannel(catalog.sources, id)
+            },
+            favoriteChannelIds = current.favoriteChannelIds,
+            category = current.selectedChannelCategory,
+            subcategory = current.selectedChannelSubcategory,
+            activeChannelId = activeChannelId,
+            expandedSecondary = current.expandedSecondaryChannels,
         )
-        return orderedChannels.mapNotNull { channel ->
-            val sources = SourceOrdering.sourcesForChannel(catalog.sources, channel.id)
-            val primary = sources.firstOrNull() ?: return@mapNotNull null
-            if (group != "Todos" && channel.group.trim() != group) return@mapNotNull null
-            ChannelRow(channel, primary, sources)
+    }
+
+    fun channelsForHome(activeChannelId: String? = null): List<ChannelRow> {
+        return channelListView(activeChannelId).visibleRows.map { row ->
+            ChannelRow(row.channel, row.primary, row.sources)
         }
     }
 
-    fun groups(): List<String> {
-        val catalog = _home.value.catalog ?: return listOf("Todos")
-        return playableGroupsFor(catalog)
+    fun agendaViewForHome(now: Instant = Instant.now()): AgendaViewResult {
+        val current = _home.value
+        return AgendaView.buildAgendaView(
+            events = current.events,
+            day = current.selectedAgendaDay,
+            sportGroup = current.selectedAgendaSportGroup,
+            competition = current.selectedAgendaCompetition,
+            now = now,
+            showFinished = false,
+        )
     }
 
-    fun groupCounts(): Map<String, Int> {
-        val catalog = _home.value.catalog ?: return mapOf("Todos" to 0)
-        val playable = catalog.channels.filter { channel ->
-            SourceOrdering.sourcesForChannel(catalog.sources, channel.id).isNotEmpty()
-        }
-        val counts = linkedMapOf("Todos" to playable.size)
-        playable.map { it.group.trim() }
-            .filter { it.isNotEmpty() }
-            .groupingBy { it }
-            .eachCount()
-            .forEach { (group, count) ->
-                counts[group] = count
-            }
-        return counts
-    }
+    private data class CachedMatchState(
+        val catalog: Catalog,
+        val prepared: EventMatching.PreparedChannels,
+        val playableChannelIds: Set<String>,
+    )
 
-    private fun playableGroupsFor(catalog: Catalog): List<String> {
-        val collator = spanishCollator()
-        val distinct = catalog.channels
-            .filter { channel ->
-                SourceOrdering.sourcesForChannel(catalog.sources, channel.id).isNotEmpty()
-            }
-            .map { it.group.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .sortedWith { a, b -> collator.compare(a, b) }
-        return listOf("Todos") + distinct
-    }
-
-    private fun spanishCollator(): Collator {
-        return Collator.getInstance(Locale("es", "ES")).apply {
-            strength = Collator.PRIMARY
-        }
-    }
-
-    private var cachedChannelIndex: Pair<List<Channel>, EventMatching.PreparedChannels>? = null
+    private var cachedMatchState: CachedMatchState? = null
 
     fun matchedChannels(event: AgendaEvent): List<Channel> {
-        val channels = _home.value.catalog?.channels ?: return emptyList()
-        val current = cachedChannelIndex
-        val prepared = if (current != null && current.first === channels) {
-            current.second
+        val catalog = _home.value.catalog ?: return emptyList()
+        val current = cachedMatchState
+        val state = if (current != null && current.catalog === catalog) {
+            current
         } else {
-            EventMatching.prepareChannels(channels).also {
-                cachedChannelIndex = channels to it
-            }
+            val playableIds = catalog.channels
+                .asSequence()
+                .filter { ch -> SourceOrdering.sourcesForChannel(catalog.sources, ch.id).isNotEmpty() }
+                .map { it.id }
+                .toHashSet()
+            CachedMatchState(
+                catalog = catalog,
+                prepared = EventMatching.prepareChannels(catalog.channels),
+                playableChannelIds = playableIds,
+            ).also { cachedMatchState = it }
         }
-        return prepared.match(event)
+        return state.prepared.match(event).filter { state.playableChannelIds.contains(it.id) }
     }
 
     fun clientOrNull(): GatewayClient? {

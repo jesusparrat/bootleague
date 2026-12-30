@@ -334,4 +334,50 @@ class PlayerHudStateMachineTest {
         assertFalse(erroredSingleKey.showRetryNextAction)
         assertTrue(erroredSingleKey != erroredKey)
     }
+
+    @Test
+    fun hudFocusKeyTracksRebufferNextSourceActionWhenHudHiddenSoFocusReturnsToRoot() {
+        val playing = PlayerHudStateMachine.onFirstFrame(PlayerHudState())
+        val hidden = PlayerHudStateMachine.onAutoHideTimeout(playing)
+        val hiddenKeyBefore = PlayerHudStateMachine.hudFocusKey(
+            state = hidden,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertFalse(hiddenKeyBefore.showNextSourceAction)
+
+        // Aparece la píldora con botón "Probar siguiente fuente" con el HUD oculto
+        val buffering = PlayerHudStateMachine.onBufferingChanged(hidden, buffering = true, nowMs = 1_000L)
+        val stalled = PlayerHudStateMachine.onRebufferElapsed(
+            buffering,
+            nowMs = 1_000L + PlayerHudStateMachine.NEXT_SOURCE_AFTER_MS,
+            hasAlternativeSource = true,
+        )
+        val stalledKey = PlayerHudStateMachine.hudFocusKey(
+            state = stalled,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertTrue(stalledKey.showNextSourceAction)
+        assertTrue(stalledKey != hiddenKeyBefore)
+
+        // Al recuperarse y desaparecer la píldora con HUD oculto, la clave cambia para devolver foco a rootFocus
+        val recovered = PlayerHudStateMachine.onBufferingChanged(stalled, buffering = false, nowMs = 7_000L)
+        val recoveredKey = PlayerHudStateMachine.hudFocusKey(
+            state = recovered,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertFalse(recoveredKey.showNextSourceAction)
+        assertTrue(recoveredKey != stalledKey)
+
+        // Si el HUD está visible, showNextSourceAction en la clave permanece false para no robar foco del HUD
+        val stalledWithVisibleHud = stalled.copy(hudVisible = true)
+        val visibleHudKey = PlayerHudStateMachine.hudFocusKey(
+            state = stalledWithVisibleHud,
+            activeSourceId = "src-1",
+            hasAlternativeSource = true,
+        )
+        assertFalse(visibleHudKey.showNextSourceAction)
+    }
 }
