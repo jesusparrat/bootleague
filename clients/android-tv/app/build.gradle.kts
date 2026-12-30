@@ -66,8 +66,8 @@ android {
         applicationId = "es.bootleague.tv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.4.0"
+        versionCode = 12
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val validatedDefaultServerUrl = validateBuildDefaultServerUrl(
             System.getenv("BOOTLEAGUE_DEFAULT_SERVER_URL"),
