@@ -291,7 +291,7 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
     }
   });
 
-  it("pausa manual nativa rápida en fullscreen iOS sincroniza Player.syncFromVideo() sin forzar play()", async () => {
+  it("fullscreen iOS: pausa transitoria de Safari al pulsar X reanuda; pausa deliberada (>= 1 s) sincroniza Player.syncFromVideo() sin forzar play()", async () => {
     const restore = installNativeEnv();
     const video = new FakeVideo() as FakeVideo & {
       webkitDisplayingFullscreen?: boolean;
@@ -312,11 +312,13 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       removeEventListener: () => undefined,
     };
 
+    let clockMs = 10_000;
     let playerRef: ReturnType<typeof createPlayer> | null = null;
     const fullscreen = createFullscreenAdapter({
       container: {},
       video: video as unknown as FullscreenVideoLike,
       doc,
+      now: () => clockMs,
       postExitResumeDelayMs: 0,
       onPlaybackSync: () => playerRef?.syncFromVideo(),
       onExit: () => playerRef?.syncFromVideo(),
@@ -344,12 +346,26 @@ describe("player HLS nativo (watchdog y error antes de playing)", () => {
       video.emit("playing");
       assert.equal(player.getSnapshot().phase, "playing");
 
+      // Caso 1: Safari emite pause justo al pulsar la X (< 1 s antes de webkitendfullscreen) -> reanuda.
       await fullscreen.enter();
-      const playsBeforePause = video.playCalls;
-
-      // Pausa nativa dentro de fullscreen seguida de salida inmediata.
+      const playsBeforeQuickExit = video.playCalls;
       video.paused = true;
       video.emit("pause");
+      clockMs += 100;
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(video.playCalls, playsBeforeQuickExit + 1);
+      assert.equal(player.getSnapshot().phase, "playing");
+
+      // Caso 2: Pausa deliberada dentro de fullscreen (>= 1 s) -> NO fuerza play() y queda pausado.
+      await fullscreen.enter();
+      const playsBeforePause = video.playCalls;
+      video.paused = true;
+      video.emit("pause");
+      clockMs += 1_500;
       video.webkitDisplayingFullscreen = false;
       video.webkitPresentationMode = "inline";
       video.emit("webkitendfullscreen");

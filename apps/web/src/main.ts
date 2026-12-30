@@ -319,6 +319,9 @@ function onPlayerState(playerState: PlayerState) {
 function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
   const safeTab: DeskTab = tab === "admin" && !canManageCatalog(state.sessionRole) ? "channels" : tab;
   state.activeDeskTab = safeTab;
+  if (safeTab === "channels" || safeTab === "agenda") {
+    state.lastContentDeskTab = safeTab;
+  }
   if (safeTab === "channels" && state.catalog.events.length === 0) agendaForced = false;
   dom.app.dataset.deskTab = safeTab;
 
@@ -354,6 +357,10 @@ function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
     void accountsPanel?.refresh();
     void devicesPanel?.refresh();
     void m3uSourcesPanel.refresh();
+  }
+
+  if (catalogLoadedOnce) {
+    ui.renderStage();
   }
 
   syncAgendaTab();
@@ -631,7 +638,9 @@ function signOutWithMessage(message?: string) {
   agendaForced = false;
   state.catalogOpError = "";
   state.channelCategory = "all";
+  state.channelSubcategory = "";
   state.expandedSecondaryDials = false;
+  state.lastContentDeskTab = "channels";
   state.agendaDay = "today";
   state.agendaSportGroup = "";
   state.agendaCompetition = "";
@@ -880,6 +889,17 @@ dom.stopButton.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
+dom.adminMiniStop.addEventListener("click", () => {
+  void stopPlaybackOnState(state, ui);
+});
+
+dom.adminMiniReturn.addEventListener("click", () => {
+  const target: DeskTab = state.lastContentDeskTab === "agenda" && state.catalog.events.length > 0
+    ? "agenda"
+    : "channels";
+  setDeskTab(target);
+});
+
 const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.linkTvDialog.open;
 
 let unsubscribePlayerSnapshot: (() => void) | null = null;
@@ -938,6 +958,8 @@ const playerControls = createPlayerControls(
     playPauseButton: dom.pcPlayPause,
     muteButton: dom.pcMute,
     volumeInput: dom.pcVolume,
+    volumeGroup: dom.pcVolumeGroup,
+    volumeHud: dom.pcVolumeHud,
     liveIndicator: dom.pcLive,
     fullscreenButton: dom.fullscreenButton,
   },

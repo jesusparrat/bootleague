@@ -52,7 +52,9 @@ const VALID_CATEGORIES: ReadonlySet<string> = new Set([
   "football",
   "basketball",
   "motor",
-  "other-sports",
+  "eurosport",
+  "multisport",
+  "usa",
   "tdt",
   "other",
 ]);
@@ -72,8 +74,10 @@ function mapLegacyGroupToCategory(rawGroup: string): ChannelCategoryFilter | nul
   }
   if (folded === "baloncesto" || folded === "basketball" || folded === "nba") return "basketball";
   if (folded === "motor" || folded === "f1" || folded === "motogp") return "motor";
-  if (folded === "otros deportes" || folded === "deportes" || folded === "tenis" || folded === "eurosport" || folded === "dazn") {
-    return "other-sports";
+  if (folded === "eurosport") return "eurosport";
+  if (folded === "usa" || folded === "usa / int." || folded === "internacional") return "usa";
+  if (folded === "otros deportes" || folded === "multideporte" || folded === "deportes" || folded === "tenis" || folded === "dazn") {
+    return "multisport";
   }
   if (folded === "tdt") return "tdt";
   if (folded === "otros" || folded === "other") return "other";
@@ -96,9 +100,9 @@ export function parseUrlViewState(search: string): UrlViewState {
     : "Todos";
 
   const rawCategory = (params.get("category") ?? "").trim().toLowerCase();
-  let category: ChannelCategoryFilter = VALID_CATEGORIES.has(rawCategory)
-    ? (rawCategory as ChannelCategoryFilter)
-    : "all";
+  let category: ChannelCategoryFilter = rawCategory === "other-sports"
+    ? "multisport"
+    : (VALID_CATEGORIES.has(rawCategory) ? (rawCategory as ChannelCategoryFilter) : "all");
   let effectiveSection = section;
   let effectiveGroup = group;
 
@@ -202,39 +206,48 @@ export function buildRelativeUrlWithViewState(
     }
   }
 
-  if (view.day !== "today") {
-    params.set("day", view.day);
+  if (view.tab === "agenda") {
+    if (view.day !== "today") {
+      params.set("day", view.day);
+    } else {
+      params.delete("day");
+    }
+
+    if (view.sportGroup) {
+      params.set("sportGroup", view.sportGroup);
+    } else {
+      params.delete("sportGroup");
+    }
+
+    if (view.competition) {
+      params.set("competition", normalizeCompetitionKey(view.competition));
+    } else {
+      params.delete("competition");
+    }
+
+    if (isValidIsoCalendarDay(view.from)) {
+      params.set("from", view.from.trim());
+    } else {
+      params.delete("from");
+    }
+
+    if (isValidIsoCalendarDay(view.to)) {
+      params.set("to", view.to.trim());
+    } else {
+      params.delete("to");
+    }
+
+    if (view.finished) {
+      params.set("finished", "1");
+    } else {
+      params.delete("finished");
+    }
   } else {
     params.delete("day");
-  }
-
-  if (view.sportGroup) {
-    params.set("sportGroup", view.sportGroup);
-  } else {
     params.delete("sportGroup");
-  }
-
-  if (view.competition) {
-    params.set("competition", normalizeCompetitionKey(view.competition));
-  } else {
     params.delete("competition");
-  }
-
-  if (isValidIsoCalendarDay(view.from)) {
-    params.set("from", view.from.trim());
-  } else {
     params.delete("from");
-  }
-
-  if (isValidIsoCalendarDay(view.to)) {
-    params.set("to", view.to.trim());
-  } else {
     params.delete("to");
-  }
-
-  if (view.finished) {
-    params.set("finished", "1");
-  } else {
     params.delete("finished");
   }
 

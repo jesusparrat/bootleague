@@ -20,9 +20,10 @@ describe("invariantes UX 8B-2", () => {
     assert.doesNotMatch(mainTs, /@fontsource-variable\/doto/);
   });
 
-  it("aplica sticky en .stage solo en móvil portrait con dvh y lo desactiva en landscape", () => {
-    assert.match(stylesCss, /@media \(max-width: 960px\) and \(orientation: portrait\)\s*\{[\s\S]*?\.stage\s*\{[\s\S]*?position:\s*sticky;[\s\S]*?dvh/);
-    assert.match(stylesCss, /@media \(max-width: 960px\) and \(orientation: landscape\)\s*\{[\s\S]*?position:\s*static;/);
+  it("aplica sticky en .stage solo en móvil portrait <= 640px con dvh y nunca en ventanas medias de PC", () => {
+    assert.match(stylesCss, /@media \(max-width: 640px\) and \(orientation: portrait\)\s*\{[\s\S]*?\.stage\s*\{[\s\S]*?position:\s*sticky;[\s\S]*?dvh/);
+    assert.doesNotMatch(stylesCss, /@media \(max-width: 960px\) and \(orientation: portrait\)/);
+    assert.match(stylesCss, /@media \(max-width: 640px\) and \(orientation: landscape\)\s*\{[\s\S]*?position:\s*static;/);
     assert.match(stylesCss, /env\(safe-area-inset-top/);
     assert.match(stylesCss, /env\(safe-area-inset-bottom/);
     assert.match(stylesCss, /html\.modal-open/);
@@ -90,6 +91,10 @@ describe("invariantes UX 8B-2", () => {
     assert.match(bodyBlock, /overflow-y:\s*auto;/);
 
     for (const id of [
+      "admin-mini-player",
+      "pc-volume-group",
+      "pc-volume-hud",
+      "channel-subgroups",
       "tab-admin",
       "panel-admin",
       "admin-panel-slot",
@@ -107,6 +112,9 @@ describe("invariantes UX 8B-2", () => {
       const matches = indexHtml.match(new RegExp(`id="${id}"`, "g")) ?? [];
       assert.equal(matches.length, 1, `Debe existir exactamente un #${id} en index.html`);
     }
+
+    assert.doesNotMatch(indexHtml, /id="agenda-show-finished"/);
+    assert.doesNotMatch(indexHtml, /id="agenda-filter-clear"/);
 
     const adminToolsPos = indexHtml.indexOf('id="admin-tools"');
     const accountsPos = indexHtml.indexOf('id="accounts-panel-slot"');

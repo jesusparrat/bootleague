@@ -83,6 +83,27 @@ describe("url-state (persistencia de pestaña y filtros en la URL con retrocompa
       },
     );
     assert.deepEqual(
+      parseUrlViewState("?category=other-sports"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        category: "multisport",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?category=eurosport"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        category: "eurosport",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?category=usa"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        category: "usa",
+      },
+    );
+    assert.deepEqual(
       parseUrlViewState("?favorite=1"),
       {
         ...DEFAULT_URL_VIEW_STATE,
@@ -117,6 +138,13 @@ describe("url-state (persistencia de pestaña y filtros en la URL con retrocompa
     );
     assert.equal(filtered.includes("sport="), false);
     assert.equal(filtered.includes("token="), false);
+
+    // Al volver a la pestaña Canales, los filtros de Agenda no contaminan la URL
+    const channelsClean = buildRelativeUrlWithViewState(
+      { pathname: "/", search: "?tab=agenda&sportGroup=basketball&day=tomorrow", hash: "" },
+      { ...DEFAULT_URL_VIEW_STATE, tab: "channels", sportGroup: "basketball", day: "tomorrow" },
+    );
+    assert.equal(channelsClean, "/");
 
     // Round-trip completo
     const reparsed = parseUrlViewState(filtered.slice(1, filtered.indexOf("#")));

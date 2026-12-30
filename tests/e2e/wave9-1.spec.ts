@@ -103,11 +103,11 @@ test.describe("Ola 9.1 regresiones PWA", () => {
     await addChannel(page, "Canal Tenis", "Tenis", ACE_TWO, "HD");
 
     // 1. Foco por teclado en chips de categoría se preserva al activarlos.
-    const tenisChip = page.locator("#groups button", { hasText: "Otros deportes" });
+    const tenisChip = page.locator("#groups button", { hasText: "Multideporte" });
     await tenisChip.focus();
     await expect(tenisChip).toBeFocused();
     await page.keyboard.press("Enter");
-    const tenisChipAfter = page.locator("#groups button", { hasText: "Otros deportes" });
+    const tenisChipAfter = page.locator("#groups button", { hasText: "Multideporte" });
     await expect(tenisChipAfter).toHaveAttribute("aria-pressed", "true");
     await expect(tenisChipAfter).toBeFocused();
 

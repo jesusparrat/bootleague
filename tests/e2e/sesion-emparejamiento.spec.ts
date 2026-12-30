@@ -355,11 +355,12 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       await page.goForward();
       await expect(page.locator("#panel-agenda")).toBeVisible();
 
-      // Enlace antiguo compartido directo a Agenda filtrada por ?sport=f1 + Ver terminados (retrocompatibilidad).
-      await page.goto("/?tab=agenda&sport=f1&finished=1");
+      // Enlace antiguo compartido directo a Agenda filtrada por ?day=tomorrow&sport=f1 (retrocompatibilidad sin #agenda-show-finished).
+      await page.goto("/?tab=agenda&day=tomorrow&sport=f1");
       await expect(page.locator("#panel-agenda")).toBeVisible();
+      await expect(page.locator('#agenda-day-chips button[data-day="tomorrow"]')).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator('#agenda-sport-chips button[data-sport-group="motor"]')).toHaveAttribute("aria-pressed", "true");
-      await expect(page.locator("#agenda-show-finished")).toBeChecked();
+      await expect(page.locator("#agenda-show-finished")).toHaveCount(0);
 
       // Verificación Axe en 375 px móvil (oscuro y claro).
       await page.setViewportSize({ width: 375, height: 812 });

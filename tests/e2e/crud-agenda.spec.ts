@@ -203,26 +203,23 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     ]));
     await importForm.getByRole("button", { name: "Importar eventos" }).click();
     await expect(page.locator("#agenda-import-status")).toContainText("2 eventos importados");
-    // Cambiamos a Todos para ver eventos de hoy (terminado) y mañana juntos.
-    await page.locator('#agenda-day-chips button[data-day="all"]').click();
-    // El evento terminado queda oculto por defecto.
+    // En Mañana aparecen los 2 eventos de mañana y el evento terminado de hoy queda oculto automáticamente.
+    await page.locator('#agenda-day-chips button[data-day="tomorrow"]').click();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
     await expect(page.locator(".agenda-item", { hasText: "Partido terminado" })).toHaveCount(0);
 
-    // Activar «Ver terminados» muestra también el partido ya finalizado.
-    await page.locator("#agenda-show-finished").check();
-    await expect(page.locator(".agenda-item")).toHaveCount(3);
-    await expect(page.locator(".agenda-item", { hasText: "Partido terminado" })).toBeVisible();
-    await page.locator("#agenda-show-finished").uncheck();
-    await expect(page.locator(".agenda-item")).toHaveCount(2);
+    // En Hoy el evento terminado también queda oculto (sin checkbox Ver terminados).
+    await page.locator('#agenda-day-chips button[data-day="today"]').click();
+    await expect(page.locator(".agenda-item", { hasText: "Partido terminado" })).toHaveCount(0);
+    await page.locator('#agenda-day-chips button[data-day="tomorrow"]').click();
 
-    // Auto-filtrado instantáneo por píldora NFL (sin botón Filtrar).
+    // Auto-filtrado instantáneo por píldora NFL (sin botón Filtrar ni Limpiar).
     await page.locator('#agenda-sport-chips button[data-sport-group="nfl"]').click();
     await expect(page.locator(".agenda-item")).toHaveCount(1);
     await expect(page.locator(".agenda-item")).toContainText("Partido importado");
 
-    await page.locator("#agenda-filter-clear").click();
-    await page.locator('#agenda-day-chips button[data-day="all"]').click();
+    // Volver a Todos los deportes de Mañana
+    await page.locator('#agenda-sport-chips button[data-sport-group=""]').click();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
 
     // Chequeos de accesibilidad axe en la vista de Agenda: oscuro (por defecto), claro y móvil 390 px.

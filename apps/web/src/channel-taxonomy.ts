@@ -11,7 +11,9 @@ export type ChannelCategory =
   | "football"
   | "basketball"
   | "motor"
-  | "other-sports"
+  | "eurosport"
+  | "multisport"
+  | "usa"
   | "tdt"
   | "other";
 
@@ -21,7 +23,9 @@ export const CHANNEL_CATEGORY_ORDER: readonly ChannelCategory[] = [
   "football",
   "basketball",
   "motor",
-  "other-sports",
+  "eurosport",
+  "multisport",
+  "usa",
   "tdt",
   "other",
 ];
@@ -30,9 +34,22 @@ export const CHANNEL_CATEGORY_LABELS: Record<ChannelCategory, string> = {
   football: "Fútbol",
   basketball: "Baloncesto",
   motor: "Motor",
-  "other-sports": "Otros deportes",
+  eurosport: "Eurosport",
+  multisport: "Multideporte",
+  usa: "USA / Int.",
   tdt: "TDT",
   other: "Otros",
+};
+
+export type ChannelSubcategory = {
+  key: string;
+  label: string;
+};
+
+export type ChannelSubcategoryOption = {
+  key: string;
+  label: string;
+  count: number;
 };
 
 /**
@@ -152,6 +169,8 @@ export function detectSecondaryDial(channelName: string): SecondaryDialMatch {
 
 export type ChannelClassification = {
   category: ChannelCategory;
+  categories: readonly ChannelCategory[];
+  subcategories: Partial<Record<ChannelCategory, ChannelSubcategory>>;
   priorityRank: number;
   isSecondaryDial: boolean;
   familyKey: string | null;
@@ -196,16 +215,33 @@ function computePriorityRank(
     if (/^rally\s+tv$/.test(nameFolded)) return 40;
     return 100;
   }
-  if (category === "other-sports") {
+  if (category === "eurosport") {
+    if (/^eurosport\s*1$/.test(nameFolded)) return 10;
+    if (/^eurosport\s*2$/.test(nameFolded)) return 20;
+    if (/^eurosport\s*4k$/.test(nameFolded)) return 30;
+    return 100;
+  }
+  if (category === "multisport") {
     if (/^movistar\s*\+$|^movistar\s+plus\+?$/.test(nameFolded)) return 10;
     if (/^(?:m\+|movistar\+?)\s+#?vamos$/.test(nameFolded)) return 15;
     if (/^(?:m\+|movistar\+?)\s+deportes$/.test(nameFolded)) return 20;
     if (/^(?:m\+|movistar\+?)\s+deportes\s+2$/.test(nameFolded)) return 25;
-    if (/^eurosport\s*1$/.test(nameFolded)) return 30;
-    if (/^eurosport\s*2$/.test(nameFolded)) return 35;
-    if (/^eurosport\s*4k$/.test(nameFolded)) return 40;
+    if (/^dazn\s*1$/.test(nameFolded)) return 30;
+    if (/^dazn\s*2$/.test(nameFolded)) return 35;
     if (/^tennis\s+channel$/.test(nameFolded)) return 45;
     if (/^(?:m\+|movistar\+?)\s+golf$/.test(nameFolded)) return 50;
+    if (/\beventual\b/.test(nameFolded)) return 900;
+    return 100;
+  }
+  if (category === "usa") {
+    if (/^espn\s*1?$|^espn\s+1$/.test(nameFolded)) return 10;
+    if (/^espn\s*2$/.test(nameFolded)) return 15;
+    if (/^fox\s+sports?\s*1?$/.test(nameFolded)) return 20;
+    if (/^fox\s+sports?\s*2$/.test(nameFolded)) return 25;
+    if (/^nba\s+tv$/.test(nameFolded)) return 30;
+    if (/^nba\s+espn$/.test(nameFolded)) return 35;
+    if (/^direct\s+sport/.test(nameFolded)) return 45;
+    if (/^sport\s+tv/.test(nameFolded)) return 60;
     return 100;
   }
   if (category === "tdt") {
@@ -221,8 +257,48 @@ function computePriorityRank(
   return 100;
 }
 
+function resolveFootballSubcategory(nameFolded: string): ChannelSubcategory {
+  if (/\b(?:laliga(?:tv)?|la\s*liga|hypermotion)\b/.test(nameFolded)) {
+    return { key: "laliga", label: "LaLiga" };
+  }
+  if (/\b(?:liga\s+de\s+campeones|champions)\b/.test(nameFolded)) {
+    return { key: "champions", label: "Champions" };
+  }
+  if (/^dazn\b/.test(nameFolded)) {
+    return { key: "dazn", label: "DAZN" };
+  }
+  return { key: "other", label: "Otros" };
+}
+
+function resolveMultisportSubcategory(nameFolded: string): ChannelSubcategory {
+  if (/^(?:m\+|movistar)/.test(nameFolded) && !/\bgolf\b/.test(nameFolded)) {
+    return { key: "movistar", label: "Movistar" };
+  }
+  if (/^dazn\b/.test(nameFolded)) {
+    return { key: "dazn", label: "DAZN" };
+  }
+  if (/\b(?:tennis|tenis|golf)\b/.test(nameFolded)) {
+    return { key: "tennis-golf", label: "Tenis y Golf" };
+  }
+  return { key: "other", label: "Otros" };
+}
+
+function resolveUsaSubcategory(nameFolded: string): ChannelSubcategory {
+  if (/\b(?:espn|fox\s+sports?|nfl|nba)\b/.test(nameFolded)) {
+    return { key: "usa", label: "USA" };
+  }
+  if (/\b(?:direct\s+sport|bein\s+sports\s+xtra)\b/.test(nameFolded)) {
+    return { key: "latam", label: "Latam" };
+  }
+  if (/\bsport\s+tv\b/.test(nameFolded)) {
+    return { key: "portugal", label: "Portugal" };
+  }
+  return { key: "int", label: "Internacional" };
+}
+
 /**
  * Clasificación pura y determinista de presentación de un canal sin mutar el catálogo.
+ * Soporta multi-categoría sin duplicados en "Todos" y subcategorías discretas por categoría.
  */
 export function classifyChannel(channel: Channel): ChannelClassification {
   const nameFolded = foldAlphaNum(channel.name);
@@ -234,6 +310,18 @@ export function classifyChannel(channel: Channel): ChannelClassification {
   const secondary = detectSecondaryDial(channel.name);
 
   let category: ChannelCategory;
+  const extraCategories = new Set<ChannelCategory>();
+
+  const isEurosport = /^eurosport\b/.test(nameFolded) || groupFolded === "eurosport";
+  const isUsaOrInt =
+    /\b(?:espn|fox\s+sports?|direct\s+sport|sport\s+tv|bein\s+sports\s+xtra)\b/.test(nameFolded)
+    || groupFolded === "usa"
+    || (sports.includes("nfl") && /\b(?:espn|fox|nfl|cbs|nbc)\b/.test(nameFolded));
+  const isDaznGeneric = /^dazn\s*[1-4]$/.test(nameFolded);
+  const isForeignFootball =
+    /^dazn\s*[1-4]\s+italia$/.test(nameFolded)
+    || /^sky\s+sports?\s+laliga/.test(nameFolded)
+    || /^bein\s+sports?\s+\d/.test(nameFolded);
 
   // 1. Motor (precede a DAZN/Fútbol para que DAZN F1 y DAZN MotoGP entren siempre en Motor)
   if (
@@ -247,7 +335,7 @@ export function classifyChannel(channel: Channel): ChannelClassification {
   ) {
     category = "motor";
   } else if (
-    // 2. Baloncesto
+    // 2. Baloncesto (NBA TV / NBA ESPN también aparecen en USA / Int.)
     sports.includes("nba")
     || /\b(?:baloncesto|basketball|nba|euroliga|euroleague|acb)\b/.test(nameFolded)
     || groupFolded === "baloncesto"
@@ -255,16 +343,25 @@ export function classifyChannel(channel: Channel): ChannelClassification {
     || groupFolded === "nba"
   ) {
     category = "basketball";
+    if (/\b(?:nba\s+tv|nba\s+espn|espn)\b/.test(nameFolded)) {
+      extraCategories.add("usa");
+    }
   } else if (
-    // 3. TDT: whitelist positiva estricta y exclusión explícita de marcas de suscripción
+    // 3. TDT: whitelist positiva estricta (7 canales del inventario) y exclusión de marcas de suscripción
     !isPremium && TDT_ALLOWLIST.has(nameFolded)
   ) {
     category = "tdt";
   } else if (
-    // 4. Fútbol
+    // 4. Eurosport dedicado (1, 2, 4K, 3)
+    isEurosport
+  ) {
+    category = "eurosport";
+  } else if (
+    // 5. Fútbol (DAZN 1-4 viven también en Multideporte; señales extranjeras también en USA / Int.)
     sports.includes("football")
     || /\b(?:laliga|la\s*liga|hypermotion|liga\s+de\s+campeones|champions|copa\s+del\s+rey|supercopa|rfef|gol\s+tv)\b/.test(nameFolded)
-    || /^dazn\s*[1-4](?:\s+italia)?$/.test(nameFolded)
+    || isDaznGeneric
+    || isForeignFootball
     || (/^bein\s+sports\b/.test(nameFolded) && !/\bxtra\b/.test(nameFolded))
     || groupFolded === "liga"
     || groupFolded === "laliga"
@@ -274,23 +371,52 @@ export function classifyChannel(channel: Channel): ChannelClassification {
     || groupFolded === "football"
   ) {
     category = "football";
+    if (isDaznGeneric) {
+      extraCategories.add("multisport");
+    }
+    if (isForeignFootball) {
+      extraCategories.add("usa");
+    }
   } else if (
-    // 5. Otros deportes (incluye M+ #Vamos, M+ Golf, Movistar +, Eurosport, Tenis, NFL, ESPN, Fox Sports...)
+    // 6. USA / Internacional (ESPN, Fox Sports, Direct Sport, Sport TV, beIN Xtra Ñ...)
+    isUsaOrInt
+  ) {
+    category = "usa";
+  } else if (
+    // 7. Multideporte (Movistar +, M+ #Vamos, M+ Deportes, Tenis, Golf, NFL local, Eventual)
     sports.includes("tennis")
     || sports.includes("nfl")
     || /^(?:movistar\s*\+|movistar\s+plus\+?)$/.test(nameFolded)
-    || /\b(?:vamos|deportes|golf|eurosport|tennis|tenis|nfl|espn|fox\s+sports|sport\s+tv|direct\s+sport|bein\s+sports\s+xtra|eventual)\b/.test(nameFolded)
-    || /\b(?:deportes|eurosport|tenis|tennis|nfl|usa|dazn)\b/.test(groupFolded)
+    || /\b(?:vamos|deportes|golf|tennis|tenis|nfl|eventual)\b/.test(nameFolded)
+    || /\b(?:deportes|tenis|tennis|nfl|dazn)\b/.test(groupFolded)
     || (isPremium && /\b(?:deporte|sport|tenis|tennis|golf)\b/.test(aliasesFolded))
   ) {
-    category = "other-sports";
+    category = "multisport";
   } else {
-    // 6. Otros (infantil, entretenimiento, desconocidos no TDT y no deportivos)
+    // 8. Otros (infantil, entretenimiento, desconocidos no TDT y no deportivos)
     category = "other";
+  }
+
+  const categories: ChannelCategory[] = [category];
+  for (const extra of extraCategories) {
+    if (extra !== category) categories.push(extra);
+  }
+
+  const subcategories: Partial<Record<ChannelCategory, ChannelSubcategory>> = {};
+  if (categories.includes("football")) {
+    subcategories.football = resolveFootballSubcategory(nameFolded);
+  }
+  if (categories.includes("multisport")) {
+    subcategories.multisport = resolveMultisportSubcategory(nameFolded);
+  }
+  if (categories.includes("usa")) {
+    subcategories.usa = resolveUsaSubcategory(nameFolded);
   }
 
   return {
     category,
+    categories,
+    subcategories,
     priorityRank: computePriorityRank(nameFolded, category, secondary),
     isSecondaryDial: secondary.isSecondary,
     familyKey: secondary.familyKey,
@@ -311,6 +437,7 @@ export type ChannelListViewInput = {
   pickPrimarySource: (sources: readonly Source[]) => Source | undefined;
   favoriteChannelIds: ReadonlySet<string>;
   category: ChannelCategoryFilter;
+  subcategory?: string;
   query: string;
   activeChannelId: string | null;
   expandedSecondary: boolean;
@@ -327,18 +454,34 @@ export type ChannelListViewResult = {
   totalPlayableCount: number;
   favoriteCount: number;
   categoryCounts: Record<ChannelCategory, number>;
+  subcategoryOptions: ChannelSubcategoryOption[];
 };
 
 const CATEGORY_ORDER_INDEX = new Map<ChannelCategory, number>(
   CHANNEL_CATEGORY_ORDER.map((cat, idx) => [cat, idx]),
 );
 
+const SUBCATEGORY_ORDER: Record<string, number> = {
+  laliga: 1,
+  champions: 2,
+  dazn: 3,
+  movistar: 1,
+  "tennis-golf": 3,
+  usa: 1,
+  latam: 2,
+  portugal: 3,
+  int: 4,
+  other: 9,
+};
+
 export function buildChannelListView(input: ChannelListViewInput): ChannelListViewResult {
   const categoryCounts: Record<ChannelCategory, number> = {
     football: 0,
     basketball: 0,
     motor: 0,
-    "other-sports": 0,
+    eurosport: 0,
+    multisport: 0,
+    usa: 0,
     tdt: 0,
     other: 0,
   };
@@ -354,7 +497,9 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
     if (!primary) return;
     const classification = classifyChannel(channel);
     const isFavorite = input.favoriteChannelIds.has(channel.id);
-    categoryCounts[classification.category] += 1;
+    for (const cat of classification.categories) {
+      categoryCounts[cat] += 1;
+    }
     if (isFavorite) favoriteCount += 1;
     playable.push({
       channel,
@@ -374,7 +519,7 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
   if (effectiveCategory === "favorites") {
     filtered = filtered.filter((item) => item.isFavorite);
   } else if (effectiveCategory !== "all") {
-    filtered = filtered.filter((item) => item.classification.category === effectiveCategory);
+    filtered = filtered.filter((item) => item.classification.categories.includes(effectiveCategory));
   } else if (input.legacySection && input.legacySection !== "all") {
     filtered = filtered.filter((item) => channelSection(item.channel) === input.legacySection);
   }
@@ -384,6 +529,41 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
     filtered = filtered.filter((item) => normalize(item.channel.group) === targetGroup);
   }
 
+  // Subcategorías discretas disponibles dentro de la categoría activa
+  const subcategoryOptions: ChannelSubcategoryOption[] = [];
+  if (effectiveCategory !== "all" && effectiveCategory !== "favorites") {
+    const subMap = new Map<string, ChannelSubcategoryOption>();
+    for (const item of filtered) {
+      const sub = item.classification.subcategories[effectiveCategory];
+      if (!sub) continue;
+      const existing = subMap.get(sub.key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        subMap.set(sub.key, { key: sub.key, label: sub.label, count: 1 });
+      }
+    }
+    if (subMap.size >= 2) {
+      subcategoryOptions.push(
+        ...[...subMap.values()].sort(
+          (a, b) => (SUBCATEGORY_ORDER[a.key] ?? 5) - (SUBCATEGORY_ORDER[b.key] ?? 5) || b.count - a.count,
+        ),
+      );
+    }
+  }
+
+  const activeSubcategory = (input.subcategory ?? "").trim();
+  if (
+    activeSubcategory
+    && effectiveCategory !== "all"
+    && effectiveCategory !== "favorites"
+    && subcategoryOptions.some((opt) => opt.key === activeSubcategory)
+  ) {
+    filtered = filtered.filter(
+      (item) => item.classification.subcategories[effectiveCategory]?.key === activeSubcategory,
+    );
+  }
+
   filtered.sort((a, b) => {
     // 1. Favoritos siempre arriba
     if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
@@ -391,15 +571,21 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
     if (a.classification.isSecondaryDial !== b.classification.isSecondaryDial) {
       return a.classification.isSecondaryDial ? 1 : -1;
     }
-    // 3. Orden de categoría cuando están mezcladas ("all" o "favorites")
+    // 3. Orden de categoría primaria cuando están mezcladas ("all" o "favorites")
     if (effectiveCategory === "all" || effectiveCategory === "favorites") {
       const catA = CATEGORY_ORDER_INDEX.get(a.classification.category) ?? 99;
       const catB = CATEGORY_ORDER_INDEX.get(b.classification.category) ?? 99;
       if (catA !== catB) return catA - catB;
     }
     // 4. Prioridad principal explícita
-    if (a.classification.priorityRank !== b.classification.priorityRank) {
-      return a.classification.priorityRank - b.classification.priorityRank;
+    const rankA = effectiveCategory !== "all" && effectiveCategory !== "favorites" && a.classification.category !== effectiveCategory
+      ? computePriorityRank(foldAlphaNum(a.channel.name), effectiveCategory, { isSecondary: a.classification.isSecondaryDial, familyKey: a.classification.familyKey, dialNumber: null })
+      : a.classification.priorityRank;
+    const rankB = effectiveCategory !== "all" && effectiveCategory !== "favorites" && b.classification.category !== effectiveCategory
+      ? computePriorityRank(foldAlphaNum(b.channel.name), effectiveCategory, { isSecondary: b.classification.isSecondaryDial, familyKey: b.classification.familyKey, dialNumber: null })
+      : b.classification.priorityRank;
+    if (rankA !== rankB) {
+      return rankA - rankB;
     }
     // 5. Orden manual explícito del catálogo (sin mutarlo)
     const orderA = typeof a.channel.order === "number" ? a.channel.order : Number.POSITIVE_INFINITY;
@@ -438,5 +624,6 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
     totalPlayableCount: playable.length,
     favoriteCount,
     categoryCounts,
+    subcategoryOptions,
   };
 }

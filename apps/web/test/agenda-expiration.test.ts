@@ -94,7 +94,7 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     restoreDom();
   });
 
-  it("oculta eventos terminados por defecto, conserva sin hora y los muestra al activar Ver terminados", () => {
+  it("oculta eventos terminados por defecto, conserva sin hora y mantiene la barra sin Ver terminados ni Limpiar", () => {
     const clockMs = Date.parse("2026-11-10T14:30:00.000Z"); // 15:30 Madrid
     const state = createAppState();
     state.activeDeskTab = "agenda";
@@ -126,26 +126,18 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
 
     assert.equal(AGENDA_CLOCK_REFRESH_MS, 60_000);
     assert.equal(state.agendaShowFinished, false);
+    assert.equal(document.querySelector("#agenda-show-finished"), null);
+    assert.equal(document.querySelector("#agenda-filter-clear"), null);
 
     agenda.render();
-    let titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
+    const titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
     assert.deepEqual(titles, ["Partido sin hora", "Partido 14:00"]);
     assert.equal(dom.channelCount.textContent, "2 eventos");
-
-    // Activar "Ver terminados" muestra el evento de las 13:00 sin pedir nada al gateway.
-    dom.agendaShowFinished.checked = true;
-    dom.agendaShowFinished.dispatchEvent(new Event("change", { bubbles: true }));
-    titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
-    assert.deepEqual(titles, ["Partido sin hora", "Partido 13:00", "Partido 14:00"]);
-    assert.equal(dom.channelCount.textContent, "3 eventos");
     assert.equal(apiCalls, 0);
 
-    // Desactivar vuelve a ocultarlo.
-    dom.agendaShowFinished.checked = false;
-    dom.agendaShowFinished.dispatchEvent(new Event("change", { bubbles: true }));
-    titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
-    assert.deepEqual(titles, ["Partido sin hora", "Partido 14:00"]);
-    assert.equal(apiCalls, 0);
+    // Días en UI: solo Hoy y Mañana (sin chip Todos).
+    const dayIds = [...dom.agendaDayChips.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.dataset.day);
+    assert.deepEqual(dayIds, ["today", "tomorrow"]);
 
     agenda.dispose();
   });
@@ -290,6 +282,71 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     assert.equal(apiCalls, 0);
 
     agenda.setVisible(false);
+    agenda.dispose();
+  });
+
+  it("oculta sub-chips con < 2 competiciones y limpia filtros de competición obsoletos sincronizando la URL", () => {
+    const clockMs = Date.parse("2026-11-10T14:00:00.000Z");
+    const filterModes: Array<"push" | "replace" | undefined> = [];
+    const state = createAppState();
+    state.activeDeskTab = "agenda";
+    state.agendaDay = "today";
+    state.sessionRole = "lector";
+
+    const agenda = initAgenda(
+      state,
+      {
+        onPlayChannel() {},
+        onCatalogUpdated() {},
+        onFilterChange(mode) {
+          filterModes.push(mode);
+        },
+      },
+      { now: () => clockMs },
+    );
+
+    // Caso 1: deporte con 1 sola competición aunque venga competition en estado/URL -> oculta barra y limpia estado + URL.
+    state.agendaSportGroup = "football";
+    state.agendaCompetition = "premier-league";
+    state.agendaEvents = [
+      {
+        ...makeEvent("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "Partido único", "2026-11-10T18:00:00.000Z", true),
+        competition: "Premier League",
+      },
+    ];
+    agenda.render();
+
+    assert.equal(dom.agendaCompetitionChips.hidden, true);
+    assert.equal(dom.agendaCompetitionChips.children.length, 0);
+    assert.equal(state.agendaCompetition, "");
+    assert.deepEqual(filterModes, ["replace"]);
+
+    // Caso 2: deporte con 2 competiciones pero competición obsoleta en URL -> muestra las 2 válidas sin botón huérfano y limpia estado + URL.
+    filterModes.length = 0;
+    state.agendaSportGroup = "basketball";
+    state.agendaCompetition = "competicion-obsoleta";
+    state.agendaEvents = [
+      {
+        ...makeEvent("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "Partido NBA", "2026-11-10T19:00:00.000Z", true),
+        sport: "nba",
+        competition: "NBA",
+      },
+      {
+        ...makeEvent("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "Partido Euroliga", "2026-11-10T20:00:00.000Z", true),
+        sport: "other",
+        competition: "Euroliga",
+      },
+    ];
+    agenda.render();
+
+    assert.equal(dom.agendaCompetitionChips.hidden, false);
+    assert.equal(state.agendaCompetition, "");
+    assert.deepEqual(filterModes, ["replace"]);
+    const compKeys = [...dom.agendaCompetitionChips.querySelectorAll<HTMLButtonElement>("button")].map(
+      (b) => b.dataset.competition,
+    );
+    assert.deepEqual(compKeys, ["", "euroliga", "nba"]);
+
     agenda.dispose();
   });
 });

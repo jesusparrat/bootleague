@@ -425,4 +425,82 @@ describe("player-controls lifecycle", () => {
 
     controls.destroy();
   });
+
+  it("ajusta el volumen con la rueda del ratón solo sobre el grupo de sonido, muestra HUD fugaz y no captura el scroll del vídeo", () => {
+    const env = installDom();
+    restoreDom = env.restore;
+    const { doc, win } = env;
+
+    const frame = doc.querySelector("#stage-frame") as unknown as HTMLElement;
+    const video = doc.querySelector("#video") as unknown as HTMLVideoElement;
+    const bar = doc.querySelector("#player-controls") as unknown as HTMLElement;
+    const playPauseButton = doc.querySelector("#pc-play-pause") as unknown as HTMLButtonElement;
+    const muteButton = doc.querySelector("#pc-mute") as unknown as HTMLButtonElement;
+    const volumeInput = doc.querySelector("#pc-volume") as unknown as HTMLInputElement;
+    const liveIndicator = doc.querySelector("#pc-live") as unknown as HTMLElement;
+    const fullscreenButton = doc.querySelector("#fullscreen") as unknown as HTMLButtonElement;
+
+    const volumeGroup = doc.createElement("div");
+    volumeGroup.id = "pc-volume-group";
+    muteButton.replaceWith(volumeGroup);
+    volumeGroup.append(muteButton, volumeInput);
+
+    const volumeHud = doc.createElement("div");
+    volumeHud.id = "pc-volume-hud";
+    volumeHud.hidden = true;
+    frame.append(volumeHud);
+
+    const volumes: number[] = [];
+    const controls = createPlayerControls(
+      {
+        frame,
+        video,
+        bar,
+        playPauseButton,
+        muteButton,
+        volumeInput,
+        volumeGroup: volumeGroup as unknown as HTMLElement,
+        volumeHud: volumeHud as unknown as HTMLElement,
+        liveIndicator,
+        fullscreenButton,
+      },
+      {
+        onPlay: () => undefined,
+        onPause: () => undefined,
+        onToggleMute: () => undefined,
+        onSetVolume: (v) => volumes.push(v),
+        onToggleFullscreen: () => undefined,
+      },
+      { autoHideMs: 60_000 },
+    );
+
+    controls.update(makeSnapshot({ phase: "playing", volume: 0.75, muted: false }));
+
+    // Rueda sobre el vídeo NO debe interceptarse ni cambiar volumen
+    const videoWheel = new win.Event("wheel", { bubbles: true, cancelable: true });
+    Object.defineProperty(videoWheel, "deltaY", { value: -100 });
+    video.dispatchEvent(videoWheel);
+    assert.equal(videoWheel.defaultPrevented, false);
+    assert.deepEqual(volumes, []);
+
+    // Rueda arriba sobre el grupo de sonido sube +5% y evita scroll
+    const upWheel = new win.Event("wheel", { bubbles: true, cancelable: true });
+    Object.defineProperty(upWheel, "deltaY", { value: -120 });
+    volumeGroup.dispatchEvent(upWheel);
+    assert.equal(upWheel.defaultPrevented, true);
+    assert.deepEqual(volumes, [0.8]);
+    assert.equal(volumeHud.hidden, false);
+    assert.equal(volumeHud.textContent, "Volumen 80%");
+
+    // Rueda abajo baja -5%
+    controls.update(makeSnapshot({ phase: "playing", volume: 0.8, muted: false }));
+    const downWheel = new win.Event("wheel", { bubbles: true, cancelable: true });
+    Object.defineProperty(downWheel, "deltaY", { value: 120 });
+    volumeInput.dispatchEvent(downWheel);
+    assert.equal(downWheel.defaultPrevented, true);
+    assert.deepEqual(volumes, [0.8, 0.75]);
+    assert.equal(volumeHud.textContent, "Volumen 75%");
+
+    controls.destroy();
+  });
 });

@@ -77,20 +77,22 @@
       </section>
 
       <div id="app" class="player-shell" data-player-layout="idle" data-desk-tab="channels" hidden>
-        <section class="stage" id="stage" aria-labelledby="stage-title">
-          <div class="stage-head">
-            <div class="stage-heading" id="stage-heading">
-              <div class="stage-kicker-row">
-                <p class="kicker" id="stage-kicker">En espera</p>
-                <p class="stage-peers" id="stage-peers" hidden></p>
-              </div>
-              <h2 id="stage-title">Elige un canal</h2>
-            </div>
-            <p class="clock" id="clock"></p>
+        <div id="admin-mini-player" class="admin-mini-player" hidden>
+          <div class="admin-mini-player-info">
+            <span id="admin-mini-dot" class="admin-mini-dot" aria-hidden="true"></span>
+            <span id="admin-mini-title" class="admin-mini-title"></span>
+            <span id="admin-mini-status" class="admin-mini-status"></span>
           </div>
+          <div class="admin-mini-player-actions">
+            <button type="button" id="admin-mini-return" class="btn-solid btn-compact">Volver al vídeo</button>
+            <button type="button" id="admin-mini-stop" class="btn-outline btn-compact">Parar</button>
+          </div>
+        </div>
 
+        <section class="stage" id="stage" aria-labelledby="stage-title">
           <div class="frame" id="stage-frame">
             <video id="video" controls playsinline webkit-playsinline width="1280" height="720"></video>
+            <span id="pc-volume-hud" class="pc-volume-hud" aria-hidden="true" hidden></span>
             <button type="button" id="fullscreen-exit" class="fullscreen-exit" hidden>Salir de pantalla completa</button>
             <div id="player-controls" class="player-controls" role="group" aria-label="Controles del reproductor" hidden>
               <button type="button" id="pc-play-pause" class="pc-btn" aria-label="Reproducir" title="Reproducir (Espacio)" data-state="paused">
@@ -104,17 +106,19 @@
               </button>
               <span id="pc-live" class="pc-live" hidden>DIRECTO</span>
               <span class="pc-spacer" aria-hidden="true"></span>
-              <button type="button" id="pc-mute" class="pc-btn" aria-label="Silenciar" title="Silenciar (m)" aria-pressed="false" data-muted="false">
-                <svg class="pc-icon pc-icon-sound" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
-                  <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
-                  <path d="M16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                </svg>
-                <svg class="pc-icon pc-icon-muted" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
-                  <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
-                  <path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                </svg>
-              </button>
-              <input id="pc-volume" class="pc-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volumen" />
+              <div id="pc-volume-group" class="pc-volume-group">
+                <button type="button" id="pc-mute" class="pc-btn" aria-label="Silenciar" title="Silenciar (m)" aria-pressed="false" data-muted="false">
+                  <svg class="pc-icon pc-icon-sound" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                    <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
+                    <path d="M16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                  </svg>
+                  <svg class="pc-icon pc-icon-muted" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                    <path d="M5 9.5h3.5L13 5.5v13l-4.5-4H5z" fill="currentColor" />
+                    <path d="m16 9 5 6m0-6-5 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                  </svg>
+                </button>
+                <input id="pc-volume" class="pc-volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volumen" />
+              </div>
               <button type="button" id="fullscreen" class="pc-btn pc-fullscreen" aria-label="Pantalla completa" title="Pantalla completa (f)" aria-pressed="false" data-fullscreen="false">
                 <svg class="pc-icon pc-icon-enter" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                   <path d="M4.5 9.5V5.5a1 1 0 0 1 1-1h4M14.5 4.5h4a1 1 0 0 1 1 1v4M19.5 14.5v4a1 1 0 0 1-1 1h-4M9.5 19.5h-4a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
@@ -140,9 +144,17 @@
           </div>
 
           <div class="stage-bar">
-            <p id="stage-status" class="stage-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="stage-heading" id="stage-heading">
+              <div class="stage-kicker-row">
+                <p class="kicker" id="stage-kicker">En espera</p>
+                <h2 id="stage-title">Elige un canal</h2>
+                <p class="stage-peers" id="stage-peers" hidden></p>
+              </div>
+              <p id="stage-status" class="stage-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+            </div>
             <div class="stage-actions">
-              <button type="button" id="stop" class="btn-outline" disabled>Parar</button>
+              <p class="clock" id="clock"></p>
+              <button type="button" id="stop" class="btn-outline btn-compact" disabled>Parar</button>
             </div>
           </div>
         </section>
@@ -202,6 +214,7 @@
               <input id="search" type="search" placeholder="Buscar canal..." autocomplete="off" />
             </label>
             <div id="groups" class="groups" aria-label="Categorías de canales"></div>
+            <div id="channel-subgroups" class="channel-subgroups" role="group" aria-label="Subcategorías de canales" hidden></div>
             <p id="empty" class="empty" hidden>Todavía no hay canales disponibles.</p>
             <p id="catalog-error" class="form-note" role="alert" hidden></p>
             <ul id="channels" class="channels"></ul>
@@ -217,29 +230,10 @@
             <form id="agenda-filters" class="agenda-filters">
               <div class="agenda-chips-bar">
                 <div id="agenda-day-chips" class="agenda-day-chips" role="group" aria-label="Día"></div>
+                <span class="agenda-chips-divider" aria-hidden="true"></span>
                 <div id="agenda-sport-chips" class="agenda-sport-chips" role="group" aria-label="Deporte"></div>
               </div>
               <div id="agenda-competition-chips" class="agenda-competition-chips" role="group" aria-label="Competición" hidden></div>
-              <div class="agenda-filter-footer">
-                <label class="check agenda-show-finished">
-                  <input id="agenda-show-finished" type="checkbox" />
-                  <span>Ver terminados</span>
-                </label>
-                <div class="agenda-filter-tools">
-                  <details id="agenda-dates-details" class="agenda-filter-more">
-                    <summary>Fechas</summary>
-                    <div class="agenda-dates">
-                      <label>Desde
-                        <input id="agenda-filter-from" name="from" type="date" />
-                      </label>
-                      <label>Hasta
-                        <input id="agenda-filter-to" name="to" type="date" />
-                      </label>
-                    </div>
-                  </details>
-                  <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
-                </div>
-              </div>
             </form>
 
             <p id="agenda-error" class="form-note" role="alert" hidden></p>

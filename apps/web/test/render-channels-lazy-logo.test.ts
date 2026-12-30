@@ -100,6 +100,13 @@ function ensureMinimalChannelDom() {
     <form id="gate"></form>
     <p id="gate-error"></p>
     <div id="app"></div>
+    <div id="admin-mini-player" hidden>
+      <span id="admin-mini-dot"></span>
+      <span id="admin-mini-title"></span>
+      <span id="admin-mini-status"></span>
+      <button id="admin-mini-return"></button>
+      <button id="admin-mini-stop"></button>
+    </div>
     <section id="stage"></section>
     <p id="stage-kicker"></p>
     <p id="stage-peers"></p>
@@ -158,6 +165,7 @@ function ensureMinimalChannelDom() {
     </div>
     <input id="search" />
     <div id="groups"></div>
+    <div id="channel-subgroups" hidden></div>
     <p id="empty"></p>
     <p id="catalog-error"></p>
     <ul id="channels"></ul>
@@ -166,11 +174,6 @@ function ensureMinimalChannelDom() {
     <div id="agenda-day-chips"></div>
     <div id="agenda-sport-chips"></div>
     <div id="agenda-competition-chips"></div>
-    <details id="agenda-dates-details"></details>
-    <input id="agenda-filter-from" />
-    <input id="agenda-filter-to" />
-    <button id="agenda-filter-clear"></button>
-    <input id="agenda-show-finished" type="checkbox" />
     <p id="agenda-error"></p>
     <p id="agenda-empty"></p>
     <ul id="agenda-list"></ul>

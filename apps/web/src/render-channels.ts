@@ -240,6 +240,7 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     pickPrimarySource: (sources) => firstPlayableSource(sources),
     favoriteChannelIds: state.favoriteChannelIds,
     category: state.channelCategory,
+    subcategory: state.channelSubcategory,
     query: state.query,
     activeChannelId: state.activeChannelId,
     expandedSecondary: state.expandedSecondaryDials,
@@ -249,7 +250,14 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
   if (state.channelCategory === "favorites" && view.favoriteCount === 0) {
     state.channelCategory = "all";
+    state.channelSubcategory = "";
     actions.onFilterChange?.("replace");
+  }
+  if (
+    state.channelSubcategory
+    && !view.subcategoryOptions.some((opt) => opt.key === state.channelSubcategory)
+  ) {
+    state.channelSubcategory = "";
   }
 
   const visible = view.visibleRows;
@@ -263,6 +271,11 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   const activeEl = document.activeElement;
   const focusedCategory = activeEl instanceof HTMLButtonElement && dom.groups.contains(activeEl)
     ? activeEl.dataset.category ?? null
+    : null;
+  const focusedSubcategory = activeEl instanceof HTMLButtonElement
+    && dom.channelSubgroups
+    && dom.channelSubgroups.contains(activeEl)
+    ? activeEl.dataset.subcategory ?? null
     : null;
   const focusedFavChannelId = activeEl instanceof HTMLButtonElement
     && dom.channels.contains(activeEl)
@@ -298,6 +311,7 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     button.dataset.group = option.label;
     button.addEventListener("click", () => {
       state.channelCategory = option.id;
+      state.channelSubcategory = "";
       state.section = "all";
       state.group = "Todos";
       state.expandedSecondaryDials = false;
@@ -313,6 +327,46 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     match?.focus();
   }
   attachHorizontalScrollControls(dom.groups, "categorías");
+
+  if (dom.channelSubgroups) {
+    const showSubs = view.subcategoryOptions.length >= 2;
+    dom.channelSubgroups.hidden = !showSubs;
+    dom.channelSubgroups.replaceChildren();
+    if (showSubs) {
+      const allSubBtn = document.createElement("button");
+      allSubBtn.type = "button";
+      allSubBtn.className = "channel-sub-chip";
+      allSubBtn.dataset.subcategory = "";
+      allSubBtn.setAttribute("aria-pressed", state.channelSubcategory === "" ? "true" : "false");
+      allSubBtn.textContent = "Todos";
+      allSubBtn.addEventListener("click", () => {
+        if (!state.channelSubcategory) return;
+        state.channelSubcategory = "";
+        renderList(state, actions);
+      });
+      dom.channelSubgroups.append(allSubBtn);
+
+      for (const sub of view.subcategoryOptions) {
+        const subBtn = document.createElement("button");
+        subBtn.type = "button";
+        subBtn.className = "channel-sub-chip";
+        subBtn.dataset.subcategory = sub.key;
+        subBtn.setAttribute("aria-pressed", state.channelSubcategory === sub.key ? "true" : "false");
+        subBtn.textContent = `${sub.label} ${sub.count}`;
+        subBtn.addEventListener("click", () => {
+          state.channelSubcategory = state.channelSubcategory === sub.key ? "" : sub.key;
+          renderList(state, actions);
+        });
+        dom.channelSubgroups.append(subBtn);
+      }
+
+      if (focusedSubcategory !== null) {
+        const matchSub = Array.from(dom.channelSubgroups.querySelectorAll<HTMLButtonElement>("button"))
+          .find((btn) => btn.dataset.subcategory === focusedSubcategory);
+        matchSub?.focus();
+      }
+    }
+  }
 
   dom.channels.replaceChildren();
   const nothing = state.catalog.channels.length === 0;
