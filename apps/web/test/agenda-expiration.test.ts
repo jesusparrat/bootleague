@@ -345,7 +345,17 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     const compKeys = [...dom.agendaCompetitionChips.querySelectorAll<HTMLButtonElement>("button")].map(
       (b) => b.dataset.competition,
     );
-    assert.deepEqual(compKeys, ["", "euroliga", "nba"]);
+    assert.deepEqual(compKeys, ["euroliga", "nba"]);
+
+    // Toggle en sub-chip: pulsar activa, volver a pulsar limpia sin botón "Todas" redundante.
+    const nbaBtn = dom.agendaCompetitionChips.querySelector<HTMLButtonElement>('button[data-competition="nba"]');
+    assert.ok(nbaBtn);
+    nbaBtn.click();
+    assert.equal(state.agendaCompetition, "nba");
+    const nbaBtnActive = dom.agendaCompetitionChips.querySelector<HTMLButtonElement>('button[data-competition="nba"]');
+    assert.equal(nbaBtnActive?.getAttribute("aria-pressed"), "true");
+    nbaBtnActive?.click();
+    assert.equal(state.agendaCompetition, "");
 
     agenda.dispose();
   });

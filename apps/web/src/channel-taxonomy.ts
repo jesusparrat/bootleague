@@ -186,17 +186,20 @@ function computePriorityRank(
   }
   if (category === "football") {
     if (/^(?:m\+|movistar\+?)\s+laliga(?:\s*tv)?$/.test(nameFolded)) return 10;
-    if (/^(?:m\+|movistar\+?)\s+laliga(?:\s*tv)?\s+2$/.test(nameFolded)) return 15;
+    if (/^(?:m\+|movistar\+?)\s+laliga(?:\s*tv)?\s+2$/.test(nameFolded)) return 12;
     if (/^dazn\s+laliga$/.test(nameFolded)) return 20;
-    if (/^dazn\s+laliga\s+2$/.test(nameFolded)) return 25;
+    if (/^dazn\s+laliga\s+2$/.test(nameFolded)) return 22;
+    if (/^(?:laliga|la liga)\s+(?:tv\s+)?hypermotion$/.test(nameFolded)) return 26;
     if (/^(?:m\+|movistar\+?)\s+liga\s+de\s+campeones$/.test(nameFolded)) return 30;
-    if (/^(?:m\+|movistar\+?)\s+liga\s+de\s+campeones\s+2$/.test(nameFolded)) return 35;
-    if (/^(?:m\+|movistar\+?)\s+liga\s+de\s+campeones\s+3$/.test(nameFolded)) return 40;
+    if (/^(?:m\+|movistar\+?)\s+liga\s+de\s+campeones\s+2$/.test(nameFolded)) return 32;
+    if (/^(?:m\+|movistar\+?)\s+liga\s+de\s+campeones\s+3$/.test(nameFolded)) return 34;
     if (/^dazn\s*1$/.test(nameFolded)) return 45;
-    if (/^dazn\s*2$/.test(nameFolded)) return 50;
-    if (/^(?:laliga|la liga)\s+(?:tv\s+)?hypermotion$/.test(nameFolded)) return 55;
-    if (/^dazn\s*3$/.test(nameFolded)) return 60;
-    if (/^dazn\s*4$/.test(nameFolded)) return 65;
+    if (/^dazn\s*2$/.test(nameFolded)) return 47;
+    if (/^dazn\s*3$/.test(nameFolded)) return 49;
+    if (/^dazn\s*4$/.test(nameFolded)) return 51;
+    if (/^dazn\s*[1-4]\s+italia$/.test(nameFolded)) return 70;
+    if (/^sky\s+sports?\s+laliga/.test(nameFolded)) return 75;
+    if (/^bein\s+sports?/.test(nameFolded)) return 80;
     return 100;
   }
   if (category === "basketball") {
@@ -227,19 +230,24 @@ function computePriorityRank(
     if (/^(?:m\+|movistar\+?)\s+deportes$/.test(nameFolded)) return 20;
     if (/^(?:m\+|movistar\+?)\s+deportes\s+2$/.test(nameFolded)) return 25;
     if (/^dazn\s*1$/.test(nameFolded)) return 30;
-    if (/^dazn\s*2$/.test(nameFolded)) return 35;
+    if (/^dazn\s*2$/.test(nameFolded)) return 32;
+    if (/^dazn\s*3$/.test(nameFolded)) return 34;
+    if (/^dazn\s*4$/.test(nameFolded)) return 36;
     if (/^tennis\s+channel$/.test(nameFolded)) return 45;
+    if (/^sky\s+sports?\s+tennis$/.test(nameFolded)) return 47;
     if (/^(?:m\+|movistar\+?)\s+golf$/.test(nameFolded)) return 50;
     if (/\beventual\b/.test(nameFolded)) return 900;
     return 100;
   }
   if (category === "usa") {
     if (/^espn\s*1?$|^espn\s+1$/.test(nameFolded)) return 10;
-    if (/^espn\s*2$/.test(nameFolded)) return 15;
+    if (/^espn\s*2$/.test(nameFolded)) return 12;
+    if (/^espn\s*3$/.test(nameFolded)) return 14;
+    if (/^espn\s*4$/.test(nameFolded)) return 16;
     if (/^fox\s+sports?\s*1?$/.test(nameFolded)) return 20;
-    if (/^fox\s+sports?\s*2$/.test(nameFolded)) return 25;
+    if (/^fox\s+sports?\s*2$/.test(nameFolded)) return 22;
     if (/^nba\s+tv$/.test(nameFolded)) return 30;
-    if (/^nba\s+espn$/.test(nameFolded)) return 35;
+    if (/^nba\s+espn$/.test(nameFolded)) return 32;
     if (/^direct\s+sport/.test(nameFolded)) return 45;
     if (/^sport\s+tv/.test(nameFolded)) return 60;
     return 100;
@@ -565,19 +573,18 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
   }
 
   filtered.sort((a, b) => {
-    // 1. Favoritos siempre arriba
-    if (a.isFavorite !== b.isFavorite) return a.isFavorite ? -1 : 1;
-    // 2. Principales antes que diales secundarios
+    // 1. Principales antes que canales secundarios (Favoritos tiene su chip dedicado,
+    // así no rompe la agrupación consecutiva por marca/familia en categorías normales).
     if (a.classification.isSecondaryDial !== b.classification.isSecondaryDial) {
       return a.classification.isSecondaryDial ? 1 : -1;
     }
-    // 3. Orden de categoría primaria cuando están mezcladas ("all" o "favorites")
+    // 2. Orden de categoría primaria cuando están mezcladas ("all" o "favorites")
     if (effectiveCategory === "all" || effectiveCategory === "favorites") {
       const catA = CATEGORY_ORDER_INDEX.get(a.classification.category) ?? 99;
       const catB = CATEGORY_ORDER_INDEX.get(b.classification.category) ?? 99;
       if (catA !== catB) return catA - catB;
     }
-    // 4. Prioridad principal explícita
+    // 3. Prioridad por marca/familia explícita
     const rankA = effectiveCategory !== "all" && effectiveCategory !== "favorites" && a.classification.category !== effectiveCategory
       ? computePriorityRank(foldAlphaNum(a.channel.name), effectiveCategory, { isSecondary: a.classification.isSecondaryDial, familyKey: a.classification.familyKey, dialNumber: null })
       : a.classification.priorityRank;
@@ -587,11 +594,11 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
     if (rankA !== rankB) {
       return rankA - rankB;
     }
-    // 5. Orden manual explícito del catálogo (sin mutarlo)
+    // 4. Orden manual explícito del catálogo (sin mutarlo)
     const orderA = typeof a.channel.order === "number" ? a.channel.order : Number.POSITIVE_INFINITY;
     const orderB = typeof b.channel.order === "number" ? b.channel.order : Number.POSITIVE_INFINITY;
     if (orderA !== orderB) return orderA - orderB;
-    // 6. Desempate estable por posición original en el catálogo
+    // 5. Desempate estable por posición original en el catálogo
     return a.catalogIndex - b.catalogIndex;
   });
 

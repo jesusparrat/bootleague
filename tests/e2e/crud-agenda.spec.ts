@@ -239,8 +239,10 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(overflow).toBe(false);
 
-    // Borrar un evento desde la UI.
+    // Borrar un evento desde la UI (confirmación en 2 clics para evitar borrados accidentales).
     await page.getByRole("button", { name: "Borrar Partido importado" }).click();
+    await expect(page.locator(".agenda-item")).toHaveCount(2);
+    await page.getByRole("button", { name: "Confirmar borrado de Partido importado" }).click();
     await expect(page.locator(".agenda-item")).toHaveCount(1);
   });
 });

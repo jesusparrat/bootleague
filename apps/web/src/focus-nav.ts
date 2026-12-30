@@ -55,7 +55,7 @@ export function bindFocusNavigation(
 }
 
 function slotFrom(target: HTMLElement, channelButtons: HTMLButtonElement[], groupButtons: HTMLButtonElement[]): Slot {
-  if (target === dom.search) return { zone: "search" };
+  if (target === dom.search || target === dom.searchToggle) return { zone: "search" };
   const groupIndex = groupButtons.indexOf(target as HTMLButtonElement);
   if (groupIndex >= 0) return { zone: "group", index: groupIndex };
   const channelIndex = channelButtons.indexOf(target as HTMLButtonElement);
@@ -77,8 +77,13 @@ function scrollFocusedIntoView(target: HTMLElement | undefined): void {
 }
 
 function focusSlot(slot: Slot, channelButtons: HTMLButtonElement[], groupButtons: HTMLButtonElement[]) {
-  if (slot.zone === "search") dom.search.focus();
-  else if (slot.zone === "group") {
+  if (slot.zone === "search") {
+    if (dom.searchBox?.hidden && dom.searchToggle) {
+      dom.searchToggle.focus();
+    } else {
+      dom.search.focus();
+    }
+  } else if (slot.zone === "group") {
     const target = groupButtons[slot.index];
     target?.focus();
     scrollFocusedIntoView(target);

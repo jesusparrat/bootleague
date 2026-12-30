@@ -387,5 +387,35 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y dial
     assert.ok(usaView.visibleRows.some((r) => r.channel.id === "nbaespn"));
     assert.ok(usaView.visibleRows.some((r) => r.channel.id === "espn1"));
     assert.ok(usaView.visibleRows.some((r) => r.channel.id === "sporttv"));
+
+    // Agrupación consecutiva estricta por marca en Multideporte incluso si DAZN 1 es favorito:
+    // Movistar junto -> DAZN 1-4 seguidos -> Tenis y Golf juntos (nunca intercalados).
+    const brandOrderEntries = [
+      makeFixtureChannel("dazn4", "DAZN 4", "DAZN"),
+      makeFixtureChannel("tennis", "Tennis Channel", "TENIS"),
+      makeFixtureChannel("mdep2", "M+ Deportes 2", "DEPORTES"),
+      makeFixtureChannel("dazn1", "DAZN 1", "DAZN"),
+      makeFixtureChannel("golf", "M+ Golf", "DEPORTES"),
+      makeFixtureChannel("mplus", "Movistar +", "DEPORTES"),
+      makeFixtureChannel("dazn3", "DAZN 3", "DAZN"),
+      makeFixtureChannel("vamos", "M+ #Vamos", "DEPORTES"),
+      makeFixtureChannel("skytennis", "Sky Sport Tennis", "TENIS"),
+      makeFixtureChannel("mdep1", "M+ Deportes", "DEPORTES"),
+      makeFixtureChannel("dazn2", "DAZN 2", "DAZN"),
+    ];
+    const brandView = buildChannelListView({
+      channels: brandOrderEntries.map((e) => e.channel),
+      sourcesForChannel: (id) => brandOrderEntries.filter((e) => e.channel.id === id).map((e) => e.source),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["dazn1"]),
+      category: "multisport",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.deepEqual(
+      brandView.visibleRows.map((r) => r.channel.id),
+      ["mplus", "vamos", "mdep1", "mdep2", "dazn1", "dazn2", "dazn3", "dazn4", "tennis", "skytennis", "golf"],
+    );
   });
 });

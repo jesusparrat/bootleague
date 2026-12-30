@@ -231,11 +231,34 @@ describe("Agenda y rol de sesión", () => {
     restoreDom();
   });
 
-  it("admin ve controles de agenda y el botón Borrar en cada evento", () => {
+  it("admin ve controles de agenda, botón Borrar con confirmación en 2 clics e icono SVG propio sin emoji", async () => {
     setupState("admin", [SAMPLE_EVENT]);
     assert.equal(dom.agendaCreateDetails.hidden, false);
     assert.equal(dom.agendaImportDetails.hidden, false);
-    assert.equal(document.querySelectorAll(".agenda-delete").length, 1);
+    const deleteButtons = document.querySelectorAll<HTMLButtonElement>(".agenda-delete");
+    assert.equal(deleteButtons.length, 1);
+    const delBtn = deleteButtons[0]!;
+    assert.equal(delBtn.dataset.confirm, "false");
+    assert.equal(delBtn.textContent, "×");
+
+    // 1er clic pide confirmación inline sin llamar todavía a removeEvent
+    delBtn.click();
+    await flush();
+    assert.equal(delBtn.dataset.confirm, "true");
+    assert.equal(delBtn.textContent, "¿Borrar?");
+    assert.deepEqual(writes, []);
+
+    // 2º clic confirma y borra el evento
+    delBtn.click();
+    await flush();
+    assert.deepEqual(writes, ["remove"]);
+
+    // Botones de reproducción usan <svg> propio y nunca carácter Unicode ▶
+    for (const playBtn of document.querySelectorAll(".agenda-play")) {
+      assert.equal(playBtn.textContent?.includes("▶"), false);
+      assert.ok(playBtn.querySelector("svg.agenda-play-icon"));
+    }
+
     assert.ok(dom.agendaCreateDetails.querySelector("summary")?.textContent?.includes("Añadir evento"));
     assert.ok(dom.agendaImportDetails.querySelector("summary")?.textContent?.includes("Importar agenda JSON"));
   });

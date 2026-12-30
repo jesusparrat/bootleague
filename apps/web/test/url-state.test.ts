@@ -146,6 +146,19 @@ describe("url-state (persistencia de pestaña y filtros en la URL con retrocompa
     );
     assert.equal(channelsClean, "/");
 
+    // Al pasar de Canales filtrado a Agenda o Admin, los filtros de Canales tampoco contaminan la URL
+    const agendaClean = buildRelativeUrlWithViewState(
+      { pathname: "/", search: "?category=football", hash: "" },
+      { ...DEFAULT_URL_VIEW_STATE, tab: "agenda", category: "football" },
+    );
+    assert.equal(agendaClean, "/?tab=agenda");
+
+    const adminClean = buildRelativeUrlWithViewState(
+      { pathname: "/", search: "?category=multisport", hash: "" },
+      { ...DEFAULT_URL_VIEW_STATE, tab: "admin", category: "multisport" },
+    );
+    assert.equal(adminClean, "/?tab=admin");
+
     // Round-trip completo
     const reparsed = parseUrlViewState(filtered.slice(1, filtered.indexOf("#")));
     assert.deepEqual(reparsed, {

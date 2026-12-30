@@ -234,7 +234,9 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     logoScheduler?.disconnect();
   }, { once: true });
 
-  const view = buildChannelListView({
+const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
+
+  let view = buildChannelListView({
     channels: state.catalog.channels,
     sourcesForChannel: (channelId) => channelSources(state.catalog, channelId),
     pickPrimarySource: (sources) => firstPlayableSource(sources),
@@ -248,10 +250,27 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     legacyGroup: state.group,
   });
 
-  if (state.channelCategory === "favorites" && view.favoriteCount === 0) {
+  const hideResidualOther = view.categoryCounts.other < MIN_OTHER_CATEGORY_CHIP_COUNT;
+  if (
+    (state.channelCategory === "favorites" && view.favoriteCount === 0)
+    || (state.channelCategory === "other" && hideResidualOther)
+  ) {
     state.channelCategory = "all";
     state.channelSubcategory = "";
     actions.onFilterChange?.("replace");
+    view = buildChannelListView({
+      channels: state.catalog.channels,
+      sourcesForChannel: (channelId) => channelSources(state.catalog, channelId),
+      pickPrimarySource: (sources) => firstPlayableSource(sources),
+      favoriteChannelIds: state.favoriteChannelIds,
+      category: state.channelCategory,
+      subcategory: state.channelSubcategory,
+      query: state.query,
+      activeChannelId: state.activeChannelId,
+      expandedSecondary: state.expandedSecondaryDials,
+      legacySection: state.section,
+      legacyGroup: state.group,
+    });
   }
   if (
     state.channelSubcategory
@@ -294,6 +313,7 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   }
   for (const cat of CHANNEL_CATEGORY_ORDER) {
     const count = view.categoryCounts[cat];
+    if (cat === "other" && count < MIN_OTHER_CATEGORY_CHIP_COUNT) continue;
     if (count > 0 || state.channelCategory === cat) {
       categoryOptions.push({ id: cat, label: CHANNEL_CATEGORY_LABELS[cat], count });
     }
@@ -333,19 +353,6 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     dom.channelSubgroups.hidden = !showSubs;
     dom.channelSubgroups.replaceChildren();
     if (showSubs) {
-      const allSubBtn = document.createElement("button");
-      allSubBtn.type = "button";
-      allSubBtn.className = "channel-sub-chip";
-      allSubBtn.dataset.subcategory = "";
-      allSubBtn.setAttribute("aria-pressed", state.channelSubcategory === "" ? "true" : "false");
-      allSubBtn.textContent = "Todos";
-      allSubBtn.addEventListener("click", () => {
-        if (!state.channelSubcategory) return;
-        state.channelSubcategory = "";
-        renderList(state, actions);
-      });
-      dom.channelSubgroups.append(allSubBtn);
-
       for (const sub of view.subcategoryOptions) {
         const subBtn = document.createElement("button");
         subBtn.type = "button";
@@ -489,8 +496,10 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     const expanded = state.expandedSecondaryDials;
     dom.channelsMoreBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
     dom.channelsMoreBtn.textContent = expanded
-      ? "Ocultar más diales"
-      : `Mostrar más diales (${view.hiddenSecondaryCount})`;
+      ? "Mostrar menos canales"
+      : (view.hiddenSecondaryCount === 1
+        ? "Mostrar 1 canal más"
+        : `Mostrar ${view.hiddenSecondaryCount} canales más`);
   }
 
   if (focusedFavChannelId) {

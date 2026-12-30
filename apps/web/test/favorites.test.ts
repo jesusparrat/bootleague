@@ -127,7 +127,7 @@ describe("visibleChannels y botón estrella accesible en renderList", () => {
     happyWindow?.happyDOM.close();
   });
 
-  it("ordena visibleChannels por favoritos, order y posición original, y renderiza estrella accesible", () => {
+  it("respeta el orden por marca/order en categorías normales sin arrastrar favoritos arriba y agrupa favoritos en su chip dedicado", () => {
     const state = createAppState();
     state.catalog = {
       version: 1,
@@ -147,11 +147,13 @@ describe("visibleChannels y botón estrella accesible en renderList", () => {
     };
     state.favoriteChannelIds = new Set(["ch-a", "obsoleto-999"]);
 
+    // Helper legacy visibleChannels sigue manteniendo orden estable de dominio
     assert.deepEqual(
       visibleChannels(state).map((row) => row.channel.id),
       ["ch-a", "ch-ord1", "ch-ord2", "ch-z"],
     );
 
+    // En renderList (Todos), los favoritos mantienen su orden natural (no rompen bloques de marcas)
     const store = memoryStorage();
     const actions = {
       onPlayChannel() {},
@@ -164,19 +166,51 @@ describe("visibleChannels y botón estrella accesible en renderList", () => {
     };
 
     renderList(state, actions);
+    const renderedIds = [...dom.channels.querySelectorAll<HTMLLIElement>("li.channel")].map((el) => el.dataset.channelId);
+    assert.deepEqual(renderedIds, ["ch-ord1", "ch-ord2", "ch-z", "ch-a"]);
+
     const favButtons = [...dom.channels.querySelectorAll<HTMLButtonElement>(".channel-fav")];
     assert.equal(favButtons.length, 4);
-    assert.equal(favButtons[0]?.getAttribute("aria-pressed"), "true");
-    assert.equal(favButtons[0]?.getAttribute("aria-label"), "Quitar Alfa de favoritos");
-    assert.equal(favButtons[1]?.getAttribute("aria-pressed"), "false");
-    assert.equal(favButtons[1]?.getAttribute("aria-label"), "Añadir Orden 1 a favoritos");
+    const alfaBtn = favButtons.find((btn) => btn.dataset.channelId === "ch-a");
+    assert.equal(alfaBtn?.getAttribute("aria-pressed"), "true");
+    assert.equal(alfaBtn?.getAttribute("aria-label"), "Quitar Alfa de favoritos");
 
-    // Pulsar estrella en Zeta lo sube a favoritos.
+    // Pulsar estrella en Zeta lo añade a favoritos sin alterar el orden natural en Todos
     const zetaBtn = favButtons.find((btn) => btn.dataset.channelId === "ch-z");
     assert.ok(zetaBtn);
     zetaBtn.click();
 
     const namesAfter = [...dom.channels.querySelectorAll(".channel-name")].map((el) => el.textContent);
-    assert.deepEqual(namesAfter, ["Zeta", "Alfa", "Orden 1", "Orden 2"]);
+    assert.deepEqual(namesAfter, ["Orden 1", "Orden 2", "Zeta", "Alfa"]);
+
+    // Al entrar en el chip Favoritos aparecen exactamente los 2 favoritos
+    const favChip = dom.groups.querySelector<HTMLButtonElement>('button[data-category="favorites"]');
+    assert.ok(favChip);
+    assert.equal(favChip.textContent, "Favoritos 2");
+    favChip.click();
+    const favNames = [...dom.channels.querySelectorAll(".channel-name")].map((el) => el.textContent);
+    assert.deepEqual(favNames, ["Zeta", "Alfa"]);
+
+    // El chip residual "Otros" aparece con >= 3 canales y se oculta si solo hay 1-2 canales sueltos (p. ej. Disney Junior)
+    state.catalog.channels = [
+      { ...makeChannel("ch-dj", "Disney Junior"), group: "Infantil", sports: [] },
+      { ...makeChannel("ch-cl", "Clan"), group: "Infantil", sports: [] },
+      { ...makeChannel("ch-bo", "Boing"), group: "Infantil", sports: [] },
+    ];
+    state.catalog.sources = [
+      makeSource("s-dj", "ch-dj"),
+      makeSource("s-cl", "ch-cl"),
+      makeSource("s-bo", "ch-bo"),
+    ];
+    state.channelCategory = "all";
+    renderList(state, actions);
+    assert.ok(dom.groups.querySelector('button[data-category="other"]'));
+
+    state.catalog.channels = [{ ...makeChannel("ch-dj", "Disney Junior"), group: "Infantil", sports: [] }];
+    state.catalog.sources = [makeSource("s-dj", "ch-dj")];
+    state.channelCategory = "other";
+    renderList(state, actions);
+    assert.equal(dom.groups.querySelector('button[data-category="other"]'), null);
+    assert.equal(state.channelCategory, "all");
   });
 });

@@ -62,9 +62,9 @@ export function agendaDeskTabVisible(input: {
 
 export function deskTabsBarVisible(input: {
   agendaVisible: boolean;
-  role: SessionRole | null;
+  role?: SessionRole | null;
 }): boolean {
-  return input.agendaVisible || canManageCatalog(input.role);
+  return input.agendaVisible;
 }
 
 /**
