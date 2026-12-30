@@ -42,8 +42,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.time.Instant
+import java.time.OffsetDateTime
 
 enum class AppScreen {
     Settings,
@@ -186,18 +188,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var defaultServerUrl: String = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
 
     private val invalidSavedUrlAtBoot: String? = run {
-        if (!prefs.isConfigured()) {
-            null
+        val saved = readSavedCredentials() ?: return@run null
+        val savedUrl = saved.first.trim()
+        if (runCatching { GatewayUrl.normalize(savedUrl) }.isFailure) {
+            // No convertimos http:// a https:// en silencio: invalidamos credenciales
+            // y pedimos al usuario confirmar o cambiar el servidor explícitamente.
+            prefs.clear()
+            savedUrl
         } else {
-            val savedUrl = prefs.readGatewayUrl().trim()
-            if (runCatching { GatewayUrl.normalize(savedUrl) }.isFailure) {
-                // No convertimos http:// a https:// en silencio: invalidamos credenciales
-                // y pedimos al usuario confirmar o cambiar el servidor explícitamente.
-                prefs.clear()
-                savedUrl
-            } else {
-                null
-            }
+            null
         }
     }
 
@@ -218,10 +217,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 requiresServerChange = true,
             )
         } else {
+            val saved = readSavedCredentials()?.takeIf { (url, token) ->
+                ConnectionInput.validate(url, token).isSuccess
+            }
             ConnectionUi(
-                gatewayUrl = if (hasValidSavedConnection()) prefs.readGatewayUrl() else defaultServerUrl,
-                token = if (hasValidSavedConnection()) prefs.readToken() else "",
-                authMode = if (hasValidSavedConnection()) {
+                gatewayUrl = saved?.first ?: defaultServerUrl,
+                token = saved?.second ?: "",
+                authMode = if (saved != null) {
                     ConnectionAuthMode.Token
                 } else {
                     ConnectionAuthMode.DeviceFlow
@@ -262,7 +264,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     var onConnectionInvalidated: (() -> Unit)? = null
 
+    internal fun interface Clock {
+        fun nowMs(): Long
+    }
+
     internal var ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    @VisibleForTesting
+    internal var clock: Clock = Clock { System.currentTimeMillis() }
 
     /**
      * Sustituye la comprobación de catálogo posterior al canje en tests JVM.
@@ -278,6 +287,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     @VisibleForTesting
     internal var deviceFlowPollDelayMsOverride: Long? = null
+
+    @VisibleForTesting
+    internal fun httpCacheForTesting(): Cache? = sharedHttpClient.cache
+
+    @VisibleForTesting
+    internal fun clearForTesting() {
+        onCleared()
+    }
 
     @VisibleForTesting
     internal fun configureDefaultServerForTesting(raw: String) {
@@ -301,9 +318,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun hasValidSavedConnection(): Boolean =
-        prefs.isConfigured() &&
-            ConnectionInput.validate(prefs.readGatewayUrl(), prefs.readToken()).isSuccess
+    private fun readSavedCredentials(): Pair<String, String>? {
+        val url = prefs.readGatewayUrl()
+        if (url.isBlank()) return null
+        val token = prefs.readToken() ?: return null
+        if (token.isBlank()) return null
+        return url to token
+    }
+
+    private fun hasValidSavedConnection(): Boolean {
+        val (url, token) = readSavedCredentials() ?: return false
+        return ConnectionInput.validate(url, token).isSuccess
+    }
 
     fun selectPalette(palette: BootLeaguePalette) {
         uiPrefs.savePalette(palette)
@@ -317,9 +343,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun backFromSettings() {
         cancelDeviceFlow()
         cancelConnectionOp()
-        if (prefs.isConfigured()) {
-            val savedUrl = prefs.readGatewayUrl()
-            val savedToken = prefs.readToken()
+        val saved = readSavedCredentials()
+        if (saved != null) {
+            val (savedUrl, savedToken) = saved
             tokenBoundOrigin = GatewayUrl.originOf(savedUrl)
             _connection.value = ConnectionUi(
                 gatewayUrl = savedUrl,
@@ -528,6 +554,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val started = startResult.getOrThrow()
+                var expiresAtMs = resolveDeviceFlowExpiresAtMs(
+                    expiresAt = started.expiresAt,
+                    expiresInSec = started.expiresInSec,
+                    nowMs = clock.nowMs(),
+                )
                 var nextIntervalSec = started.intervalSec.coerceAtLeast(3)
                 _connection.value = _connection.value.copy(
                     busy = false,
@@ -542,9 +573,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 while (deviceFlowGeneration == gen && connectionGeneration == connGen) {
-                    val waitMs = deviceFlowPollDelayMsOverride ?: (nextIntervalSec.toLong() * 1_000L)
+                    val remainingMs = expiresAtMs - clock.nowMs()
+                    if (remainingMs <= 0L) {
+                        markDeviceFlowExpired()
+                        return@launch
+                    }
+                    val rawWaitMs = deviceFlowPollDelayMsOverride ?: (nextIntervalSec.toLong() * 1_000L)
+                    val waitMs = rawWaitMs.coerceAtMost(remainingMs)
                     if (waitMs > 0L) delay(waitMs)
                     if (deviceFlowGeneration != gen || connectionGeneration != connGen) return@launch
+                    if (clock.nowMs() >= expiresAtMs) {
+                        markDeviceFlowExpired()
+                        return@launch
+                    }
 
                     val pollResult = withContext(ioDispatcher) {
                         runSuspendCatchingSuspend {
@@ -559,23 +600,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     if (deviceFlowGeneration != gen || connectionGeneration != connGen) return@launch
                     if (pollResult.isFailure) {
-                        // Error transitorio de red: seguimos intentando sin descartar el código
+                        if (clock.nowMs() >= expiresAtMs) {
+                            markDeviceFlowExpired()
+                            return@launch
+                        }
+                        // Error transitorio de red: seguimos intentando hasta expiresAt sin descartar el código
                         nextIntervalSec = (nextIntervalSec + 2).coerceAtMost(15)
                         continue
                     }
 
                     when (val outcome = pollResult.getOrThrow()) {
                         is DeviceFlowPollOutcome.Pending -> {
+                            parseIsoEpochMs(outcome.expiresAt)?.let { expiresAtMs = it }
                             nextIntervalSec = outcome.intervalSec.coerceAtLeast(3)
                         }
                         is DeviceFlowPollOutcome.SlowDown -> {
                             nextIntervalSec = outcome.retryAfterSec.coerceAtLeast(nextIntervalSec + 2).coerceAtMost(20)
                         }
                         is DeviceFlowPollOutcome.Expired -> {
-                            _connection.value = _connection.value.copy(
-                                deviceFlow = _connection.value.deviceFlow.copy(polling = false, expired = true),
-                                status = outcome.message,
-                            )
+                            markDeviceFlowExpired(outcome.message)
                             return@launch
                         }
                         is DeviceFlowPollOutcome.Failed -> {
@@ -634,6 +677,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun markDeviceFlowExpired(message: String = DEVICE_FLOW_EXPIRED_MESSAGE) {
+        _connection.value = _connection.value.copy(
+            deviceFlow = _connection.value.deviceFlow.copy(polling = false, expired = true),
+            status = message,
+        )
+    }
+
     override fun onCleared() {
         connectionGeneration += 1L
         homeReloadGeneration += 1L
@@ -645,6 +695,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         connectionOpJob = null
         homeReloadJob?.cancel()
         homeReloadJob = null
+        runCatching { sharedHttpClient.cache?.close() }
         super.onCleared()
     }
 
@@ -765,7 +816,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _lastHomeFocusTarget.value = null
             _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
         }
-        prefs.save(saved.gatewayUrl, saved.token)
+        if (!prefs.save(saved.gatewayUrl, saved.token)) {
+            client = null
+            tokenBoundOrigin = null
+            _connection.value = ui.copy(
+                busy = false,
+                status = TOKEN_STORAGE_ERROR_MESSAGE,
+            )
+            return null
+        }
         tokenBoundOrigin = GatewayUrl.originOf(saved.gatewayUrl)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
@@ -810,7 +869,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _lastHomeFocusTarget.value = null
             _home.value = HomeUi(favoriteChannelIds = favoritePrefs.readFavorites())
         }
-        prefs.save(saved.gatewayUrl, saved.token)
+        if (!prefs.save(saved.gatewayUrl, saved.token)) {
+            client = null
+            tokenBoundOrigin = null
+            _connection.value = ui.copy(
+                busy = false,
+                status = TOKEN_STORAGE_ERROR_MESSAGE,
+            )
+            return
+        }
         tokenBoundOrigin = GatewayUrl.originOf(saved.gatewayUrl)
         _connection.value = ui.copy(
             gatewayUrl = saved.gatewayUrl,
@@ -1127,10 +1194,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun rebuildClient() {
-        client = if (!prefs.isConfigured()) {
+        val saved = readSavedCredentials()
+        client = if (saved == null) {
             null
         } else {
-            ConnectionInput.buildClientIfValid(prefs.readGatewayUrl(), prefs.readToken(), sharedHttpClient)
+            ConnectionInput.buildClientIfValid(saved.first, saved.second, sharedHttpClient)
         }
     }
 
@@ -1142,7 +1210,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val HOME_STALE_RELOAD_MS = 30_000L
+        internal const val DEVICE_FLOW_EXPIRED_MESSAGE =
+            "El código de vinculación ha caducado. Genera uno nuevo para continuar."
+        internal const val TOKEN_STORAGE_ERROR_MESSAGE =
+            "No se ha podido guardar la clave de forma segura en este dispositivo."
         internal const val INVALID_SAVED_URL_MESSAGE =
             "La dirección guardada ya no es válida porque HTTP solo se permite en localhost. Usa «Cambiar servidor» para indicar una dirección HTTPS."
+
+        internal fun parseIsoEpochMs(raw: String?): Long? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            return runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+        }
+
+        internal fun resolveDeviceFlowExpiresAtMs(
+            expiresAt: String,
+            expiresInSec: Int,
+            nowMs: Long,
+        ): Long {
+            return parseIsoEpochMs(expiresAt)
+                ?: (nowMs + expiresInSec.coerceAtLeast(1).toLong() * 1_000L)
+        }
     }
 }

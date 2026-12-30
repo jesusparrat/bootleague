@@ -6,8 +6,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
+import es.bootleague.tv.prefs.ConnectionPreferences
+import es.bootleague.tv.prefs.SecretCipher
+import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.update.MainDispatcherRule
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +46,9 @@ import org.robolectric.annotation.Config
 class AppViewModelTest {
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
+
+    @get:Rule
+    val tokenCipherRule = TestTokenCipherRule()
 
     @Before
     fun clearConnectionPrefs() {
@@ -135,6 +142,7 @@ class AppViewModelTest {
             val app = ApplicationProvider.getApplicationContext<Application>()
             val vm = AppViewModel(app)
             vm.ioDispatcher = ioDispatcher
+            vm.clock = AppViewModel.Clock { Instant.parse("2026-12-29T01:00:00Z").toEpochMilli() }
             vm.deviceFlowPollDelayMsOverride = 0L
             vm.startDeviceFlowOverride = {
                 DeviceFlowStartResponse("K7M9-P4X2", "secret-1", "2026-12-29T01:10:00Z", 600, 5)
@@ -151,7 +159,11 @@ class AppViewModelTest {
             }
 
             val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
-            assertEquals("token-de-prueba", stored.getString("bearer_token", ""))
+            assertNull("El token no debe guardarse en texto plano", stored.getString("bearer_token", null))
+            val encrypted = stored.getString("bearer_token_enc", "")
+            assertTrue(encrypted.orEmpty().startsWith("v1:"))
+            assertFalse(encrypted.orEmpty().contains("token-de-prueba"))
+            assertEquals("token-de-prueba", ConnectionPreferences(app).readToken())
             assertEquals("http://127.0.0.1:8080", stored.getString("gateway_url", ""))
             assertEquals("token-de-prueba", vm.connection.value.token)
             assertFalse(
@@ -180,6 +192,7 @@ class AppViewModelTest {
             val app = ApplicationProvider.getApplicationContext<Application>()
             val vm = AppViewModel(app)
             vm.ioDispatcher = ioDispatcher
+            vm.clock = AppViewModel.Clock { Instant.parse("2026-12-29T01:00:00Z").toEpochMilli() }
             vm.deviceFlowPollDelayMsOverride = 0L
             val catalogHang = CompletableDeferred<Unit>()
             vm.startDeviceFlowOverride = {
@@ -197,10 +210,11 @@ class AppViewModelTest {
             }
 
             val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+            assertNull("El token no debe guardarse en texto plano", stored.getString("bearer_token", null))
             assertEquals(
-                "el token tiene que persistirse antes de comprobar el catálogo",
+                "el token tiene que persistirse cifrado antes de comprobar el catálogo",
                 "token-de-prueba",
-                stored.getString("bearer_token", ""),
+                ConnectionPreferences(app).readToken(),
             )
             assertTrue(vm.connection.value.busy)
 
@@ -209,7 +223,8 @@ class AppViewModelTest {
             ioScheduler.advanceUntilIdle()
             mainScheduler.advanceUntilIdle()
 
-            assertEquals("token-de-prueba", stored.getString("bearer_token", ""))
+            assertNull(stored.getString("bearer_token", null))
+            assertEquals("token-de-prueba", ConnectionPreferences(app).readToken())
             assertEquals("token-de-prueba", vm.connection.value.token)
             assertFalse(
                 "busy=${vm.connection.value.busy} status=${vm.connection.value.status}",
@@ -387,5 +402,65 @@ class AppViewModelTest {
         val target = HomeFocusTarget.ChannelCard("ch-tdp")
         assertTrue(HomeFocusResolver.shouldRestoreChannelFocus(target, null, didInitialFocus = true))
         assertFalse(HomeFocusResolver.shouldRestoreChannelFocus(target, target, didInitialFocus = true))
+    }
+
+    @Test
+    fun onCleared_cierraElCacheHttpCompartido() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        val cache = vm.httpCacheForTesting()
+        assertTrue("sharedHttpClient debe tener Cache configurado", cache != null)
+        cache!!.initialize()
+        assertFalse("El Cache HTTP debe estar abierto antes de onCleared()", cache.isClosed)
+
+        vm.clearForTesting()
+
+        assertTrue("El Cache HTTP debe marcarse cerrado tras onCleared()", cache.isClosed)
+        var threwOnFlushAfterClose = false
+        try {
+            cache.flush()
+        } catch (_: IllegalStateException) {
+            threwOnFlushAfterClose = true
+        }
+        assertTrue("El Cache HTTP debe rechazar operaciones tras onCleared()", threwOnFlushAfterClose)
+    }
+
+    @Test
+    fun saveConnection_fallaCerradoSiKeystoreNoPuedeCifrar() {
+        val mainScheduler = TestCoroutineScheduler()
+        val ioScheduler = TestCoroutineScheduler()
+        val mainDispatcher = StandardTestDispatcher(mainScheduler)
+        val ioDispatcher = StandardTestDispatcher(ioScheduler)
+        Dispatchers.setMain(mainDispatcher)
+        ConnectionPreferences.setDefaultCipherFactoryForTesting {
+            object : SecretCipher {
+                override fun encrypt(plaintext: String): String? = null
+                override fun decrypt(ciphertext: String): String? = null
+            }
+        }
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            vm.ioDispatcher = ioDispatcher
+            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+            vm.updateGatewayUrl("http://127.0.0.1:8080")
+            vm.updateToken("token-secreto-sin-cifrar")
+            vm.saveConnection()
+            mainScheduler.advanceUntilIdle()
+            ioScheduler.advanceUntilIdle()
+            mainScheduler.advanceUntilIdle()
+
+            val stored = app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+            assertFalse(vm.hasSavedConnection())
+            assertEquals(AppScreen.Settings, vm.screen.value)
+            assertFalse(vm.connection.value.busy)
+            assertEquals(AppViewModel.TOKEN_STORAGE_ERROR_MESSAGE, vm.connection.value.status)
+            assertNull(stored.getString("bearer_token", null))
+            assertNull(stored.getString("bearer_token_enc", null))
+        } finally {
+            ConnectionPreferences.setDefaultCipherFactoryForTesting { tokenCipherRule.cipher }
+            Dispatchers.resetMain()
+            Dispatchers.setMain(UnconfinedTestDispatcher())
+        }
     }
 }

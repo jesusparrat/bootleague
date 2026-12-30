@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
+import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.update.MainDispatcherRule
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
@@ -42,6 +43,9 @@ import org.robolectric.annotation.Config
 class ServerSwitchIsolationTest {
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
+
+    @get:Rule
+    val tokenCipherRule = TestTokenCipherRule()
 
     @Before
     fun clearPrefs() {
@@ -431,6 +435,7 @@ class ServerSwitchIsolationTest {
             // Credenciales persistidas borradas, cliente anulado y token en memoria vacío.
             assertFalse(vm.hasSavedConnection())
             assertEquals("", prefs.getString("bearer_token", ""))
+            assertEquals("", prefs.getString("bearer_token_enc", ""))
             assertEquals("", prefs.getString("gateway_url", ""))
             assertNull(vm.clientOrNull())
             assertEquals("", vm.connection.value.token)
@@ -475,6 +480,7 @@ class ServerSwitchIsolationTest {
             assertTrue(status.contains("HTTPS", ignoreCase = true))
             assertTrue(status.contains("Cambiar servidor", ignoreCase = true))
             assertEquals("", prefs.getString("bearer_token", ""))
+            assertEquals("", prefs.getString("bearer_token_enc", ""))
         } finally {
             vm.viewModelScope.cancel()
         }

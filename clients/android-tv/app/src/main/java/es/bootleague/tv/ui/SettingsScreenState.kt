@@ -1,5 +1,49 @@
 package es.bootleague.tv.ui
 
+import es.bootleague.tv.ConnectionAuthMode
+
+enum class WelcomeInitialFocusTarget {
+    ServerUrlField,
+    DeviceFlowPrimaryButton,
+}
+
+object WelcomeFocusPolicy {
+    fun showServerEditor(
+        editingWelcomeServer: Boolean,
+        requiresServerChange: Boolean,
+        gatewayUrl: String,
+        authMode: ConnectionAuthMode,
+    ): Boolean = editingWelcomeServer ||
+        requiresServerChange ||
+        gatewayUrl.isBlank() ||
+        authMode == ConnectionAuthMode.Token
+
+    fun resolveInitialFocusTarget(
+        editingWelcomeServer: Boolean,
+        requiresServerChange: Boolean,
+        gatewayUrl: String,
+        authMode: ConnectionAuthMode,
+    ): WelcomeInitialFocusTarget {
+        return if (showServerEditor(editingWelcomeServer, requiresServerChange, gatewayUrl, authMode)) {
+            WelcomeInitialFocusTarget.ServerUrlField
+        } else {
+            WelcomeInitialFocusTarget.DeviceFlowPrimaryButton
+        }
+    }
+
+    fun shouldHandleWelcomeBack(
+        editingWelcomeServer: Boolean,
+        requiresServerChange: Boolean,
+        gatewayUrl: String,
+    ): Boolean = requiresServerChange || (editingWelcomeServer && gatewayUrl.isNotBlank())
+
+    fun shouldCloseWelcomeEditorOnBack(
+        editingWelcomeServer: Boolean,
+        requiresServerChange: Boolean,
+        gatewayUrl: String,
+    ): Boolean = !requiresServerChange && editingWelcomeServer && gatewayUrl.isNotBlank()
+}
+
 enum class ConnectionEditPanel {
     Collapsed,
     ChangeServer,
