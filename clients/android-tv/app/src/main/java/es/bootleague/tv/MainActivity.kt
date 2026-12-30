@@ -154,9 +154,7 @@ class MainActivity : ComponentActivity() {
                         AppScreen.Home -> HomeScreen(
                             ui = home,
                             client = client,
-                            groups = viewModel.groups(),
-                            groupCounts = viewModel.groupCounts(),
-                            channels = viewModel.channelsForHome(),
+                            channelView = viewModel.channelListView(activeChannelId = miniPlayer?.channelId),
                             lastFocusTarget = lastHomeFocusTarget,
                             miniPlayer = miniPlayer,
                             onExpandMiniPlayer = {
@@ -166,9 +164,15 @@ class MainActivity : ComponentActivity() {
                             },
                             onStopMiniPlayer = playbackViewModel::stop,
                             onTab = viewModel::selectHomeTab,
-                            onGroup = viewModel::selectGroup,
-                            onSelectAgendaSport = viewModel::selectAgendaSport,
-                            onToggleShowFinished = viewModel::toggleShowFinishedEvents,
+                            onSelectChannelCategory = viewModel::selectChannelCategory,
+                            onToggleChannelSubcategory = viewModel::toggleChannelSubcategory,
+                            onClearChannelSubcategory = viewModel::clearChannelSubcategory,
+                            onToggleExpandedSecondary = viewModel::toggleExpandedSecondaryChannels,
+                            onCollapseExpandedSecondary = { viewModel.setExpandedSecondaryChannels(false) },
+                            onSelectAgendaDay = viewModel::selectAgendaDay,
+                            onSelectAgendaSportGroup = viewModel::selectAgendaSportGroup,
+                            onToggleAgendaCompetition = viewModel::toggleAgendaCompetition,
+                            onClearAgendaCompetition = viewModel::clearAgendaCompetition,
                             onToggleFavorite = viewModel::toggleFavoriteChannel,
                             onToggleEditingFavorites = viewModel::toggleEditingFavorites,
                             onExitEditingFavorites = { viewModel.setEditingFavorites(false) },
@@ -213,6 +217,12 @@ class MainActivity : ComponentActivity() {
                             PlayerScreen(
                                 state = playbackState,
                                 client = client,
+                                isFavorite = playbackState.channel?.id?.let {
+                                    home.favoriteChannelIds.contains(it)
+                                } == true,
+                                onToggleFavorite = {
+                                    playbackState.channel?.id?.let(viewModel::toggleFavoriteChannel)
+                                },
                                 onSelectSource = playbackViewModel::selectSource,
                                 onTryNextSource = { playbackViewModel.tryNextAlternativeSource() },
                                 onTogglePlayPause = playbackViewModel::togglePlayPause,

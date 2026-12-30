@@ -6,7 +6,9 @@ import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.AppViewModel
 import es.bootleague.tv.HomeFocusTarget
 import es.bootleague.tv.HomeTab
+import es.bootleague.tv.domain.AgendaDayFilter
 import es.bootleague.tv.domain.AgendaEvent
+import es.bootleague.tv.domain.AgendaSportGroup
 import es.bootleague.tv.domain.Catalog
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.MadridServiceDay
@@ -47,7 +49,7 @@ class AgendaParityTest {
         sport: String = "football",
         competition: String = "LaLiga",
         title: String = "Partido $id",
-        startsAt: String = "2026-12-26T20:00:00Z",
+        startsAt: String = "2026-12-30T20:00:00Z",
         timeKnown: Boolean = true,
         broadcasters: List<String> = emptyList(),
         confidence: String = "confirmed",
@@ -63,50 +65,48 @@ class AgendaParityTest {
     )
 
     @Test
-    fun sportFilterOrdersCanonicalSportsFiltersEventsAndPreservesSelectionAcrossTabs() {
+    fun agendaDaySportGroupAndCompetitionFiltersPreserveAcrossTabsAndResetWhenDayLacksSport() {
+        val now = Instant.parse("2026-12-30T15:00:00Z")
         val events = listOf(
-            event("e1", sport = "tennis", competition = "ATP"),
-            event("e2", sport = "football", competition = "LaLiga"),
-            event("e3", sport = "nba", competition = "NBA"),
-            event("e4", sport = "f1", competition = "F1"),
+            event("e1", sport = "football", competition = "LaLiga · J12", startsAt = "2026-12-30T19:00:00Z"),
+            event("e2", sport = "football", competition = "Champions League", startsAt = "2026-12-30T20:00:00Z"),
+            event("e3", sport = "other", competition = "Euroliga · J20", startsAt = "2026-12-30T19:30:00Z"),
+            event("e4", sport = "f1", competition = "Fórmula 1", startsAt = "2026-12-31T14:00:00Z"),
         )
-
-        assertEquals(
-            listOf("all", "football", "f1", "nba", "tennis"),
-            AgendaListModel.availableSports(events),
-        )
-        assertEquals("Todos", AgendaListModel.sportLabel("all"))
-        assertEquals("Fútbol", AgendaListModel.sportLabel("football"))
-        assertEquals("Fórmula 1", AgendaListModel.sportLabel("f1"))
-        assertEquals("NBA", AgendaListModel.sportLabel("nba"))
-        assertEquals("Tenis", AgendaListModel.sportLabel("tennis"))
-
-        assertEquals(
-            listOf("e3"),
-            AgendaListModel.filterBySport(events, "nba").map { it.id },
-        )
-        assertEquals(
-            events.map { it.id },
-            AgendaListModel.filterBySport(events, AgendaListModel.ALL_SPORTS).map { it.id },
-        )
-        assertEquals("nba", AgendaListModel.resolveSelectedSport(events, "nba"))
-        assertEquals(AgendaListModel.ALL_SPORTS, AgendaListModel.resolveSelectedSport(events, "motogp"))
 
         val vm = AppViewModel(app)
         vm.setCatalogForTesting(Catalog(version = 1, events = events))
         vm.selectHomeTab(HomeTab.Agenda)
-        vm.selectAgendaSport("nba")
-        assertEquals("nba", vm.home.value.selectedAgendaSport)
+        vm.selectAgendaSportGroup(AgendaSportGroup.Football)
+        vm.toggleAgendaCompetition("laliga")
 
-        // Salir a Canales y volver a Agenda conserva el deporte seleccionado
+        assertEquals(AgendaDayFilter.Today, vm.home.value.selectedAgendaDay)
+        assertEquals(AgendaSportGroup.Football, vm.home.value.selectedAgendaSportGroup)
+        assertEquals("laliga", vm.home.value.selectedAgendaCompetition)
+
+        val filteredView = vm.agendaViewForHome(now)
+        assertEquals(listOf("e1"), filteredView.visibleEvents.map { it.id })
+
+        // Toggle del mismo sub-chip de competición lo desactiva
+        vm.toggleAgendaCompetition("laliga")
+        assertEquals("", vm.home.value.selectedAgendaCompetition)
+
+        // Salir a Canales y volver a Agenda conserva el grupo deportivo
         vm.selectHomeTab(HomeTab.Channels)
-        assertEquals("nba", vm.home.value.selectedAgendaSport)
+        assertEquals(AgendaSportGroup.Football, vm.home.value.selectedAgendaSportGroup)
         vm.selectHomeTab(HomeTab.Agenda)
-        assertEquals("nba", vm.home.value.selectedAgendaSport)
+        assertEquals(AgendaSportGroup.Football, vm.home.value.selectedAgendaSportGroup)
+
+        // Cambiar a Mañana donde no hay fútbol resetea a Todos automáticamente
+        vm.selectAgendaDay(AgendaDayFilter.Tomorrow, now = now)
+        assertEquals(AgendaDayFilter.Tomorrow, vm.home.value.selectedAgendaDay)
+        assertEquals(AgendaSportGroup.All, vm.home.value.selectedAgendaSportGroup)
+        assertEquals("", vm.home.value.selectedAgendaCompetition)
+        assertEquals(listOf("e4"), vm.agendaViewForHome(now).visibleEvents.map { it.id })
     }
 
     @Test
-    fun enrichedRowFormatsSportCompetitionBroadcastersProvisionalAndAlternatives() {
+    fun enrichedRowFormatsSportGroupCompetitionAndEliminatesEmisorasDuplicationWhenMatched() {
         val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
         val c2 = Channel(id = "ch2", name = "M+ LaLiga", group = "Deportes")
         val tentative = event(
@@ -127,12 +127,16 @@ class AgendaParityTest {
         assertTrue(AgendaListModel.isProvisional(tentative))
         assertFalse(AgendaListModel.isProvisional(nba))
         assertEquals("Fútbol · LaLiga", AgendaListModel.formatSportCompetition(tentative))
-        assertEquals("NBA", AgendaListModel.formatSportCompetition(nba))
+        assertEquals("Baloncesto · NBA", AgendaListModel.formatSportCompetition(nba))
 
+        // Cuando ya hay canales coincidentes NO duplica "Emisoras:"
         assertEquals(
-            "DAZN LaLiga · M+ LaLiga · Emisoras: DAZN, Movistar",
+            "DAZN LaLiga · M+ LaLiga",
             AgendaListModel.formatSecondaryMeta(tentative, listOf(c1, c2)),
         )
+        assertFalse(AgendaListModel.formatSecondaryMeta(tentative, listOf(c1, c2)).contains("Emisoras:"))
+
+        // Cuando NO hay canales coincidentes sí informa de las emisoras del evento
         assertEquals(
             "Sin canal asignado · Emisoras: DAZN, Movistar",
             AgendaListModel.formatSecondaryMeta(tentative, emptyList()),

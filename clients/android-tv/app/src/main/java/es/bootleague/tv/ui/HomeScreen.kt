@@ -3,6 +3,7 @@ package es.bootleague.tv.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,12 +20,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,9 +40,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,15 +54,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import es.bootleague.tv.AppViewModel
 import es.bootleague.tv.HomeFocusResolver
 import es.bootleague.tv.HomeFocusTarget
 import es.bootleague.tv.HomeTab
 import es.bootleague.tv.HomeUi
+import es.bootleague.tv.domain.AgendaDayFilter
 import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.AgendaEventTemporalStatus
+import es.bootleague.tv.domain.AgendaSportGroup
+import es.bootleague.tv.domain.AgendaView
 import es.bootleague.tv.domain.Channel
-import es.bootleague.tv.domain.EventAgendaFormat
+import es.bootleague.tv.domain.ChannelCategoryFilter
+import es.bootleague.tv.domain.ChannelListViewResult
+import es.bootleague.tv.domain.ChannelTaxonomy
 import es.bootleague.tv.domain.MadridServiceDay
 import es.bootleague.tv.domain.SignalSegment
 import es.bootleague.tv.domain.SourceHealth
@@ -84,17 +94,21 @@ private const val AGENDA_CLOCK_REFRESH_MS = 60_000L
 fun HomeScreen(
     ui: HomeUi,
     client: GatewayClient?,
-    groups: List<String>,
-    groupCounts: Map<String, Int>,
-    channels: List<AppViewModel.ChannelRow>,
+    channelView: ChannelListViewResult,
     lastFocusTarget: HomeFocusTarget?,
     miniPlayer: HomeMiniPlayerModel? = null,
     onExpandMiniPlayer: () -> Unit = {},
     onStopMiniPlayer: () -> Unit = {},
     onTab: (HomeTab) -> Unit,
-    onGroup: (String) -> Unit,
-    onSelectAgendaSport: (String) -> Unit = {},
-    onToggleShowFinished: () -> Unit = {},
+    onSelectChannelCategory: (ChannelCategoryFilter) -> Unit,
+    onToggleChannelSubcategory: (String) -> Unit = {},
+    onClearChannelSubcategory: () -> Unit = {},
+    onToggleExpandedSecondary: () -> Unit = {},
+    onCollapseExpandedSecondary: () -> Unit = {},
+    onSelectAgendaDay: (AgendaDayFilter) -> Unit = {},
+    onSelectAgendaSportGroup: (AgendaSportGroup) -> Unit = {},
+    onToggleAgendaCompetition: (String) -> Unit = {},
+    onClearAgendaCompetition: () -> Unit = {},
     onToggleFavorite: (String) -> Unit = {},
     onToggleEditingFavorites: () -> Unit = {},
     onExitEditingFavorites: () -> Unit = {},
@@ -134,15 +148,29 @@ fun HomeScreen(
         }
     }
 
-    // Atrás sale primero del modo de edición de favoritos; desde Agenda vuelve a Canales;
-    // desde un grupo filtrado vuelve a "Todos".
+    val hasActiveChannelFilter = ui.selectedChannelSubcategory.isNotEmpty() ||
+        ui.expandedSecondaryChannels ||
+        ui.selectedChannelCategory != ChannelCategoryFilter.All
+
+    // BackHandler ordenado:
+    // 1. Modo edición de favoritos -> salir de edición
+    // 2. En Agenda: competición -> deporte -> Mañana a Hoy -> volver a Canales
+    // 3. En Canales: subcategoría -> plegar secundarios -> categoría a Todos
     BackHandler(
-        enabled = ui.editingFavorites || ui.selectedTab == HomeTab.Agenda || ui.selectedGroup != "Todos",
+        enabled = ui.editingFavorites || ui.selectedTab == HomeTab.Agenda || hasActiveChannelFilter,
     ) {
         when {
             ui.editingFavorites -> onExitEditingFavorites()
-            ui.selectedTab == HomeTab.Agenda -> onTab(HomeTab.Channels)
-            ui.selectedGroup != "Todos" -> onGroup("Todos")
+            ui.selectedTab == HomeTab.Agenda -> when {
+                ui.selectedAgendaCompetition.isNotEmpty() -> onClearAgendaCompetition()
+                ui.selectedAgendaSportGroup != AgendaSportGroup.All -> onSelectAgendaSportGroup(AgendaSportGroup.All)
+                ui.selectedAgendaDay != AgendaDayFilter.Today -> onSelectAgendaDay(AgendaDayFilter.Today)
+                else -> onTab(HomeTab.Channels)
+            }
+            ui.selectedChannelSubcategory.isNotEmpty() -> onClearChannelSubcategory()
+            ui.expandedSecondaryChannels -> onCollapseExpandedSecondary()
+            ui.selectedChannelCategory != ChannelCategoryFilter.All ->
+                onSelectChannelCategory(ChannelCategoryFilter.All)
         }
     }
 
@@ -325,10 +353,12 @@ fun HomeScreen(
             ui.selectedTab == HomeTab.Agenda -> {
                 AgendaTab(
                     events = ui.events,
-                    selectedSport = ui.selectedAgendaSport,
-                    onSelectSport = onSelectAgendaSport,
-                    showFinished = ui.showFinishedEvents,
-                    onToggleShowFinished = onToggleShowFinished,
+                    selectedDay = ui.selectedAgendaDay,
+                    selectedSportGroup = ui.selectedAgendaSportGroup,
+                    selectedCompetition = ui.selectedAgendaCompetition,
+                    onSelectDay = onSelectAgendaDay,
+                    onSelectSportGroup = onSelectAgendaSportGroup,
+                    onToggleCompetition = onToggleAgendaCompetition,
                     lastFocusTarget = lastFocusTarget,
                     matchedChannels = matchedChannels,
                     onPlayEventChannel = onPlayEventChannel,
@@ -337,15 +367,14 @@ fun HomeScreen(
             else -> {
                 ChannelsTab(
                     client = client,
-                    groups = groups,
-                    groupCounts = groupCounts,
-                    selectedGroup = ui.selectedGroup,
-                    channels = channels,
-                    favoriteChannelIds = ui.favoriteChannelIds,
+                    channelView = channelView,
+                    expandedSecondary = ui.expandedSecondaryChannels,
                     editingFavorites = ui.editingFavorites,
                     activePlayingChannelId = miniPlayer?.channelId,
                     lastFocusTarget = lastFocusTarget,
-                    onGroup = onGroup,
+                    onSelectCategory = onSelectChannelCategory,
+                    onToggleSubcategory = onToggleChannelSubcategory,
+                    onToggleExpandedSecondary = onToggleExpandedSecondary,
                     onToggleFavorite = onToggleFavorite,
                     onToggleEditingFavorites = onToggleEditingFavorites,
                     onPlayChannel = onPlayChannel,
@@ -359,51 +388,88 @@ fun HomeScreen(
 @Composable
 private fun ChannelsTab(
     client: GatewayClient?,
-    groups: List<String>,
-    groupCounts: Map<String, Int>,
-    selectedGroup: String,
-    channels: List<AppViewModel.ChannelRow>,
-    favoriteChannelIds: Set<String>,
+    channelView: ChannelListViewResult,
+    expandedSecondary: Boolean,
     editingFavorites: Boolean,
     activePlayingChannelId: String?,
     lastFocusTarget: HomeFocusTarget?,
-    onGroup: (String) -> Unit,
+    onSelectCategory: (ChannelCategoryFilter) -> Unit,
+    onToggleSubcategory: (String) -> Unit,
+    onToggleExpandedSecondary: () -> Unit,
     onToggleFavorite: (String) -> Unit,
     onToggleEditingFavorites: () -> Unit,
     onPlayChannel: (Channel) -> Unit,
 ) {
     val palette = BootLeagueThemeTokens.palette
-    val listState = rememberLazyListState()
+    val categoryListState = rememberLazyListState()
+    val subcategoryListState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val targetChannelFocus = remember { FocusRequester() }
-    val targetChannelId = remember(channels, lastFocusTarget) {
-        HomeFocusResolver.resolveChannelId(channels, lastFocusTarget)
+    val expandToggleFocus = remember { FocusRequester() }
+
+    val visibleRows = channelView.visibleRows
+    val hasChannels = visibleRows.isNotEmpty()
+    val currentVisibleRows by rememberUpdatedState(visibleRows)
+    val targetChannelId = remember(visibleRows, lastFocusTarget) {
+        HomeFocusResolver.resolveChannelIdFromIds(
+            channelIds = visibleRows.map { it.channel.id },
+            target = lastFocusTarget,
+        )
     }
 
-    LaunchedEffect(selectedGroup, groups) {
-        val selectedIndex = groups.indexOf(selectedGroup)
+    var restoredTarget by remember { mutableStateOf<HomeFocusTarget?>(null) }
+    var didInitialFocus by remember { mutableStateOf(false) }
+    var keepFocusOnExpandToggle by remember { mutableStateOf(false) }
+
+    LaunchedEffect(channelView.effectiveCategory, channelView.categoryChips) {
+        val selectedIndex = channelView.categoryChips.indexOfFirst {
+            it.filter == channelView.effectiveCategory
+        }
         if (selectedIndex >= 0) {
-            listState.animateScrollToItem(selectedIndex)
+            categoryListState.animateScrollToItem(selectedIndex)
         }
     }
 
-    // Foco inicial en la primera tarjeta de canal o restauración al canal de origen al volver
-    LaunchedEffect(targetChannelId, channels.size) {
-        if (targetChannelId != null) {
-            val targetIndex = channels.indexOfFirst { it.channel.id == targetChannelId }
-            if (targetIndex >= 0) {
-                gridState.scrollToItem(targetIndex)
-                withFrameNanos { }
-                runCatching { targetChannelFocus.requestFocus() }
+    // Foco inicial en la primera tarjeta o restauración al volver del reproductor.
+    // Nunca reacciona a cambios de categoría, subcategoría ni tamaño de lista para
+    // no robar el foco D-pad cuando el usuario pulsa chips de filtro.
+    LaunchedEffect(lastFocusTarget, hasChannels) {
+        if (!hasChannels) return@LaunchedEffect
+        if (!HomeFocusResolver.shouldRestoreChannelFocus(lastFocusTarget, restoredTarget, didInitialFocus)) {
+            return@LaunchedEffect
+        }
+        val rowsSnapshot = currentVisibleRows
+        val resolvedId = HomeFocusResolver.resolveChannelIdFromIds(
+            channelIds = rowsSnapshot.map { it.channel.id },
+            target = lastFocusTarget,
+        ) ?: return@LaunchedEffect
+        val targetIndex = rowsSnapshot.indexOfFirst { it.channel.id == resolvedId }
+        if (targetIndex >= 0) {
+            gridState.scrollToItem(targetIndex)
+            withFrameNanos { }
+            runCatching { targetChannelFocus.requestFocus() }
+            if (lastFocusTarget is HomeFocusTarget.ChannelCard) {
+                restoredTarget = lastFocusTarget
             }
+            didInitialFocus = true
+        }
+    }
+
+    // Conserva el foco D-pad en el botón "Mostrar N canales más" / "Mostrar menos canales" al alternar
+    LaunchedEffect(expandedSecondary) {
+        if (keepFocusOnExpandToggle) {
+            keepFocusOnExpandToggle = false
+            gridState.scrollToItem(currentVisibleRows.size)
+            withFrameNanos { }
+            runCatching { expandToggleFocus.requestFocus() }
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = 20.dp),
+            .padding(top = 18.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -411,23 +477,24 @@ private fun ChannelsTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             LazyRow(
-                state = listState,
+                state = categoryListState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                itemsIndexed(groups, key = { _, group -> group }) { index, group ->
-                    val selected = group == selectedGroup
-                    val count = groupCounts[group]
-                    val chipLabel = if (count != null) "$group ($count)" else group
+                itemsIndexed(
+                    channelView.categoryChips,
+                    key = { _, chip -> chip.filter.key },
+                ) { index, chip ->
+                    val selected = chip.filter == channelView.effectiveCategory
                     TvChip(
-                        text = chipLabel,
+                        text = "${chip.label} · ${chip.count}",
                         selected = selected,
-                        onClick = { onGroup(group) },
+                        onClick = { onSelectCategory(chip.filter) },
                         onFocusChanged = { isFocused ->
                             if (isFocused) {
                                 scope.launch {
-                                    listState.animateScrollToItem(index)
+                                    categoryListState.animateScrollToItem(index)
                                 }
                             }
                         },
@@ -441,6 +508,37 @@ private fun ChannelsTab(
             )
         }
 
+        // Subcategorías discretas (>= 2 opciones), toggleables sin chip "Todos"
+        if (channelView.subcategoryOptions.size >= 2) {
+            LazyRow(
+                state = subcategoryListState,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+            ) {
+                itemsIndexed(
+                    channelView.subcategoryOptions,
+                    key = { _, sub -> sub.key },
+                ) { index, sub ->
+                    val selected = sub.key == channelView.effectiveSubcategory
+                    TvChip(
+                        text = "${sub.label} ${sub.count}",
+                        selected = selected,
+                        onClick = { onToggleSubcategory(sub.key) },
+                        onFocusChanged = { isFocused ->
+                            if (isFocused) {
+                                scope.launch {
+                                    subcategoryListState.animateScrollToItem(index)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
         if (editingFavorites) {
             Text(
                 text = "Pulsa OK en un canal para marcarlo o quitarlo de favoritos. Pulsa Atrás al terminar.",
@@ -450,7 +548,7 @@ private fun ChannelsTab(
             )
         }
 
-        if (channels.isEmpty()) {
+        if (visibleRows.isEmpty()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -458,17 +556,18 @@ private fun ChannelsTab(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Sin canales en este grupo.",
+                    text = "Sin canales en esta categoría.",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.ink,
                 )
                 Text(
-                    text = "Elige otro grupo o añade canales desde la web de BootLeague.",
+                    text = "Elige otra categoría o añade canales desde la web de BootLeague.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.ink2,
                 )
             }
         } else {
+            val canToggleSecondary = !channelView.isAutoExpanded && channelView.secondaryRows.isNotEmpty()
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 260.dp),
                 state = gridState,
@@ -479,9 +578,9 @@ private fun ChannelsTab(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 24.dp),
             ) {
-                items(channels, key = { it.channel.id }) { row ->
+                items(visibleRows, key = { it.channel.id }) { row ->
                     val aggregatedHealth = SourceHealthLabel.aggregateChannelHealth(row.sources)
-                    val isFavorite = favoriteChannelIds.contains(row.channel.id)
+                    val isFavorite = row.isFavorite
                     val isPlayingNow = row.channel.id == activePlayingChannelId
                     val cardModifier = if (row.channel.id == targetChannelId) {
                         Modifier
@@ -519,13 +618,13 @@ private fun ChannelsTab(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    verticalAlignment = Alignment.Top,
                                 ) {
                                     Text(
                                         text = row.channel.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         color = palette.ink,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                     )
@@ -560,11 +659,11 @@ private fun ChannelsTab(
                                 } else {
                                     "${row.sources.size} fuentes"
                                 }
-                                val groupName = row.channel.group.trim()
                                 val metaParts = buildList {
                                     if (isFavorite) add("Favorito")
-                                    if (groupName.isNotEmpty()) add(groupName)
+                                    add(row.classification.category.label)
                                     add(sourceCountLabel)
+                                    if (row.primary.isDirectHls()) add("HLS")
                                 }
                                 val quality = row.primary.quality
                                 Row(
@@ -599,6 +698,30 @@ private fun ChannelsTab(
                         Spacer(modifier = Modifier.height(12.dp))
 
                         SignalBarIndicator(health = aggregatedHealth)
+                    }
+                }
+
+                if (canToggleSecondary) {
+                    item(
+                        key = "toggle_secondary_channels",
+                        span = { GridItemSpan(maxLineSpan) },
+                    ) {
+                        TvButton(
+                            text = ChannelTaxonomy.secondaryToggleLabel(
+                                expanded = expandedSecondary,
+                                hiddenCount = channelView.hiddenSecondaryCount,
+                            ),
+                            variant = TvButtonVariant.Secondary,
+                            focusScale = TvFullWidthFocusScale,
+                            onClick = {
+                                keepFocusOnExpandToggle = true
+                                onToggleExpandedSecondary()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                                .focusRequester(expandToggleFocus),
+                        )
                     }
                 }
             }
@@ -644,14 +767,16 @@ private fun SignalBarIndicator(health: SourceHealth) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
 private fun AgendaTab(
     events: List<AgendaEvent>,
-    selectedSport: String,
-    onSelectSport: (String) -> Unit,
-    showFinished: Boolean,
-    onToggleShowFinished: () -> Unit,
+    selectedDay: AgendaDayFilter,
+    selectedSportGroup: AgendaSportGroup,
+    selectedCompetition: String,
+    onSelectDay: (AgendaDayFilter) -> Unit,
+    onSelectSportGroup: (AgendaSportGroup) -> Unit,
+    onToggleCompetition: (String) -> Unit,
     lastFocusTarget: HomeFocusTarget?,
     matchedChannels: (AgendaEvent) -> List<Channel>,
     onPlayEventChannel: (AgendaEvent, Channel) -> Unit,
@@ -689,19 +814,17 @@ private fun AgendaTab(
         return
     }
 
-    val availableSports = remember(events) {
-        AgendaListModel.availableSports(events)
-    }
-    val sportFilteredEvents = remember(events, selectedSport) {
-        AgendaListModel.filterBySport(events, selectedSport)
-    }
-    val visibleEvents = remember(sportFilteredEvents, now, showFinished) {
-        MadridServiceDay.filterVisibleAgendaEvents(
-            events = sportFilteredEvents,
+    val agendaView = remember(events, selectedDay, selectedSportGroup, selectedCompetition, now) {
+        AgendaView.buildAgendaView(
+            events = events,
+            day = selectedDay,
+            sportGroup = selectedSportGroup,
+            competition = selectedCompetition,
             now = now,
-            showFinished = showFinished,
+            showFinished = false,
         )
     }
+    val visibleEvents = agendaView.visibleEvents
     val grouped = remember(visibleEvents, now) {
         MadridServiceDay.groupEvents(visibleEvents, now = now)
     }
@@ -711,6 +834,7 @@ private fun AgendaTab(
     val currentAgendaRows by rememberUpdatedState(agendaRows)
     val agendaListState = rememberLazyListState()
     val sportChipListState = rememberLazyListState()
+    val compChipListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val targetAgendaFocus = remember { FocusRequester() }
     val eventFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -785,24 +909,48 @@ private fun AgendaTab(
                 .fillMaxSize()
                 .padding(top = 16.dp),
         ) {
+            // Fila principal de filtros: selector Hoy | Mañana + grupos de deporte con conteo real
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AgendaView.DAY_OPTIONS.forEach { dayOption ->
+                        TvChip(
+                            text = dayOption.label,
+                            selected = selectedDay == dayOption,
+                            onClick = { onSelectDay(dayOption) },
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(palette.lineStrong),
+                )
+
                 LazyRow(
                     state = sportChipListState,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    itemsIndexed(availableSports, key = { _, sport -> sport }) { index, sport ->
+                    itemsIndexed(
+                        agendaView.sportOptions,
+                        key = { _, opt -> opt.group.name },
+                    ) { index, option ->
                         TvChip(
-                            text = AgendaListModel.sportLabel(sport),
-                            selected = sport == selectedSport,
-                            onClick = { onSelectSport(sport) },
+                            text = option.chipText,
+                            selected = option.group == agendaView.effectiveSportGroup,
+                            onClick = { onSelectSportGroup(option.group) },
                             onFocusChanged = { isFocused ->
                                 if (isFocused) {
                                     scope.launch {
@@ -813,22 +961,36 @@ private fun AgendaTab(
                         )
                     }
                 }
-                val countLabel = if (visibleEvents.size == 1) {
-                    "1 evento"
-                } else {
-                    "${visibleEvents.size} eventos"
+            }
+
+            // Sub-chips dinámicos de competición (solo con deporte seleccionado y >= 2 competiciones, sin "Todas")
+            if (agendaView.competitionOptions.size >= 2) {
+                LazyRow(
+                    state = compChipListState,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                ) {
+                    itemsIndexed(
+                        agendaView.competitionOptions,
+                        key = { _, comp -> comp.key },
+                    ) { index, comp ->
+                        TvChip(
+                            text = "${comp.label} ${comp.count}",
+                            selected = comp.key == agendaView.effectiveCompetition,
+                            onClick = { onToggleCompetition(comp.key) },
+                            onFocusChanged = { isFocused ->
+                                if (isFocused) {
+                                    scope.launch {
+                                        compChipListState.animateScrollToItem(index)
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
-                Text(
-                    text = countLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                    maxLines = 1,
-                )
-                TvChip(
-                    text = "Ver terminados",
-                    selected = showFinished,
-                    onClick = onToggleShowFinished,
-                )
             }
 
             if (visibleEvents.isEmpty()) {
@@ -838,15 +1000,15 @@ private fun AgendaTab(
                         .padding(top = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val emptyTitle = if (sportFilteredEvents.isEmpty()) {
-                        "No hay eventos para este deporte."
-                    } else {
-                        "No hay eventos próximos ni en directo."
+                    val emptyTitle = when (selectedDay) {
+                        AgendaDayFilter.Today -> "No hay más eventos hoy."
+                        AgendaDayFilter.Tomorrow -> "No hay eventos para mañana."
+                        AgendaDayFilter.All -> "No hay eventos próximos ni en directo."
                     }
-                    val emptySubtitle = if (sportFilteredEvents.isEmpty()) {
-                        "Elige otro deporte o pulsa «Todos» para ver la agenda completa."
-                    } else {
-                        "Activa «Ver terminados» para consultar los eventos anteriores."
+                    val emptySubtitle = when (selectedDay) {
+                        AgendaDayFilter.Today -> "Prueba en Mañana para ver la programación siguiente."
+                        AgendaDayFilter.Tomorrow -> "Prueba en Hoy para consultar los partidos en curso o próximos."
+                        AgendaDayFilter.All -> "Elige otro deporte para ver más eventos."
                     }
                     Text(
                         text = emptyTitle,
@@ -864,7 +1026,7 @@ private fun AgendaTab(
                     state = agendaListState,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
                 ) {
                     items(agendaRows, key = { it.key }) { row ->
                         when (row) {
@@ -906,11 +1068,7 @@ private fun AgendaTab(
                                 val matches = row.matches
                                 val primaryChannel = row.primaryChannel
                                 val temporalStatus = MadridServiceDay.agendaEventTemporalStatus(event, now)
-                                val timeLabel = if (event.timeKnown) {
-                                    EventAgendaFormat.formatWhenLabel(event)
-                                } else {
-                                    "Hora por confirmar"
-                                }
+                                val timeLabel = AgendaView.formatHumanAgendaTime(event)
                                 val sportCompetition = AgendaListModel.formatSportCompetition(event)
                                 val isProvisional = AgendaListModel.isProvisional(event)
                                 val hasAlternatives = AgendaListModel.hasAlternativeChannels(matches)
@@ -940,17 +1098,6 @@ private fun AgendaTab(
                                                 modifier = Modifier
                                                     .clip(TvShape)
                                                     .background(palette.primary)
-                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                            )
-                                        } else if (temporalStatus == AgendaEventTemporalStatus.Finished) {
-                                            Text(
-                                                text = "Terminado",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = palette.ink2,
-                                                maxLines = 1,
-                                                modifier = Modifier
-                                                    .clip(TvShape)
-                                                    .border(1.dp, palette.lineStrong, TvShape)
                                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                                             )
                                         }
@@ -1065,11 +1212,8 @@ private fun AgendaTab(
 
         if (activePickerRow != null) {
             val pickerEvent = activePickerRow.item.event
-            val pickerTime = if (pickerEvent.timeKnown) {
-                EventAgendaFormat.formatWhenLabel(pickerEvent)
-            } else {
-                "Hora por confirmar"
-            }
+            val pickerTime = AgendaView.formatHumanAgendaTime(pickerEvent)
+            val pickerScrollState = rememberScrollState()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1079,10 +1223,15 @@ private fun AgendaTab(
                 Column(
                     modifier = Modifier
                         .widthIn(min = 380.dp, max = 560.dp)
+                        .heightIn(max = 520.dp)
                         .clip(TvShape)
                         .background(palette.surface)
                         .border(width = 1.dp, color = palette.lineStrong, shape = TvShape)
-                        .padding(24.dp),
+                        .padding(24.dp)
+                        .focusProperties {
+                            exit = { FocusRequester.Cancel }
+                        }
+                        .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
@@ -1097,7 +1246,13 @@ private fun AgendaTab(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(pickerScrollState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         activePickerRow.matches.forEachIndexed { index, channel ->
                             val label = if (index == 0) {
                                 "${channel.name} (Principal)"
@@ -1111,6 +1266,7 @@ private fun AgendaTab(
                                 } else {
                                     TvButtonVariant.Secondary
                                 },
+                                focusScale = TvFullWidthFocusScale,
                                 onClick = {
                                     pickerState = AgendaChannelPickerStateMachine.onChannelSelected()
                                     onPlayEventChannel(pickerEvent, channel)

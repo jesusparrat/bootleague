@@ -1,5 +1,6 @@
 package es.bootleague.tv.domain
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -258,5 +259,64 @@ class SourceOrderingTest {
         assertTrue(ordered[0].isDirectHls())
         assertFalse(ordered[1].isDirectHls())
         assertTrue(ordered[2].isDirectHls())
+    }
+
+    @Test
+    fun deserializaFuenteHlsConClaveJsonHlsUrlYValidaUrlsSeguras() {
+        val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+        val tdtJson = """
+            {
+              "id": "src-tdt-la1",
+              "channelId": "$channelId",
+              "acestreamId": "",
+              "kind": "hls",
+              "hlsUrl": "https://rtve.ejemplo.test/la1/master.m3u8?token=abc",
+              "quality": "FHD",
+              "label": "TDT Directo",
+              "priority": 0,
+              "health": { "checks": 2, "ok": 2, "lastOkAt": "2026-12-30T10:00:00Z" }
+            }
+        """.trimIndent()
+
+        val source = json.decodeFromString(Source.serializer(), tdtJson)
+        assertEquals("https://rtve.ejemplo.test/la1/master.m3u8?token=abc", source.directHlsUrl())
+        assertTrue(source.isDirectHls())
+        assertTrue(source.isPlayable())
+
+        val loopbackHls = Source(
+            id = "src-loopback",
+            channelId = channelId,
+            acestreamId = "",
+            kind = "hls",
+            hlsUrl = "http://127.0.0.1:8080/live.m3u8",
+        )
+        assertEquals("http://127.0.0.1:8080/live.m3u8", loopbackHls.directHlsUrl())
+        assertTrue(loopbackHls.isDirectHls())
+        assertTrue(loopbackHls.isPlayable())
+
+        // URLs no HTTPS fuera de loopback, esquemas no HTTP(S) o con credenciales se rechazan
+        val unsafeUrls = listOf(
+            "http://stream.ejemplo.test/live.m3u8",
+            "http://192.168.1.20:8080/live.m3u8",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://user:pass@stream.ejemplo.test/live.m3u8",
+            "https://stream.ejemplo.test/live\n.m3u8",
+        )
+        for (bad in unsafeUrls) {
+            val badSource = Source(
+                id = "src-bad",
+                channelId = channelId,
+                acestreamId = "",
+                kind = "hls",
+                hlsUrl = bad,
+            )
+            assertNull("Debía rechazar $bad", badSource.directHlsUrl())
+            assertFalse("Debía rechazar isDirectHls para $bad", badSource.isDirectHls())
+            assertFalse("Debía rechazar isPlayable para $bad", badSource.isPlayable())
+        }
     }
 }
