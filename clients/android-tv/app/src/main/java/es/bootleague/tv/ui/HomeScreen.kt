@@ -838,6 +838,14 @@ private fun AgendaTab(
     val scope = rememberCoroutineScope()
     val targetAgendaFocus = remember { FocusRequester() }
     val eventFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val visibleEventIds = remember(agendaRows) {
+        agendaRows
+            .filterIsInstance<AgendaListRow.EventRow>()
+            .mapTo(mutableSetOf()) { it.item.event.id }
+    }
+    LaunchedEffect(visibleEventIds) {
+        eventFocusRequesters.keys.retainAll(visibleEventIds)
+    }
     val pickerPrimaryFocus = remember { FocusRequester() }
     val targetEventId = remember(agendaRows, lastFocusTarget) {
         AgendaListModel.resolveTargetEventId(agendaRows, lastFocusTarget)

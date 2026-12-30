@@ -9,6 +9,7 @@ import es.bootleague.tv.AppViewModel
 import es.bootleague.tv.BuildConfig
 import es.bootleague.tv.ConnectionAuthMode
 import es.bootleague.tv.prefs.ConnectionPreferences
+import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.update.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -16,6 +17,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -30,6 +32,9 @@ import org.robolectric.annotation.Config
 class DefaultServerConfigTest {
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
+
+    @get:Rule
+    val tokenCipherRule = TestTokenCipherRule()
 
     private lateinit var app: Application
 
@@ -126,7 +131,7 @@ class DefaultServerConfigTest {
             .getString("server_history", "")
             .orEmpty()
         assertFalse(rawHistory.contains("token-secreto"))
-        assertEquals("", prefs.readToken())
+        assertNull(prefs.readToken())
         assertEquals(ConnectionPreferences.MAX_SERVER_HISTORY, prefs.readServerHistory().size)
     }
 

@@ -7,8 +7,11 @@ import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.domain.DeviceFlowStartResponse
 import es.bootleague.tv.gateway.DeviceFlowPollOutcome
 import es.bootleague.tv.gateway.GatewayClient
+import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.update.MainDispatcherRule
+import java.io.IOException
 import java.net.InetAddress
+import java.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -38,6 +41,16 @@ class DeviceFlowTest {
 
     @get:Rule
     val mainDispatcher = MainDispatcherRule(testDispatcher)
+
+    @get:Rule
+    val tokenCipherRule = TestTokenCipherRule()
+
+    private val baseEpochMs = Instant.parse("2026-12-29T01:00:00Z").toEpochMilli()
+
+    private fun testClock(): AppViewModel.Clock {
+        val startSchedulerMs = scheduler.currentTime
+        return AppViewModel.Clock { baseEpochMs + (scheduler.currentTime - startSchedulerMs) }
+    }
 
     @Before
     fun clearPrefs() {
@@ -108,6 +121,7 @@ class DeviceFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.ioDispatcher = testDispatcher
+        vm.clock = testClock()
         vm.updateGatewayUrl("http://127.0.0.1:8080")
 
         vm.startDeviceFlowOverride = {
@@ -153,6 +167,7 @@ class DeviceFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.ioDispatcher = testDispatcher
+        vm.clock = testClock()
         vm.updateGatewayUrl("http://127.0.0.1:8080")
         vm.startDeviceFlowOverride = {
             DeviceFlowStartResponse(
@@ -184,10 +199,56 @@ class DeviceFlowTest {
     }
 
     @Test
+    fun appViewModelDeviceFlowStopsAtExpiresAtUnderPersistentNetworkFailures() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        vm.ioDispatcher = testDispatcher
+        val startMs = Instant.parse("2026-12-29T01:00:00Z").toEpochMilli()
+        val startSchedulerMs = scheduler.currentTime
+        vm.clock = AppViewModel.Clock { startMs + (scheduler.currentTime - startSchedulerMs) }
+        vm.updateGatewayUrl("http://127.0.0.1:8080")
+
+        // Ventana de 40 s: intervalos de reintento 5s, 7s, 9s, 11s (total 32s -> 4 intentos),
+        // el siguiente se acota a los 8s restantes hasta expiresAt y detiene el bucle sin reintentar mas.
+        vm.startDeviceFlowOverride = {
+            DeviceFlowStartResponse(
+                userCode = "R8T2-V5W9",
+                pollSecret = "secret-offline",
+                expiresAt = "2026-12-29T01:00:40Z",
+                expiresInSec = 40,
+                intervalSec = 5,
+            )
+        }
+        var attempts = 0
+        vm.pollDeviceFlowOverride = { _, _ ->
+            attempts += 1
+            throw IOException("sin conectividad")
+        }
+
+        try {
+            vm.startDeviceFlow()
+            scheduler.advanceUntilIdle()
+
+            assertEquals(4, attempts)
+            assertTrue(vm.connection.value.deviceFlow.expired)
+            assertFalse(vm.connection.value.deviceFlow.polling)
+            assertEquals("R8T2-V5W9", vm.connection.value.deviceFlow.userCode)
+            assertFalse(vm.hasSavedConnection())
+            assertTrue(vm.connection.value.status?.contains("caducado", ignoreCase = true) == true)
+            assertEquals(40_000L, scheduler.currentTime - startSchedulerMs)
+        } finally {
+            vm.cancelDeviceFlow()
+            vm.viewModelScope.cancel()
+            scheduler.runCurrent()
+        }
+    }
+
+    @Test
     fun appViewModelRestartingDeviceFlowDoesNotLetCancelledFinallyClobberNewPollingState() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.ioDispatcher = testDispatcher
+        vm.clock = testClock()
         vm.updateGatewayUrl("http://127.0.0.1:8080")
         vm.deviceFlowPollDelayMsOverride = 0L
 
@@ -254,6 +315,7 @@ class DeviceFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
         vm.ioDispatcher = testDispatcher
+        vm.clock = testClock()
         vm.updateGatewayUrl("http://old-server.invalid:8080")
         vm.deviceFlowPollDelayMsOverride = 0L
 
@@ -313,6 +375,8 @@ class DeviceFlowTest {
             appViewModelStartDeviceFlowPollsUntilApprovedSavesConnectionAndEntersHome()
             clearPrefs()
             appViewModelDeviceFlowStopsCleanlyOnExpired()
+            clearPrefs()
+            appViewModelDeviceFlowStopsAtExpiresAtUnderPersistentNetworkFailures()
             clearPrefs()
             appViewModelRestartingDeviceFlowDoesNotLetCancelledFinallyClobberNewPollingState()
             clearPrefs()

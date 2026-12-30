@@ -15,6 +15,7 @@ import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.MadridServiceDay
 import es.bootleague.tv.domain.Source
 import es.bootleague.tv.prefs.ConnectionPreferences
+import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.prefs.UiPreferences
 import es.bootleague.tv.ui.theme.BootLeaguePalettes
 import es.bootleague.tv.update.MainDispatcherRule
@@ -38,6 +39,9 @@ import java.time.Instant
 class Wave9UiBehaviorTest {
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
+
+    @get:Rule
+    val tokenCipherRule = TestTokenCipherRule()
 
     private lateinit var app: Application
 
@@ -126,7 +130,7 @@ class Wave9UiBehaviorTest {
 
         assertFalse(vm.hasSavedConnection())
         assertEquals("", connPrefs.readGatewayUrl())
-        assertEquals("", connPrefs.readToken())
+        assertNull(connPrefs.readToken())
         assertEquals(AppScreen.Settings, vm.screen.value)
         assertEquals(DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL), vm.connection.value.gatewayUrl)
         assertEquals("", vm.connection.value.token)
@@ -498,5 +502,114 @@ class Wave9UiBehaviorTest {
                 didInitialFocus = didInitialFocus,
             ),
         )
+    }
+
+    @Test
+    fun welcomeInitialFocusTargetsVisibleControlForRequiresServerChangeAndAllWelcomeStates() {
+        // Caso de regresion: requiresServerChange = true con gatewayUrl no vacio
+        // (p. ej. URL http:// LAN invalidada al arrancar) debe enfocar el campo URL del servidor.
+        assertTrue(
+            WelcomeFocusPolicy.showServerEditor(
+                editingWelcomeServer = true,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+                authMode = ConnectionAuthMode.DeviceFlow,
+            ),
+        )
+        assertEquals(
+            WelcomeInitialFocusTarget.ServerUrlField,
+            WelcomeFocusPolicy.resolveInitialFocusTarget(
+                editingWelcomeServer = false,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+                authMode = ConnectionAuthMode.DeviceFlow,
+            ),
+        )
+
+        // Instalacion nueva sin URL por defecto -> campo URL del servidor
+        assertEquals(
+            WelcomeInitialFocusTarget.ServerUrlField,
+            WelcomeFocusPolicy.resolveInitialFocusTarget(
+                editingWelcomeServer = true,
+                requiresServerChange = false,
+                gatewayUrl = "",
+                authMode = ConnectionAuthMode.DeviceFlow,
+            ),
+        )
+
+        // Instalacion con URL HTTPS valida y sin edicion abierta -> boton primario de Device Flow
+        assertEquals(
+            WelcomeInitialFocusTarget.DeviceFlowPrimaryButton,
+            WelcomeFocusPolicy.resolveInitialFocusTarget(
+                editingWelcomeServer = false,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+                authMode = ConnectionAuthMode.DeviceFlow,
+            ),
+        )
+
+        // Modo clave manual siempre muestra el editor y enfoca el campo URL del servidor
+        assertEquals(
+            WelcomeInitialFocusTarget.ServerUrlField,
+            WelcomeFocusPolicy.resolveInitialFocusTarget(
+                editingWelcomeServer = false,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+                authMode = ConnectionAuthMode.Token,
+            ),
+        )
+
+        // Verificar wiring en SettingsScreen.kt, HomeScreen.kt, AndroidManifest.xml y network_security_config.xml
+        val settingsFile = listOf(
+            File("src/main/java/es/bootleague/tv/ui/SettingsScreen.kt"),
+            File("app/src/main/java/es/bootleague/tv/ui/SettingsScreen.kt"),
+        ).firstOrNull { it.exists() }
+        assertTrue("No se encontro SettingsScreen.kt", settingsFile != null)
+        val settingsSource = settingsFile!!.readText()
+        assertTrue(
+            "SettingsScreen debe resolver el foco inicial con WelcomeFocusPolicy",
+            settingsSource.contains("WelcomeFocusPolicy.resolveInitialFocusTarget"),
+        )
+        assertTrue(
+            "SettingsField debe asignar initialFocus cuando el objetivo es ServerUrlField",
+            settingsSource.contains("welcomeInitialFocusTarget == WelcomeInitialFocusTarget.ServerUrlField"),
+        )
+        assertTrue(
+            "El boton de Device Flow debe asignar initialFocus cuando el objetivo es DeviceFlowPrimaryButton",
+            settingsSource.contains("welcomeInitialFocusTarget == WelcomeInitialFocusTarget.DeviceFlowPrimaryButton"),
+        )
+
+        val homeScreenFile = listOf(
+            File("src/main/java/es/bootleague/tv/ui/HomeScreen.kt"),
+            File("app/src/main/java/es/bootleague/tv/ui/HomeScreen.kt"),
+        ).firstOrNull { it.exists() }
+        assertTrue("No se encontro HomeScreen.kt", homeScreenFile != null)
+        val homeSource = homeScreenFile!!.readText()
+        assertTrue(
+            "HomeScreen debe purgar eventFocusRequesters cuando cambien los eventos visibles",
+            homeSource.contains("eventFocusRequesters.keys.retainAll(visibleEventIds)"),
+        )
+
+        val manifestFile = listOf(
+            File("src/main/AndroidManifest.xml"),
+            File("app/src/main/AndroidManifest.xml"),
+        ).firstOrNull { it.exists() }
+        assertTrue("No se encontro AndroidManifest.xml", manifestFile != null)
+        val manifestSource = manifestFile!!.readText()
+        assertFalse(
+            "AndroidManifest.xml no debe declarar usesCleartextTraffic=true",
+            manifestSource.contains("usesCleartextTraffic"),
+        )
+
+        val netSecFile = listOf(
+            File("src/main/res/xml/network_security_config.xml"),
+            File("app/src/main/res/xml/network_security_config.xml"),
+        ).firstOrNull { it.exists() }
+        assertTrue("No se encontro network_security_config.xml", netSecFile != null)
+        val netSecSource = netSecFile!!.readText()
+        assertTrue(netSecSource.contains("cleartextTrafficPermitted=\"false\""))
+        assertTrue(netSecSource.contains(">localhost<"))
+        assertTrue(netSecSource.contains(">127.0.0.1<"))
+        assertTrue(netSecSource.contains(">::1<"))
     }
 }

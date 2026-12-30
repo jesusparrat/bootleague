@@ -138,12 +138,12 @@ fun SettingsScreen(
     // Back cierra primero confirmación, luego panel de conexión desplegado, y por último vuelve a Home.
     // Si un SettingsField está en modo edición, su BackHandler interno se ejecuta antes.
     val handleBack = panelState.confirmingUnlink ||
-        (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank()) ||
+        (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank() && !ui.requiresServerChange) ||
         (isConfigured && panelState.connectionPanel != ConnectionEditPanel.Collapsed) ||
         (isConfigured && onBack != null)
 
     BackHandler(enabled = handleBack) {
-        if (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank()) {
+        if (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank() && !ui.requiresServerChange) {
             editingWelcomeServer = false
             return@BackHandler
         }
@@ -197,10 +197,18 @@ fun SettingsScreen(
 
             SectionDivider()
 
-            val showWelcomeServerEditor = editingWelcomeServer ||
-                ui.requiresServerChange ||
-                ui.gatewayUrl.isBlank() ||
-                ui.authMode == ConnectionAuthMode.Token
+            val showWelcomeServerEditor = WelcomeFocusPolicy.showServerEditor(
+                editingWelcomeServer = editingWelcomeServer,
+                requiresServerChange = ui.requiresServerChange,
+                gatewayUrl = ui.gatewayUrl,
+                authMode = ui.authMode,
+            )
+            val welcomeInitialFocusTarget = WelcomeFocusPolicy.resolveInitialFocusTarget(
+                editingWelcomeServer = editingWelcomeServer,
+                requiresServerChange = ui.requiresServerChange,
+                gatewayUrl = ui.gatewayUrl,
+                authMode = ui.authMode,
+            )
             val isDefaultSelected = ui.defaultServerUrl.isNotBlank() &&
                 GatewayUrl.sameOrigin(ui.gatewayUrl, ui.defaultServerUrl)
 
@@ -243,7 +251,13 @@ fun SettingsScreen(
                         placeholder = "https://pc.casa.tail1234.ts.net",
                         onValueChange = onGatewayChange,
                         keyboardType = KeyboardType.Uri,
-                        fieldFocusRequester = if (ui.gatewayUrl.isBlank()) initialFocus else null,
+                        fieldFocusRequester = if (
+                            welcomeInitialFocusTarget == WelcomeInitialFocusTarget.ServerUrlField
+                        ) {
+                            initialFocus
+                        } else {
+                            null
+                        },
                     )
                 }
 
@@ -333,7 +347,9 @@ fun SettingsScreen(
                                 variant = TvButtonVariant.Primary,
                                 onClick = onStartDeviceFlow,
                                 enabled = !ui.busy && ui.gatewayUrl.isNotBlank(),
-                                modifier = if (!showWelcomeServerEditor) {
+                                modifier = if (
+                                    welcomeInitialFocusTarget == WelcomeInitialFocusTarget.DeviceFlowPrimaryButton
+                                ) {
                                     Modifier.focusRequester(initialFocus)
                                 } else {
                                     Modifier
@@ -352,7 +368,7 @@ fun SettingsScreen(
                                     variant = TvButtonVariant.Secondary,
                                     onClick = { editingWelcomeServer = true },
                                 )
-                            } else if (ui.gatewayUrl.isNotBlank()) {
+                            } else if (ui.gatewayUrl.isNotBlank() && !ui.requiresServerChange) {
                                 TvButton(
                                     text = "Ocultar servidor",
                                     variant = TvButtonVariant.Secondary,
