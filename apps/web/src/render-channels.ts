@@ -4,7 +4,7 @@ import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 import { attachHorizontalScrollControls, syncHorizontalScrollVisibility } from "./h-scroll.ts";
-import type { LogoLoadOptions } from "./logo-loader.ts";
+import type { LogoLoadOptions, LogoLoadResult } from "./logo-loader.ts";
 import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
@@ -14,7 +14,7 @@ export type ChannelListActions = {
   onRemoveChannel(id: string): void;
   onFilterChange?(): void;
   loadLogo?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<string | null>;
-  isLogoRateLimited?(): boolean;
+  loadLogoResult?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<LogoLoadResult>;
   onLogoRateLimitClear?(listener: () => void): () => void;
 };
 
@@ -115,8 +115,7 @@ let logoRenderAbort: AbortController | null = null;
 
 function createLazyLogoScheduler(
   renderSignal: AbortSignal,
-  loadLogo: NonNullable<ChannelListActions["loadLogo"]>,
-  isRateLimited?: () => boolean,
+  loadLogoResult: (url: string, signal?: AbortSignal, options?: LogoLoadOptions) => Promise<LogoLoadResult>,
   onRateLimitClear?: (listener: () => void) => () => void,
 ): {
   schedule(placeholder: HTMLElement, url: string): void;
@@ -146,13 +145,13 @@ function createLazyLogoScheduler(
     renderSignal.addEventListener("abort", onRenderAbort, { once: true });
 
     const loadSignal = itemAbort.signal;
-    void loadLogo(slot.url, loadSignal, { priority }).then((objectUrl) => {
+    void loadLogoResult(slot.url, loadSignal, { priority }).then((result) => {
       if (slot.pendingAbort === itemAbort) {
         slot.pendingAbort = null;
       }
-      if (!objectUrl || !slot.placeholder.isConnected || renderSignal.aborted || loadSignal.aborted) {
+      if (result.status !== "ok" || !slot.placeholder.isConnected || renderSignal.aborted || loadSignal.aborted) {
         renderSignal.removeEventListener("abort", onRenderAbort);
-        if (!objectUrl && !renderSignal.aborted && !loadSignal.aborted && slot.placeholder.isConnected && isRateLimited?.()) {
+        if (result.status === "rate_limited" && !renderSignal.aborted && !loadSignal.aborted && slot.placeholder.isConnected) {
           slot.deferredByRateLimit = true;
         }
         return;
@@ -165,7 +164,7 @@ function createLazyLogoScheduler(
       slots.delete(slot.placeholder);
       const logo = document.createElement("img");
       logo.className = "channel-logo";
-      logo.src = objectUrl;
+      logo.src = result.objectUrl;
       logo.alt = "";
       logo.loading = "lazy";
       logo.decoding = "async";
@@ -251,11 +250,17 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   logoRenderAbort?.abort();
   const renderAbort = new AbortController();
   logoRenderAbort = renderAbort;
-  const logoScheduler = actions.loadLogo
+  const resolvedLogoLoader = actions.loadLogoResult
+    ?? (actions.loadLogo
+      ? (url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<LogoLoadResult> =>
+        actions.loadLogo!(url, signal, options).then((objectUrl) =>
+          objectUrl ? { status: "ok", objectUrl } : { status: "error" },
+        )
+      : null);
+  const logoScheduler = resolvedLogoLoader
     ? createLazyLogoScheduler(
       renderAbort.signal,
-      actions.loadLogo,
-      actions.isLogoRateLimited,
+      resolvedLogoLoader,
       actions.onLogoRateLimitClear,
     )
     : null;

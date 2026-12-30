@@ -262,8 +262,10 @@ const listActions = {
   loadLogo(url: string, signal?: AbortSignal, options?: LogoLoadOptions) {
     return logoLoader ? logoLoader.load(url, signal, options) : Promise.resolve(null);
   },
-  isLogoRateLimited() {
-    return logoLoader ? logoLoader.isRateLimited() : false;
+  loadLogoResult(url: string, signal?: AbortSignal, options?: LogoLoadOptions) {
+    return logoLoader
+      ? logoLoader.loadResult(url, signal, options)
+      : Promise.resolve({ status: "error" as const });
   },
   onLogoRateLimitClear(listener: () => void) {
     return logoLoader ? logoLoader.onRateLimitClear(listener) : () => {};

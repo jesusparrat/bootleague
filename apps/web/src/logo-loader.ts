@@ -4,6 +4,12 @@ export type LogoLoadOptions = {
   priority?: LogoLoadPriority;
 };
 
+export type LogoLoadResult =
+  | { status: "ok"; objectUrl: string }
+  | { status: "rate_limited" }
+  | { status: "aborted" }
+  | { status: "error" };
+
 export type LogoLoaderOptions = {
   fetchLogo: (url: string, signal?: AbortSignal) => Promise<Blob>;
   maxEntries?: number;
@@ -18,6 +24,7 @@ export type LogoLoaderOptions = {
 
 export type LogoLoader = {
   load(rawUrl: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<string | null>;
+  loadResult(rawUrl: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<LogoLoadResult>;
   revoke(rawUrl: string): void;
   clear(): void;
   dispose(): void;
@@ -79,6 +86,12 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     activeRefs: number;
   };
 
+  type TaskOutcome =
+    | { status: "ok"; entry: CacheEntry }
+    | { status: "rate_limited" }
+    | { status: "aborted" }
+    | { status: "error" };
+
   type TaskEntry = {
     key: string;
     priority: LogoLoadPriority;
@@ -86,8 +99,8 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     controller: AbortController;
     subscribers: number;
     retainers: Set<(entry: CacheEntry) => void>;
-    resolve: (entry: CacheEntry | null) => void;
-    promise: Promise<CacheEntry | null>;
+    resolve: (outcome: TaskOutcome) => void;
+    promise: Promise<TaskOutcome>;
   };
 
   const cache = new Map<string, CacheEntry>();
@@ -185,7 +198,7 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
       if (tasks.get(queued.key) === queued) {
         tasks.delete(queued.key);
       }
-      queued.resolve(null);
+      queued.resolve({ status: "rate_limited" });
     }
   }
 
@@ -222,11 +235,18 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     while (activeCount < maxConcurrent && queue.length > 0) {
       const task = queue.shift()!;
       if (task.state !== "queued") continue;
-      if (disposed || isRateLimited() || task.controller.signal.aborted) {
+      if (disposed || task.controller.signal.aborted) {
         task.state = "done";
         task.retainers.clear();
         if (tasks.get(task.key) === task) tasks.delete(task.key);
-        task.resolve(null);
+        task.resolve({ status: "aborted" });
+        continue;
+      }
+      if (isRateLimited()) {
+        task.state = "done";
+        task.retainers.clear();
+        if (tasks.get(task.key) === task) tasks.delete(task.key);
+        task.resolve({ status: "rate_limited" });
         continue;
       }
       runTask(task);
@@ -239,14 +259,18 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     void (async () => {
       try {
         const blob = await opts.fetchLogo(task.key, task.controller.signal);
-        if (disposed || task.controller.signal.aborted || blob.size === 0) {
-          task.resolve(null);
+        if (disposed || task.controller.signal.aborted) {
+          task.resolve({ status: "aborted" });
+          return;
+        }
+        if (blob.size === 0) {
+          task.resolve({ status: "error" });
           return;
         }
         const objectUrl = createUrl(blob);
         if (disposed || task.controller.signal.aborted) {
           revokeUrl(objectUrl);
-          task.resolve(null);
+          task.resolve({ status: "aborted" });
           return;
         }
         const existing = cache.get(task.key);
@@ -260,13 +284,19 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
         }
         task.retainers.clear();
         evictIfNeeded();
-        task.resolve(cacheEntry);
+        task.resolve({ status: "ok", entry: cacheEntry });
       } catch (error) {
+        if (disposed || task.controller.signal.aborted) {
+          task.resolve({ status: "aborted" });
+          return;
+        }
         const rateLimit = readRateLimitError(error);
         if (rateLimit.is429) {
           recordRateLimit(rateLimit.retryAfterSec);
+          task.resolve({ status: "rate_limited" });
+          return;
         }
-        task.resolve(null);
+        task.resolve({ status: "error" });
       } finally {
         task.state = "done";
         task.retainers.clear();
@@ -288,8 +318,8 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
       return existing;
     }
     const controller = new AbortController();
-    let resolveFn!: (entry: CacheEntry | null) => void;
-    const promise = new Promise<CacheEntry | null>((resolve) => {
+    let resolveFn!: (outcome: TaskOutcome) => void;
+    const promise = new Promise<TaskOutcome>((resolve) => {
       resolveFn = resolve;
     });
     const task: TaskEntry = {
@@ -318,74 +348,86 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
       if (tasks.get(task.key) === task) {
         tasks.delete(task.key);
       }
-      task.resolve(null);
+      task.resolve({ status: "aborted" });
     } else if (tasks.get(task.key) === task) {
       tasks.delete(task.key);
     }
   }
 
+  function loadResult(rawUrl: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<LogoLoadResult> {
+    if (disposed || signal?.aborted) return Promise.resolve({ status: "aborted" });
+    const key = normalizeLogoUrl(rawUrl);
+    if (!key) return Promise.resolve({ status: "error" });
+
+    const cached = cache.get(key);
+    if (cached) {
+      touch(key, cached);
+      retain(cached, signal);
+      return Promise.resolve({ status: "ok", objectUrl: cached.objectUrl });
+    }
+
+    if (isRateLimited()) {
+      return Promise.resolve({ status: "rate_limited" });
+    }
+
+    const priority: LogoLoadPriority = options?.priority ?? "normal";
+    const task = getOrCreateTask(key, priority);
+    task.subscribers += 1;
+
+    if (!signal) {
+      return task.promise.then((outcome) => {
+        task.subscribers = Math.max(0, task.subscribers - 1);
+        if (disposed) return { status: "aborted" };
+        if (outcome.status === "ok") return { status: "ok", objectUrl: outcome.entry.objectUrl };
+        return { status: outcome.status };
+      });
+    }
+
+    return new Promise<LogoLoadResult>((resolve) => {
+      let settled = false;
+
+      const onReady = (cacheEntry: CacheEntry) => {
+        retain(cacheEntry, signal);
+      };
+      task.retainers.add(onReady);
+
+      const finish = (value: LogoLoadResult) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        task.retainers.delete(onReady);
+        task.subscribers = Math.max(0, task.subscribers - 1);
+        resolve(value);
+      };
+
+      const onAbort = () => {
+        if (settled) return;
+        finish({ status: "aborted" });
+        cancelTaskIfUnused(task);
+      };
+
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      void task.promise.then((outcome) => {
+        if (disposed || signal.aborted) {
+          finish({ status: "aborted" });
+          return;
+        }
+        if (outcome.status === "ok") {
+          finish({ status: "ok", objectUrl: outcome.entry.objectUrl });
+          return;
+        }
+        finish({ status: outcome.status });
+      });
+    });
+  }
+
   return {
     load(rawUrl, signal, options) {
-      if (disposed || signal?.aborted) return Promise.resolve(null);
-      const key = normalizeLogoUrl(rawUrl);
-      if (!key) return Promise.resolve(null);
-
-      const cached = cache.get(key);
-      if (cached) {
-        touch(key, cached);
-        retain(cached, signal);
-        return Promise.resolve(cached.objectUrl);
-      }
-
-      if (isRateLimited()) {
-        return Promise.resolve(null);
-      }
-
-      const priority: LogoLoadPriority = options?.priority ?? "normal";
-      const task = getOrCreateTask(key, priority);
-      task.subscribers += 1;
-
-      if (!signal) {
-        return task.promise.then((result) => {
-          task.subscribers = Math.max(0, task.subscribers - 1);
-          return disposed || !result ? null : result.objectUrl;
-        });
-      }
-
-      return new Promise<string | null>((resolve) => {
-        let settled = false;
-
-        const onReady = (cacheEntry: CacheEntry) => {
-          retain(cacheEntry, signal);
-        };
-        task.retainers.add(onReady);
-
-        const finish = (value: string | null) => {
-          if (settled) return;
-          settled = true;
-          signal.removeEventListener("abort", onAbort);
-          task.retainers.delete(onReady);
-          task.subscribers = Math.max(0, task.subscribers - 1);
-          resolve(value);
-        };
-
-        const onAbort = () => {
-          if (settled) return;
-          finish(null);
-          cancelTaskIfUnused(task);
-        };
-
-        signal.addEventListener("abort", onAbort, { once: true });
-
-        void task.promise.then((result) => {
-          if (disposed || signal.aborted || !result) {
-            finish(null);
-            return;
-          }
-          finish(result.objectUrl);
-        });
-      });
+      return loadResult(rawUrl, signal, options).then((res) => (res.status === "ok" ? res.objectUrl : null));
     },
+
+    loadResult,
 
     revoke(rawUrl) {
       const key = normalizeLogoUrl(rawUrl);
@@ -407,7 +449,7 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
         task.controller.abort();
         task.state = "done";
         task.retainers.clear();
-        task.resolve(null);
+        task.resolve({ status: "aborted" });
       }
       tasks.clear();
       clear();

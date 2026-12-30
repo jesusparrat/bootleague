@@ -346,8 +346,7 @@ describe("renderList: carga diferida de logos en catálogo de 86 canales", () =>
       onPlayChannel: () => {},
       onEditChannel: () => {},
       onRemoveChannel: () => {},
-      loadLogo: (url, signal, options) => loader.load(url, signal, options),
-      isLogoRateLimited: () => loader.isRateLimited(),
+      loadLogoResult: (url, signal, options) => loader.loadResult(url, signal, options),
       onLogoRateLimitClear: (listener) => loader.onRateLimitClear(listener),
     });
 
@@ -374,6 +373,113 @@ describe("renderList: carga diferida de logos en catálogo de 86 canales", () =>
     assert.ok(peakInFlight <= 3);
     // El 404 previo (rec-1) no se reintentó al terminar el cooldown del 429.
     assert.equal(callsByUrl.get("https://logos.example.test/rec-1.png"), 1);
+
+    loader.dispose();
+  });
+
+  it("no reintenta un 404 concurrente resuelto durante el enfriamiento de un 429 simultáneo", async () => {
+    ensureMinimalChannelDom();
+    const { renderList } = await import("../src/render-channels.ts");
+
+    const state = createAppState();
+    state.sessionRole = "lector";
+    let catalog = state.catalog;
+    for (let i = 1; i <= 7; i += 1) {
+      const hex = i.toString(16).padStart(40, "c");
+      const added = addChannel(catalog, {
+        name: `Canal ${i}`,
+        group: "DEPORTES",
+        acestreamId: hex,
+      });
+      catalog = {
+        ...added.catalog,
+        channels: added.catalog.channels.map((ch) =>
+          ch.id === added.channel.id
+            ? { ...ch, logoUrl: `https://logos.example.test/conc-${i}.png` }
+            : ch,
+        ),
+      };
+    }
+    state.catalog = catalog;
+
+    let trigger429Once = true;
+    const callsByUrl = new Map<string, number>();
+    let releaseConcurrent404!: () => void;
+    const waitConcurrent404 = new Promise<void>((resolve) => {
+      releaseConcurrent404 = resolve;
+    });
+    let mark429Fired!: () => void;
+    const when429Fired = new Promise<void>((resolve) => {
+      mark429Fired = resolve;
+    });
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let blobSeq = 0;
+
+    const loader = createLogoLoader({
+      maxConcurrent: 3,
+      minRateLimitCooldownMs: 55,
+      defaultRateLimitCooldownMs: 55,
+      fetchLogo: async (url) => {
+        callsByUrl.set(url, (callsByUrl.get(url) ?? 0) + 1);
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        try {
+          if (url.endsWith("conc-1.png") && trigger429Once) {
+            trigger429Once = false;
+            mark429Fired();
+            throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.055);
+          }
+          if (url.endsWith("conc-2.png")) {
+            // Queda en vuelo mientras conc-1 activa el cooldown y responde 404 con isRateLimited() === true.
+            await waitConcurrent404;
+            throw new ApiError("No encontrado", 404, "not_found");
+          }
+          await new Promise((r) => setTimeout(r, 2));
+          return new Blob(["png"], { type: "image/png" });
+        } finally {
+          inFlight -= 1;
+        }
+      },
+      createObjectURL: () => `blob:conc-${++blobSeq}`,
+      revokeObjectURL: () => {},
+    });
+
+    renderList(state, {
+      onPlayChannel: () => {},
+      onEditChannel: () => {},
+      onRemoveChannel: () => {},
+      loadLogoResult: (url, signal, options) => loader.loadResult(url, signal, options),
+      onLogoRateLimitClear: (listener) => loader.onRateLimitClear(listener),
+    });
+
+    const io = MockIntersectionObserver.latest;
+    assert.ok(io);
+    const all7 = [...io.observed];
+
+    // Entran los 7 canales a la vez: conc-1, conc-2 y conc-3 arrancan en paralelo (maxConcurrent=3);
+    // conc-4..7 quedan en cola y son drenados al llegar el 429 de conc-1.
+    io.trigger(all7.map((el) => ({ target: el, isIntersecting: true })));
+    await when429Fired;
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(loader.isRateLimited(), true);
+
+    // Ahora conc-2 devuelve 404 MIENTRAS el enfriamiento global está activo.
+    releaseConcurrent404();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(loader.isRateLimited(), true);
+
+    // Esperamos a que expire el enfriamiento sin volver a disparar IntersectionObserver.
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(loader.isRateLimited(), false);
+
+    // Se recuperan conc-1 y los drenados conc-4..7 (total 6 logos con conc-3).
+    assert.equal(document.querySelectorAll("#channels img.channel-logo").length, 6);
+    assert.ok(peakInFlight <= 3);
+    // El 404 concurrente (conc-2) NO se reintentó tras expirar el cooldown.
+    assert.equal(callsByUrl.get("https://logos.example.test/conc-2.png"), 1);
+    // El 429 (conc-1) sí se reintentó una vez al expirar.
+    assert.equal(callsByUrl.get("https://logos.example.test/conc-1.png"), 2);
 
     loader.dispose();
   });

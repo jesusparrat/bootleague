@@ -375,4 +375,143 @@ describe("createLogoLoader", () => {
     const now = Date.parse("2026-12-30T15:00:00.000Z");
     assert.equal(parseRetryAfterSec("Wed, 30 Dec 2026 15:00:25 GMT", now), 25);
   });
+
+  it("loadResult distingue rate_limited (429 y cola drenada) de error definitivo (404 concurrente)", async () => {
+    let release404!: () => void;
+    const wait404 = new Promise<void>((resolve) => {
+      release404 = resolve;
+    });
+    let bothStarted = 0;
+    let notifyBothStarted!: () => void;
+    const allInFlight = new Promise<void>((resolve) => {
+      notifyBothStarted = resolve;
+    });
+
+    const loader = createLogoLoader({
+      maxConcurrent: 2,
+      minRateLimitCooldownMs: 60,
+      defaultRateLimitCooldownMs: 60,
+      fetchLogo: async (url) => {
+        bothStarted += 1;
+        if (bothStarted === 2) notifyBothStarted();
+        if (url.endsWith("429.png")) {
+          await allInFlight;
+          throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.06);
+        }
+        if (url.endsWith("404.png")) {
+          await wait404;
+          throw new ApiError("No encontrado", 404, "not_found");
+        }
+        return new Blob(["png"], { type: "image/png" });
+      },
+      createObjectURL: () => "blob:never",
+      revokeObjectURL: () => {},
+    });
+
+    const p429 = loader.loadResult("https://cdn.example.com/429.png");
+    const p404 = loader.loadResult("https://cdn.example.com/404.png");
+    const pQueued = loader.loadResult("https://cdn.example.com/queued.png");
+
+    // Esperamos a que el 429 active el cooldown global y drene pQueued.
+    const [res429, resQueued] = await Promise.all([p429, pQueued]);
+    assert.deepEqual(res429, { status: "rate_limited" });
+    assert.deepEqual(resQueued, { status: "rate_limited" });
+    assert.equal(loader.isRateLimited(), true);
+
+    // Ahora liberamos el 404 concurrente MIENTRAS isRateLimited() sigue activo.
+    release404();
+    const res404 = await p404;
+    assert.deepEqual(res404, { status: "error" });
+
+    // Una peticion nueva durante el enfriamiento devuelve rate_limited.
+    const resDuring = await loader.loadResult("https://cdn.example.com/during.png");
+    assert.deepEqual(resDuring, { status: "rate_limited" });
+
+    loader.dispose();
+  });
+
+  it("onRateLimitClear notifica una sola vez al expirar, prolonga con un segundo 429 y dispose() evita notificaciones", async () => {
+    // 1) Notificacion unica al expirar el enfriamiento.
+    const loaderSingle = createLogoLoader({
+      maxConcurrent: 1,
+      minRateLimitCooldownMs: 35,
+      defaultRateLimitCooldownMs: 35,
+      fetchLogo: async () => {
+        throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.035);
+      },
+      createObjectURL: () => "blob:none",
+      revokeObjectURL: () => {},
+    });
+    let singleClearCalls = 0;
+    loaderSingle.onRateLimitClear(() => {
+      singleClearCalls += 1;
+    });
+    await loaderSingle.loadResult("https://cdn.example.com/s1.png");
+    assert.equal(singleClearCalls, 0);
+    await new Promise((r) => setTimeout(r, 85));
+    assert.equal(singleClearCalls, 1);
+    assert.equal(loaderSingle.isRateLimited(), false);
+    loaderSingle.dispose();
+
+    // 2) Un segundo 429 concurrente prolonga el enfriamiento sin notificacion prematura.
+    let releaseSecond429!: () => void;
+    const waitSecond429 = new Promise<void>((resolve) => {
+      releaseSecond429 = resolve;
+    });
+    const loaderExtend = createLogoLoader({
+      maxConcurrent: 2,
+      minRateLimitCooldownMs: 30,
+      defaultRateLimitCooldownMs: 40,
+      fetchLogo: async (url) => {
+        if (url.endsWith("first.png")) {
+          throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.045);
+        }
+        await waitSecond429;
+        throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.14);
+      },
+      createObjectURL: () => "blob:none",
+      revokeObjectURL: () => {},
+    });
+    let extendClearCalls = 0;
+    loaderExtend.onRateLimitClear(() => {
+      extendClearCalls += 1;
+    });
+    const pFirst = loaderExtend.loadResult("https://cdn.example.com/first.png");
+    const pSecond = loaderExtend.loadResult("https://cdn.example.com/second.png");
+    await pFirst;
+    await new Promise((r) => setTimeout(r, 15));
+    releaseSecond429();
+    await pSecond;
+
+    // A los ~75 ms el primer cooldown (45 ms) ya habria expirado, pero el segundo lo prolongo hasta ~155 ms.
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(extendClearCalls, 0);
+    assert.equal(loaderExtend.isRateLimited(), true);
+
+    // Tras expirar el enfriamiento prolongado se notifica exactamente una vez.
+    await new Promise((r) => setTimeout(r, 130));
+    assert.equal(extendClearCalls, 1);
+    assert.equal(loaderExtend.isRateLimited(), false);
+    loaderExtend.dispose();
+
+    // 3) dispose() cancela el temporizador e impide notificaciones posteriores.
+    const loaderDispose = createLogoLoader({
+      maxConcurrent: 1,
+      minRateLimitCooldownMs: 35,
+      defaultRateLimitCooldownMs: 35,
+      fetchLogo: async () => {
+        throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0.035);
+      },
+      createObjectURL: () => "blob:none",
+      revokeObjectURL: () => {},
+    });
+    let disposeClearCalls = 0;
+    loaderDispose.onRateLimitClear(() => {
+      disposeClearCalls += 1;
+    });
+    await loaderDispose.loadResult("https://cdn.example.com/d1.png");
+    loaderDispose.dispose();
+    await new Promise((r) => setTimeout(r, 85));
+    assert.equal(disposeClearCalls, 0);
+  });
 });
