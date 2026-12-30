@@ -52,8 +52,10 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
     }
 
     // Respeta el estado abierto dejado por el usuario al cerrar y reabrir Ajustes en la misma sesión
+    await expect(page.locator("#settings-title")).toHaveText("Ajustes y canales");
     await page.locator("#session-drawer > summary").click();
-    await expect(page.locator("#theme")).toBeVisible();
+    await expect(page.locator("#theme-swatches")).toBeVisible();
+    await expect(page.locator("#theme")).toBeHidden();
     await page.locator("#add-drawer > summary").click();
     await expect(page.locator("#add")).toBeVisible();
     await page.locator("#settings-close").click();
@@ -73,6 +75,7 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
     await page.reload();
     await expect(page.locator("#app")).toBeVisible();
     await page.locator("#settings-open").click();
+    await expect(page.locator("#settings-title")).toHaveText("Ajustes");
     await expect(page.locator("#link-tv-section")).toBeVisible();
     await expect(page.locator("#link-tv-open")).toBeVisible();
     await expect(page.locator("#session-drawer")).toBeVisible();

@@ -64,7 +64,7 @@ async function sweepAxe(page: Page, canToggleTheme = true) {
   if (canToggleTheme) {
     await page.locator("#settings-open").click();
     await openSessionDrawer(page);
-    await page.locator("#theme").click();
+    await page.locator('#theme-swatches button[data-palette-id="dia-de-grada"]').click();
     await page.locator("#settings-close").click();
     const light = await new AxeBuilder({ page }).analyze();
     expect(light.violations).toEqual([]);
@@ -79,7 +79,7 @@ async function sweepAxe(page: Page, canToggleTheme = true) {
   if (canToggleTheme) {
     await page.locator("#settings-open").click();
     await openSessionDrawer(page);
-    await page.locator("#theme").click();
+    await page.locator('#theme-swatches button[data-palette-id="noche-britanica"]').click();
     await page.locator("#settings-close").click();
   }
 }
@@ -368,13 +368,13 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       await expectNoOverflow(page);
       await page.locator("#settings-open").click();
       await openSessionDrawer(page);
-      await page.locator("#theme").click();
+      await page.locator('#theme-swatches button[data-palette-id="dia-de-grada"]').click();
       await page.locator("#settings-close").click();
       const light375 = await new AxeBuilder({ page }).analyze();
       expect(light375.violations).toEqual([]);
       await page.locator("#settings-open").click();
       await openSessionDrawer(page);
-      await page.locator("#theme").click();
+      await page.locator('#theme-swatches button[data-palette-id="noche-britanica"]').click();
       await page.locator("#settings-close").click();
       await page.setViewportSize({ width: 1280, height: 720 });
     } finally {

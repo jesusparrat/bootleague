@@ -228,7 +228,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
 
     await page.locator("#settings-open").click();
     await page.locator("#session-drawer > summary").click();
-    await page.locator("#theme").click();
+    await page.locator('#theme-swatches button[data-palette-id="dia-de-grada"]').click();
     await page.locator("#settings-close").click();
     const agendaLightA11y = await new AxeBuilder({ page }).include("main").analyze();
     expect(agendaLightA11y.violations).toEqual([]);
