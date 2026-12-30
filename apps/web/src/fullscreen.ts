@@ -165,6 +165,8 @@ export type FullscreenAdapterOptions = {
   doc?: FullscreenDocumentLike;
   nav?: FullscreenNavigatorLike;
   now?: () => number;
+  scheduleTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  cancelTimer?: (handle: ReturnType<typeof setTimeout>) => void;
   postExitResumeDelayMs?: number;
   exitPauseGraceMs?: number;
   onChange?: (active: boolean) => void;
@@ -199,6 +201,8 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   const doc = opts.doc ?? (document as unknown as FullscreenDocumentLike);
   const nav = opts.nav ?? (typeof navigator !== "undefined" ? navigator : {});
   const getNow = opts.now ?? (() => Date.now());
+  const scheduleTimer = opts.scheduleTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const cancelTimer = opts.cancelTimer ?? ((handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
   const postExitResumeDelayMs = opts.postExitResumeDelayMs ?? DEFAULT_POST_EXIT_RESUME_DELAY_MS;
   const exitPauseGraceMs = opts.exitPauseGraceMs ?? DEFAULT_EXIT_PAUSE_GRACE_MS;
 
@@ -218,11 +222,11 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
 
   function clearPostExitTimer(): void {
     if (postExitTimer !== null) {
-      clearTimeout(postExitTimer);
+      cancelTimer(postExitTimer);
       postExitTimer = null;
     }
     if (postExitFollowupTimer !== null) {
-      clearTimeout(postExitFollowupTimer);
+      cancelTimer(postExitFollowupTimer);
       postExitFollowupTimer = null;
     }
   }
@@ -240,13 +244,13 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
         opts.onPlaybackSync?.();
       }
     };
-    postExitTimer = setTimeout(() => {
+    postExitTimer = scheduleTimer(() => {
       postExitTimer = null;
       checkAndResume();
     }, postExitResumeDelayMs);
     // En iOS Safari, AVFullScreenViewController puede disparar un segundo pause ~250-400 ms
     // despues de webkitendfullscreen al desmontar la capa nativa de pantalla completa.
-    postExitFollowupTimer = setTimeout(() => {
+    postExitFollowupTimer = scheduleTimer(() => {
       postExitFollowupTimer = null;
       checkAndResume();
     }, Math.round(postExitResumeDelayMs * 2.5));

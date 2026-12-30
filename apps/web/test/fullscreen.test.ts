@@ -240,9 +240,43 @@ describe("adaptador de fullscreen PC + iOS", () => {
       adapter.destroy();
     }
 
-    // Caso A2: doble pause de iOS AVFullScreenViewController (pausa en webkitendfullscreen + segundo pause diferido tras el primer play()).
+    // Caso A2: doble pause tardío de iOS AVFullScreenViewController con scheduler determinista.
+    // 1) webkitendfullscreen reanuda (playCalls = 1, paused = false).
+    // 2) El primer timer (160 ms) corre mientras el vídeo sigue reproduciendo (playCalls sigue en 1).
+    // 3) Después del primer timer llega el segundo pause de iOS (paused = true).
+    // 4) El timer de seguimiento (400 ms) lo detecta y reanuda (playCalls = 2).
     {
       let clockMs = 10_000;
+      let nextTimerId = 1;
+      const pendingTimers = new Map<number, { fireAt: number; fn: () => void }>();
+      const scheduleTimer = (fn: () => void, ms: number) => {
+        const id = nextTimerId++;
+        pendingTimers.set(id, { fireAt: clockMs + ms, fn });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      };
+      const cancelTimer = (handle: ReturnType<typeof setTimeout>) => {
+        pendingTimers.delete(handle as unknown as number);
+      };
+      const advanceBy = (deltaMs: number) => {
+        const target = clockMs + deltaMs;
+        while (true) {
+          let earliestId: number | null = null;
+          let earliestTime = Number.POSITIVE_INFINITY;
+          for (const [id, entry] of pendingTimers.entries()) {
+            if (entry.fireAt <= target && entry.fireAt < earliestTime) {
+              earliestId = id;
+              earliestTime = entry.fireAt;
+            }
+          }
+          if (earliestId === null) break;
+          const entry = pendingTimers.get(earliestId)!;
+          pendingTimers.delete(earliestId);
+          clockMs = entry.fireAt;
+          entry.fn();
+        }
+        clockMs = target;
+      };
+
       const doc = makeFakeDoc();
       const video = makeFakeVideo({ paused: false });
       const adapter = createFullscreenAdapter({
@@ -250,7 +284,9 @@ describe("adaptador de fullscreen PC + iOS", () => {
         video,
         doc,
         now: () => clockMs,
-        postExitResumeDelayMs: 25,
+        scheduleTimer,
+        cancelTimer,
+        postExitResumeDelayMs: 160,
       });
 
       await adapter.enter();
@@ -264,10 +300,42 @@ describe("adaptador de fullscreen PC + iOS", () => {
       video.emit("webkitendfullscreen");
 
       assert.equal(video.playCalls, 1);
-      // Simular segundo pause tardío de iOS Safari al desmontar AVFullScreenViewController
+      assert.equal(video.paused, false);
+      assert.equal(pendingTimers.size, 2, "deben programarse ambos timers (160 ms y 400 ms)");
+
+      // Avanza el primer timer (160 ms) mientras el vídeo sigue reproduciendo: no vuelve a llamar play().
+      advanceBy(160);
+      assert.equal(video.playCalls, 1);
+      assert.equal(pendingTimers.size, 1, "debe quedar pendiente el timer de seguimiento de 400 ms");
+
+      // A los 220 ms (tras el primer timer), iOS dispara el segundo pause tardío.
+      advanceBy(60);
       video.paused = true;
-      await new Promise((r) => setTimeout(r, 90));
-      assert.ok(video.playCalls >= 2, "debe vigilar y reanudar ante el segundo pause diferido de iOS");
+      assert.equal(video.playCalls, 1);
+
+      // Al llegar a 400 ms, el seguimiento detecta la pausa tardía y reanuda.
+      advanceBy(180);
+      assert.equal(video.playCalls, 2, "el timer de seguimiento de 400 ms debe capturar la pausa tardía");
+      assert.equal(video.paused, false);
+      assert.equal(pendingTimers.size, 0);
+
+      // Además, si el usuario pausa manualmente antes de los 400 ms, ambos timers se cancelan y no reanuda.
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.paused = true;
+      video.emit("pause");
+      clockMs += 80;
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+      assert.equal(video.playCalls, 3);
+      advanceBy(160);
+      adapter.markManualPause();
+      video.paused = true;
+      assert.equal(pendingTimers.size, 0);
+      advanceBy(300);
+      assert.equal(video.playCalls, 3, "markManualPause debe cancelar el seguimiento de 400 ms");
       adapter.destroy();
     }
 
