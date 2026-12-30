@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { Window as HappyWindow } from "happy-dom";
 import { addChannel } from "@bootleague/domain";
+import { ApiError } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
 import { createLogoLoader } from "../src/logo-loader.ts";
 
@@ -51,7 +52,12 @@ class MockIntersectionObserver {
   }
 }
 
-function setupMinimalChannelDom() {
+function ensureMinimalChannelDom() {
+  if (activeWindow) {
+    document.querySelector("#channels")?.replaceChildren();
+    document.querySelector("#groups")?.replaceChildren();
+    return;
+  }
   activeWindow = new HappyWindow({ url: "https://bootleague.test/" });
   globalThis.document = activeWindow.document as unknown as Document;
   globalThis.window = activeWindow as unknown as Window & typeof globalThis;
@@ -198,7 +204,7 @@ function setupMinimalChannelDom() {
   `;
 }
 
-afterEach(() => {
+after(() => {
   if (activeWindow) {
     activeWindow.close();
     activeWindow = null;
@@ -212,7 +218,7 @@ afterEach(() => {
 
 describe("renderList: carga diferida de logos en catálogo de 86 canales", () => {
   it("no dispara fetchLogo para los 86 canales al pintar; solo carga los que entran en el viewport y respeta límite de cola", async () => {
-    setupMinimalChannelDom();
+    ensureMinimalChannelDom();
     const { renderList } = await import("../src/render-channels.ts");
 
     const state = createAppState();
@@ -274,6 +280,100 @@ describe("renderList: carga diferida de logos en catálogo de 86 canales", () =>
     assert.equal(fetchedCount, 12);
     assert.ok(peakInFlight <= 3);
     assert.equal(document.querySelectorAll("#channels img.channel-logo").length, 12);
+
+    loader.dispose();
+  });
+
+  it("recupera automáticamente los placeholders visibles tras expirar Retry-After de un 429 sin re-scroll ni reintentar 404", async () => {
+    ensureMinimalChannelDom();
+    const { renderList } = await import("../src/render-channels.ts");
+
+    const state = createAppState();
+    state.sessionRole = "lector";
+    let catalog = state.catalog;
+    for (let i = 1; i <= 7; i += 1) {
+      const hex = i.toString(16).padStart(40, "b");
+      const added = addChannel(catalog, {
+        name: `Canal ${i}`,
+        group: "DEPORTES",
+        acestreamId: hex,
+      });
+      catalog = {
+        ...added.catalog,
+        channels: added.catalog.channels.map((ch) =>
+          ch.id === added.channel.id
+            ? { ...ch, logoUrl: `https://logos.example.test/rec-${i}.png` }
+            : ch,
+        ),
+      };
+    }
+    state.catalog = catalog;
+
+    let trigger429Once = true;
+    const callsByUrl = new Map<string, number>();
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let blobSeq = 0;
+
+    const loader = createLogoLoader({
+      maxConcurrent: 3,
+      minRateLimitCooldownMs: 40,
+      defaultRateLimitCooldownMs: 40,
+      fetchLogo: async (url) => {
+        callsByUrl.set(url, (callsByUrl.get(url) ?? 0) + 1);
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        try {
+          if (url.endsWith("rec-1.png")) {
+            // Fallo definitivo 404 antes de ningún 429: no debe reintentarse tras el cooldown.
+            throw new ApiError("No encontrado", 404, "not_found");
+          }
+          if (url.endsWith("rec-2.png") && trigger429Once) {
+            trigger429Once = false;
+            throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 0);
+          }
+          await new Promise((r) => setTimeout(r, 2));
+          return new Blob(["png"], { type: "image/png" });
+        } finally {
+          inFlight -= 1;
+        }
+      },
+      createObjectURL: () => `blob:rec-${++blobSeq}`,
+      revokeObjectURL: () => {},
+    });
+
+    renderList(state, {
+      onPlayChannel: () => {},
+      onEditChannel: () => {},
+      onRemoveChannel: () => {},
+      loadLogo: (url, signal, options) => loader.load(url, signal, options),
+      isLogoRateLimited: () => loader.isRateLimited(),
+      onLogoRateLimitClear: (listener) => loader.onRateLimitClear(listener),
+    });
+
+    const io = MockIntersectionObserver.latest;
+    assert.ok(io);
+    const all7 = [...io.observed];
+
+    // 1) El canal 1 da 404 antes de que haya ningún 429.
+    io.trigger([{ target: all7[0]!, isIntersecting: true }]);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(callsByUrl.get("https://logos.example.test/rec-1.png"), 1);
+
+    // 2) Entran en viewport los canales 2..7: rec-2 devuelve 429, activa cooldown de 40 ms y drena la cola.
+    io.trigger(all7.slice(1).map((el) => ({ target: el, isIntersecting: true })));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(loader.isRateLimited(), true);
+    // Todavía no se cargan todos durante el cooldown.
+    assert.ok(document.querySelectorAll("#channels img.channel-logo").length < 6);
+
+    // 3) Esperamos a que expire el cooldown (sin ningún evento nuevo de IntersectionObserver).
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(loader.isRateLimited(), false);
+    assert.equal(document.querySelectorAll("#channels img.channel-logo").length, 6);
+    assert.ok(peakInFlight <= 3);
+    // El 404 previo (rec-1) no se reintentó al terminar el cooldown del 429.
+    assert.equal(callsByUrl.get("https://logos.example.test/rec-1.png"), 1);
 
     loader.dispose();
   });

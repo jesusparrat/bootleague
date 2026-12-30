@@ -23,6 +23,8 @@ export type LogoLoader = {
   dispose(): void;
   size(): number;
   rateLimitedUntil(): number;
+  isRateLimited(): boolean;
+  onRateLimitClear(listener: () => void): () => void;
 };
 
 export const DEFAULT_LOGO_CACHE_SIZE = 64;
@@ -91,8 +93,10 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
   const cache = new Map<string, CacheEntry>();
   const tasks = new Map<string, TaskEntry>();
   const queue: TaskEntry[] = [];
+  const rateLimitClearListeners = new Set<() => void>();
   let activeCount = 0;
   let rateLimitedUntilMs = 0;
+  let cooldownTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
 
   function touch(key: string, entry: CacheEntry): void {
@@ -137,6 +141,33 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     return now() < rateLimitedUntilMs;
   }
 
+  function clearCooldownTimer(): void {
+    if (cooldownTimer !== null) {
+      clearTimeout(cooldownTimer);
+      cooldownTimer = null;
+    }
+  }
+
+  function scheduleCooldownClear(): void {
+    clearCooldownTimer();
+    const delayMs = Math.max(0, rateLimitedUntilMs - now());
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = null;
+      if (disposed) return;
+      if (isRateLimited()) {
+        scheduleCooldownClear();
+        return;
+      }
+      for (const listener of [...rateLimitClearListeners]) {
+        try {
+          listener();
+        } catch {
+          // Un listener fallido no debe impedir la recuperación de otros.
+        }
+      }
+    }, delayMs);
+  }
+
   function recordRateLimit(retryAfterSec?: number): void {
     const rawMs = retryAfterSec !== undefined ? retryAfterSec * 1000 : defaultCooldownMs;
     const clampedMs = Math.min(maxCooldownMs, Math.max(minCooldownMs, rawMs));
@@ -144,6 +175,7 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
     if (until > rateLimitedUntilMs) {
       rateLimitedUntilMs = until;
     }
+    scheduleCooldownClear();
     // Drena la cola pendiente sin disparar más peticiones durante el enfriamiento.
     while (queue.length > 0) {
       const queued = queue.shift()!;
@@ -368,6 +400,8 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
 
     dispose() {
       disposed = true;
+      clearCooldownTimer();
+      rateLimitClearListeners.clear();
       queue.length = 0;
       for (const task of tasks.values()) {
         task.controller.abort();
@@ -385,6 +419,16 @@ export function createLogoLoader(opts: LogoLoaderOptions): LogoLoader {
 
     rateLimitedUntil() {
       return rateLimitedUntilMs;
+    },
+
+    isRateLimited,
+
+    onRateLimitClear(listener) {
+      if (disposed) return () => {};
+      rateLimitClearListeners.add(listener);
+      return () => {
+        rateLimitClearListeners.delete(listener);
+      };
     },
   };
 }

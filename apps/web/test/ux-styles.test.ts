@@ -112,4 +112,13 @@ describe("invariantes UX 8B-2", () => {
     assert.ok(devicesPos < sessionPos);
     assert.ok(sessionPos < addPos);
   });
+
+  it("copy público agnóstico y vigencia de sesión compatible con TTL", () => {
+    assert.doesNotMatch(indexHtml, /hasta que cierres sesión/i);
+    assert.doesNotMatch(mainTs, /hasta que cierres sesión/i);
+    assert.match(indexHtml, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
+    assert.match(mainTs, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
+    assert.match(indexHtml, /Para entrar desde este dispositivo necesitas un enlace de invitación/);
+    assert.doesNotMatch(indexHtml, /Para entrar desde este móvil/);
+  });
 });

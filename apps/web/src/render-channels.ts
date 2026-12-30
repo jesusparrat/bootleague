@@ -14,6 +14,8 @@ export type ChannelListActions = {
   onRemoveChannel(id: string): void;
   onFilterChange?(): void;
   loadLogo?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<string | null>;
+  isLogoRateLimited?(): boolean;
+  onLogoRateLimitClear?(listener: () => void): () => void;
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -114,6 +116,8 @@ let logoRenderAbort: AbortController | null = null;
 function createLazyLogoScheduler(
   renderSignal: AbortSignal,
   loadLogo: NonNullable<ChannelListActions["loadLogo"]>,
+  isRateLimited?: () => boolean,
+  onRateLimitClear?: (listener: () => void) => () => void,
 ): {
   schedule(placeholder: HTMLElement, url: string): void;
   disconnect(): void;
@@ -122,6 +126,8 @@ function createLazyLogoScheduler(
     placeholder: HTMLElement;
     url: string;
     loaded: boolean;
+    isVisible: boolean;
+    deferredByRateLimit: boolean;
     pendingAbort: AbortController | null;
   };
 
@@ -146,11 +152,15 @@ function createLazyLogoScheduler(
       }
       if (!objectUrl || !slot.placeholder.isConnected || renderSignal.aborted || loadSignal.aborted) {
         renderSignal.removeEventListener("abort", onRenderAbort);
+        if (!objectUrl && !renderSignal.aborted && !loadSignal.aborted && slot.placeholder.isConnected && isRateLimited?.()) {
+          slot.deferredByRateLimit = true;
+        }
         return;
       }
       // Mantener onRenderAbort activo: cuando termine el render, itemAbort.abort()
       // liberará exactamente una vez la retención activeRefs de esta blob: URL.
       slot.loaded = true;
+      slot.deferredByRateLimit = false;
       observer?.unobserve(slot.placeholder);
       slots.delete(slot.placeholder);
       const logo = document.createElement("img");
@@ -179,7 +189,9 @@ function createLazyLogoScheduler(
         for (const entry of entries) {
           const slot = slots.get(entry.target);
           if (!slot || slot.loaded) continue;
+          slot.isVisible = entry.isIntersecting;
           if (entry.isIntersecting) {
+            slot.deferredByRateLimit = false;
             startLoad(slot, "visible");
           } else if (slot.pendingAbort) {
             slot.pendingAbort.abort();
@@ -194,17 +206,37 @@ function createLazyLogoScheduler(
     );
   }
 
+  const unsubscribeRateLimit = onRateLimitClear
+    ? onRateLimitClear(() => {
+      if (renderSignal.aborted) return;
+      for (const slot of slots.values()) {
+        if (!slot.loaded && slot.isVisible && slot.deferredByRateLimit && slot.placeholder.isConnected) {
+          slot.deferredByRateLimit = false;
+          startLoad(slot, "visible");
+        }
+      }
+    })
+    : null;
+
   return {
     schedule(placeholder, url) {
-      const slot: PendingSlot = { placeholder, url, loaded: false, pendingAbort: null };
+      const slot: PendingSlot = {
+        placeholder,
+        url,
+        loaded: false,
+        isVisible: !observer,
+        deferredByRateLimit: false,
+        pendingAbort: null,
+      };
+      slots.set(placeholder, slot);
       if (!observer) {
         startLoad(slot, "normal");
         return;
       }
-      slots.set(placeholder, slot);
       observer.observe(placeholder);
     },
     disconnect() {
+      unsubscribeRateLimit?.();
       observer?.disconnect();
       for (const slot of slots.values()) {
         slot.pendingAbort?.abort();
@@ -220,7 +252,12 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   const renderAbort = new AbortController();
   logoRenderAbort = renderAbort;
   const logoScheduler = actions.loadLogo
-    ? createLazyLogoScheduler(renderAbort.signal, actions.loadLogo)
+    ? createLazyLogoScheduler(
+      renderAbort.signal,
+      actions.loadLogo,
+      actions.isLogoRateLimited,
+      actions.onLogoRateLimitClear,
+    )
     : null;
   renderAbort.signal.addEventListener("abort", () => {
     logoScheduler?.disconnect();

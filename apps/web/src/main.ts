@@ -262,6 +262,12 @@ const listActions = {
   loadLogo(url: string, signal?: AbortSignal, options?: LogoLoadOptions) {
     return logoLoader ? logoLoader.load(url, signal, options) : Promise.resolve(null);
   },
+  isLogoRateLimited() {
+    return logoLoader ? logoLoader.isRateLimited() : false;
+  },
+  onLogoRateLimitClear(listener: () => void) {
+    return logoLoader ? logoLoader.onRateLimitClear(listener) : () => {};
+  },
 };
 
 const stageActions = {
@@ -1093,7 +1099,7 @@ async function enter(
       dom.settingsTitle.textContent = isAdmin ? "Ajustes y canales" : "Ajustes";
       dom.sessionNote.textContent = isAdmin && serverCapabilities.manualLogin
         ? "La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta."
-        : "Tu sesión se mantiene activa en este navegador hasta que cierres sesión.";
+        : "Tu sesión se mantiene activa en este navegador mientras siga vigente. Puedes cerrarla desde Ajustes.";
       syncAccountsPanel();
       syncDevicesPanel();
       syncAgendaTab();
