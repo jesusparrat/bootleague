@@ -13,9 +13,9 @@ import { startClock } from "./clock.ts";
 import { createAccountsPanel, type AccountsPanel } from "./accounts-panel.ts";
 import { createDevicesPanel, type DevicesPanel } from "./devices-panel.ts";
 import { dom } from "./dom.ts";
-import { startEngineBadgeRefresh } from "./engine-badge.ts";
+import { createEngineBadgeController } from "./engine-badge.ts";
 import { bindFocusNavigation } from "./focus-nav.ts";
-import { createLogoLoader, type LogoLoader } from "./logo-loader.ts";
+import { createLogoLoader, type LogoLoadOptions, type LogoLoader } from "./logo-loader.ts";
 import { initCatalogCheckPanel } from "./catalog-check-panel.ts";
 import { initM3uSourcesPanel, parseGroupFilterInput } from "./m3u-sources-panel.ts";
 import {
@@ -259,8 +259,8 @@ const listActions = {
   onFilterChange() {
     syncCurrentViewToUrl("push");
   },
-  loadLogo(url: string, signal?: AbortSignal) {
-    return logoLoader ? logoLoader.load(url, signal) : Promise.resolve(null);
+  loadLogo(url: string, signal?: AbortSignal, options?: LogoLoadOptions) {
+    return logoLoader ? logoLoader.load(url, signal, options) : Promise.resolve(null);
   },
 };
 
@@ -339,10 +339,11 @@ function syncAgendaTab() {
   applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, show);
 }
 
+const engineBadge = createEngineBadgeController();
+
 applyStoredTheme();
 renderThemeSwatches();
 startClock();
-startEngineBadgeRefresh();
 
 dom.themeButton.addEventListener("click", toggleStoredTheme);
 
@@ -535,6 +536,7 @@ function signOutWithMessage(message?: string) {
   closeLinkTvDialog();
   channelEditor.close();
   agenda.setVisible(false);
+  engineBadge.stop();
   disposeLogoLoader();
   destroyAccountsPanel();
   destroyDevicesPanel();
@@ -614,6 +616,7 @@ function renderInvitePanel() {
   dom.invitePanel.hidden = false;
   dom.gatePublicNote.hidden = true;
   dom.gateManualDetails.hidden = true;
+  dom.inviteCancel.hidden = !serverCapabilities.manualLogin;
   dom.inviteRedeemError.textContent = "";
   prefillInviteDeviceName();
 
@@ -1085,6 +1088,12 @@ async function enter(
     },
     applyChrome: (role) => {
       applyAdminChrome(role, chromeTargets);
+      const isAdmin = role === "admin";
+      engineBadge.setRole(role);
+      dom.settingsTitle.textContent = isAdmin ? "Ajustes y canales" : "Ajustes";
+      dom.sessionNote.textContent = isAdmin && serverCapabilities.manualLogin
+        ? "La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta."
+        : "Tu sesión se mantiene activa en este navegador hasta que cierres sesión.";
       syncAccountsPanel();
       syncDevicesPanel();
       syncAgendaTab();
@@ -1159,6 +1168,7 @@ async function enter(
 function showGate() {
   stopCatalogAutoRetry();
   agenda.setVisible(false);
+  engineBadge.stop();
   destroyAccountsPanel();
   destroyDevicesPanel();
   dom.pairLandingNotice.hidden = true;

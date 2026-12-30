@@ -65,10 +65,24 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code?: string,
     readonly upstreamReason?: string,
+    readonly retryAfterSec?: number,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+export function parseRetryAfterSec(headerValue: string | null | undefined, nowMs = Date.now()): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number(trimmed);
+    return Number.isFinite(secs) && secs >= 0 ? secs : undefined;
+  }
+  const targetMs = Date.parse(trimmed);
+  if (Number.isNaN(targetMs)) return undefined;
+  return Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
 }
 
 export type MeResponse = {
@@ -417,7 +431,8 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
         } catch {
           // Cuerpo no JSON: conservamos mensaje genérico.
         }
-        throw new ApiError(message, response.status, code);
+        const retryAfterSec = parseRetryAfterSec(response.headers?.get?.("retry-after"));
+        throw new ApiError(message, response.status, code, undefined, retryAfterSec);
       }
       return response.blob();
     },

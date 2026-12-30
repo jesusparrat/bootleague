@@ -6,6 +6,7 @@ import type {
   PurgeAccountResponse,
   RevokeAccountResponse,
 } from "@bootleague/domain";
+import { formatAdminTimestamp } from "./admin-time.ts";
 import { ApiError } from "./api.ts";
 import { copyTextSafe, MANUAL_COPY_HINT } from "./clipboard-copy.ts";
 import { inviteShareUrl } from "./invite-link.ts";
@@ -33,18 +34,8 @@ export type AccountsPanel = {
   destroy(): void;
 };
 
-const MADRID_FORMATTER = new Intl.DateTimeFormat("es-ES", {
-  timeZone: "Europe/Madrid",
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
 function formatMadrid(iso: string): string {
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return iso;
-  return MADRID_FORMATTER.format(new Date(ms));
+  return formatAdminTimestamp(iso);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -122,19 +113,20 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
     const shareUrl = inviteShareUrl(origin, token);
     latestInviteBox.hidden = false;
     latestInviteBox.replaceChildren();
-    const note = el(
-      "p",
-      "form-note",
-      `Invitación de un solo uso para ${accountName} (caduca el ${formatMadrid(expiresAt)}). Solo se muestra una vez:`,
+    const headRow = el("div", "account-invite-head");
+    headRow.append(
+      el("span", "account-invite-title", `Invitación para ${accountName} · 1 uso`),
+      el("span", "account-invite-expiry", `Caduca: ${formatMadrid(expiresAt)} (Madrid)`),
     );
     const originNote = el(
       "p",
-      "form-note account-invite-origin",
+      "account-invite-origin",
       configuredPublicOrigin
-        ? `Origen público configurado (${configuredPublicOrigin}). Listo para compartir.`
-        : `Usando el origen actual del navegador (${origin}). Configura PUBLIC_ORIGIN si quieres compartir un dominio público.`,
+        ? `Dominio público: ${configuredPublicOrigin}`
+        : `Origen local del navegador (${origin}) · configura PUBLIC_ORIGIN para compartir fuera`,
     );
     originNote.dataset.originKind = configuredPublicOrigin ? "public" : "fallback";
+    const linkRow = el("div", "account-invite-row");
     const linkOut = el("p", "pair-link account-invite-url", shareUrl);
     const copyBtn = el("button", "btn-outline", "Copiar enlace");
     copyBtn.type = "button";
@@ -144,7 +136,8 @@ export function createAccountsPanel(opts: AccountsPanelOptions): AccountsPanel {
         setStatus(copied ? "Enlace de invitación copiado." : MANUAL_COPY_HINT, copied ? "ok" : "info");
       });
     });
-    latestInviteBox.append(note, originNote, linkOut, copyBtn);
+    linkRow.append(linkOut, copyBtn);
+    latestInviteBox.append(headRow, originNote, linkRow);
   }
 
   function handleError(error: unknown, fallback: string): void {

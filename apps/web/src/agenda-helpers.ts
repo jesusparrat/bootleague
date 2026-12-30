@@ -25,7 +25,7 @@ export const HEALTH_TIER_LABELS: Record<SourceHealthTier, string> = {
   reliable: "Fiable",
   untested: "Sin probar",
   flaky: "Dudosa",
-  failing: "Fallback",
+  failing: "Alternativa",
 };
 
 export function sourceHealthTierLabel(tier: SourceHealthTier): string {

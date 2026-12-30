@@ -4,6 +4,7 @@ import type { AppState, SectionFilter } from "./app-state.ts";
 import { visibleChannels } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
 import { attachHorizontalScrollControls, syncHorizontalScrollVisibility } from "./h-scroll.ts";
+import type { LogoLoadOptions } from "./logo-loader.ts";
 import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
@@ -12,7 +13,7 @@ export type ChannelListActions = {
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
   onFilterChange?(): void;
-  loadLogo?(url: string, signal?: AbortSignal): Promise<string | null>;
+  loadLogo?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<string | null>;
 };
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -110,10 +111,120 @@ function renderSectionBar(state: AppState, actions: ChannelListActions): void {
 
 let logoRenderAbort: AbortController | null = null;
 
+function createLazyLogoScheduler(
+  renderSignal: AbortSignal,
+  loadLogo: NonNullable<ChannelListActions["loadLogo"]>,
+): {
+  schedule(placeholder: HTMLElement, url: string): void;
+  disconnect(): void;
+} {
+  type PendingSlot = {
+    placeholder: HTMLElement;
+    url: string;
+    loaded: boolean;
+    pendingAbort: AbortController | null;
+  };
+
+  const slots = new Map<Element, PendingSlot>();
+
+  function startLoad(slot: PendingSlot, priority: "visible" | "normal"): void {
+    if (slot.loaded || renderSignal.aborted || !slot.placeholder.isConnected) return;
+    if (slot.pendingAbort) return;
+
+    const itemAbort = new AbortController();
+    slot.pendingAbort = itemAbort;
+
+    const onRenderAbort = () => {
+      itemAbort.abort();
+    };
+    renderSignal.addEventListener("abort", onRenderAbort, { once: true });
+
+    const loadSignal = itemAbort.signal;
+    void loadLogo(slot.url, loadSignal, { priority }).then((objectUrl) => {
+      if (slot.pendingAbort === itemAbort) {
+        slot.pendingAbort = null;
+      }
+      if (!objectUrl || !slot.placeholder.isConnected || renderSignal.aborted || loadSignal.aborted) {
+        renderSignal.removeEventListener("abort", onRenderAbort);
+        return;
+      }
+      // Mantener onRenderAbort activo: cuando termine el render, itemAbort.abort()
+      // liberará exactamente una vez la retención activeRefs de esta blob: URL.
+      slot.loaded = true;
+      observer?.unobserve(slot.placeholder);
+      slots.delete(slot.placeholder);
+      const logo = document.createElement("img");
+      logo.className = "channel-logo";
+      logo.src = objectUrl;
+      logo.alt = "";
+      logo.loading = "lazy";
+      logo.decoding = "async";
+      logo.addEventListener("error", () => logo.replaceWith(slot.placeholder), { once: true });
+      slot.placeholder.replaceWith(logo);
+    });
+  }
+
+  let observer: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver === "function") {
+    const channelsStyle = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle(dom.channels)
+      : null;
+    const isScrollableList = channelsStyle
+      ? (channelsStyle.overflowY === "auto" || channelsStyle.overflowY === "scroll")
+        && dom.channels.clientHeight > 0
+      : false;
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (renderSignal.aborted) return;
+        for (const entry of entries) {
+          const slot = slots.get(entry.target);
+          if (!slot || slot.loaded) continue;
+          if (entry.isIntersecting) {
+            startLoad(slot, "visible");
+          } else if (slot.pendingAbort) {
+            slot.pendingAbort.abort();
+            slot.pendingAbort = null;
+          }
+        }
+      },
+      {
+        root: isScrollableList ? dom.channels : null,
+        rootMargin: "120px 0px",
+      },
+    );
+  }
+
+  return {
+    schedule(placeholder, url) {
+      const slot: PendingSlot = { placeholder, url, loaded: false, pendingAbort: null };
+      if (!observer) {
+        startLoad(slot, "normal");
+        return;
+      }
+      slots.set(placeholder, slot);
+      observer.observe(placeholder);
+    },
+    disconnect() {
+      observer?.disconnect();
+      for (const slot of slots.values()) {
+        slot.pendingAbort?.abort();
+        slot.pendingAbort = null;
+      }
+      slots.clear();
+    },
+  };
+}
+
 export function renderList(state: AppState, actions: ChannelListActions): void {
   logoRenderAbort?.abort();
   const renderAbort = new AbortController();
   logoRenderAbort = renderAbort;
+  const logoScheduler = actions.loadLogo
+    ? createLazyLogoScheduler(renderAbort.signal, actions.loadLogo)
+    : null;
+  renderAbort.signal.addEventListener("abort", () => {
+    logoScheduler?.disconnect();
+  }, { once: true });
   const visible = visibleChannels(state);
   const scopedChannels = state.section === "all"
     ? state.catalog.channels
@@ -201,21 +312,12 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
     nameRow.className = "channel-name-row";
 
     const safeLogo = safeLogoUrl(item.channel.logoUrl);
-    if (safeLogo && actions.loadLogo) {
-      const renderSignal = renderAbort.signal;
-      const placeholder = document.createElement("span");
-      placeholder.className = "channel-logo-fallback";
-      placeholder.setAttribute("aria-hidden", "true");
-      nameRow.append(placeholder);
-      void actions.loadLogo(safeLogo, renderSignal).then((objectUrl) => {
-        if (!objectUrl || !placeholder.isConnected || renderSignal.aborted) return;
-        const logo = document.createElement("img");
-        logo.className = "channel-logo";
-        logo.src = objectUrl;
-        logo.alt = "";
-        logo.addEventListener("error", () => logo.replaceWith(placeholder), { once: true });
-        placeholder.replaceWith(logo);
-      });
+    let logoPlaceholder: HTMLElement | null = null;
+    if (safeLogo && logoScheduler) {
+      logoPlaceholder = document.createElement("span");
+      logoPlaceholder.className = "channel-logo-fallback";
+      logoPlaceholder.setAttribute("aria-hidden", "true");
+      nameRow.append(logoPlaceholder);
     }
 
     const name = document.createElement("span");
@@ -279,6 +381,9 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
     row.append(play, favBtn);
     dom.channels.append(row);
+    if (safeLogo && logoPlaceholder && logoScheduler) {
+      logoScheduler.schedule(logoPlaceholder, safeLogo);
+    }
   });
 
   if (focusedFavChannelId) {

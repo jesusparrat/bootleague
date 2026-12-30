@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createLogoLoader } from "../src/logo-loader.ts";
+import { ApiError, parseRetryAfterSec } from "../src/api.ts";
+import { createLogoLoader, DEFAULT_LOGO_MAX_CONCURRENT } from "../src/logo-loader.ts";
 
 describe("createLogoLoader", () => {
   it("crea blob URLs con caché LRU acotada y revoca al expulsar o limpiar", async () => {
@@ -243,5 +244,135 @@ describe("createLogoLoader", () => {
     loader.dispose();
     assert.equal(loader.size(), 0);
     assert.equal(revoked.length, total + 1);
+  });
+
+  it("limita la concurrencia a 3 en vuelo al encolar 86 canales y prioriza visibles", async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    let fetched = 0;
+    const order: string[] = [];
+    let counter = 0;
+
+    const loader = createLogoLoader({
+      maxEntries: 100,
+      maxConcurrent: DEFAULT_LOGO_MAX_CONCURRENT,
+      fetchLogo: async (url) => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        fetched += 1;
+        order.push(url);
+        await new Promise((r) => setTimeout(r, 1));
+        inFlight -= 1;
+        return new Blob(["png"], { type: "image/png" });
+      },
+      createObjectURL: () => `blob:q-${++counter}`,
+      revokeObjectURL: () => {},
+    });
+
+    const pending: Promise<string | null>[] = [];
+    for (let i = 1; i <= 86; i += 1) {
+      pending.push(loader.load(`https://cdn.example.com/ch-${i}.png`, undefined, {
+        priority: i === 80 ? "visible" : "normal",
+      }));
+    }
+
+    const results = await Promise.all(pending);
+    assert.equal(results.filter(Boolean).length, 86);
+    assert.equal(fetched, 86);
+    assert.ok(peakInFlight <= 3, `concurrencia pico inesperada: ${peakInFlight}`);
+    // El logo 80 (visible) debe adelantarse muy por delante de la cola normal.
+    assert.ok(order.indexOf("https://cdn.example.com/ch-80.png") < 10);
+    loader.dispose();
+  });
+
+  it("cancela tareas todavía en cola sin disparar fetchLogo al abortar su señal", async () => {
+    const started: string[] = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const loader = createLogoLoader({
+      maxConcurrent: 1,
+      fetchLogo: async (url) => {
+        started.push(url);
+        if (url.endsWith("1.png")) await firstGate;
+        return new Blob(["png"], { type: "image/png" });
+      },
+      createObjectURL: () => "blob:queued-abort",
+      revokeObjectURL: () => {},
+    });
+
+    const p1 = loader.load("https://cdn.example.com/1.png");
+    const ac2 = new AbortController();
+    const p2 = loader.load("https://cdn.example.com/2.png", ac2.signal);
+    const p3 = loader.load("https://cdn.example.com/3.png");
+
+    // Abortar 2 mientras sigue en cola.
+    ac2.abort();
+    assert.equal(await p2, null);
+
+    releaseFirst();
+    assert.equal(await p1, "blob:queued-abort");
+    assert.equal(await p3, "blob:queued-abort");
+    assert.deepEqual(started, [
+      "https://cdn.example.com/1.png",
+      "https://cdn.example.com/3.png",
+    ]);
+    loader.dispose();
+  });
+
+  it("aplica backoff global ante HTTP 429 con Retry-After sin tormenta de reintentos y reanuda al expirar", async () => {
+    let clockMs = 1_000_000;
+    let fetchCalls = 0;
+    let return429 = true;
+    let counter = 0;
+
+    const loader = createLogoLoader({
+      maxConcurrent: 1,
+      now: () => clockMs,
+      fetchLogo: async () => {
+        fetchCalls += 1;
+        if (return429) {
+          throw new ApiError("Demasiadas peticiones", 429, "rate_limited", undefined, 12);
+        }
+        return new Blob(["png"], { type: "image/png" });
+      },
+      createObjectURL: () => `blob:ok-${++counter}`,
+      revokeObjectURL: () => {},
+    });
+
+    // Encolamos 5 logos: el primero devuelve 429 (Retry-After: 12) y los otros 4 se drenan sin disparar más HTTP.
+    const batch = await Promise.all([
+      loader.load("https://cdn.example.com/r1.png"),
+      loader.load("https://cdn.example.com/r2.png"),
+      loader.load("https://cdn.example.com/r3.png"),
+      loader.load("https://cdn.example.com/r4.png"),
+      loader.load("https://cdn.example.com/r5.png"),
+    ]);
+    assert.deepEqual(batch, [null, null, null, null, null]);
+    assert.equal(fetchCalls, 1);
+    assert.equal(loader.rateLimitedUntil(), clockMs + 12_000);
+
+    // Durante el cooldown no se dispara ninguna petición adicional.
+    clockMs += 5_000;
+    assert.equal(await loader.load("https://cdn.example.com/r6.png"), null);
+    assert.equal(fetchCalls, 1);
+
+    // Al expirar el cooldown vuelve a cargar con normalidad.
+    clockMs += 7_001;
+    return429 = false;
+    assert.equal(await loader.load("https://cdn.example.com/r6.png"), "blob:ok-1");
+    assert.equal(fetchCalls, 2);
+    loader.dispose();
+  });
+
+  it("parseRetryAfterSec soporta segundos enteros y fecha HTTP", () => {
+    assert.equal(parseRetryAfterSec("15", 1000), 15);
+    assert.equal(parseRetryAfterSec("0", 1000), 0);
+    assert.equal(parseRetryAfterSec(null, 1000), undefined);
+    assert.equal(parseRetryAfterSec("invalid", 1000), undefined);
+    const now = Date.parse("2026-12-30T15:00:00.000Z");
+    assert.equal(parseRetryAfterSec("Wed, 30 Dec 2026 15:00:25 GMT", now), 25);
   });
 });

@@ -36,7 +36,46 @@
   background: var(--bg);
 }
 
+.account-invite-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.account-invite-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.account-invite-expiry {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.account-invite-origin {
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+}
+
+.account-invite-origin[data-origin-kind="fallback"] {
+  color: var(--tier-warn);
+}
+
+.account-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .account-invite-url {
+  flex: 1 1 220px;
+  min-width: 0;
   margin: 0;
   font-family: "IBM Plex Mono", ui-monospace, monospace;
   font-size: 0.8125rem;
@@ -58,6 +97,12 @@
 .invite-panel h2 {
   margin: 0;
   font-size: 1.125rem;
+}
+
+.invite-panel-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--ink-2);
 }
 
 .invite-browser-notice {
@@ -239,7 +284,8 @@
 }
 
 .devices-meta {
-  font-size: 0.8125rem;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: 0.75rem;
   color: var(--ink-3);
 }
 
