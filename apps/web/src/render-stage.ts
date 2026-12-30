@@ -73,7 +73,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayKicker.textContent = hasChannels ? "En espera" : "Catálogo vacío";
     dom.overlayTitle.textContent = hasChannels ? "Elige un canal" : "No hay canales todavía";
     dom.overlayDetail.textContent = hasChannels
-      ? "Selecciona un canal de la lista para abrir el directo."
+      ? "Selecciona un canal o evento para abrir el directo."
       : (canManage
         ? "Abre Ajustes para añadir un identificador o importar tu lista m3u."
         : "Todavía no hay canales disponibles.");
@@ -82,18 +82,17 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
     updateContinueWatching(state);
-    renderSources(null, actions);
+    renderSources(null, actions, canManage);
     return;
   }
 
   dom.continueWatching.hidden = true;
 
-  const { channel, source, sources } = selection;
-  const sourceIndex = sources.findIndex((item) => item.id === source.id);
-  const sourceTag = sources.length > 1 ? `Fuente ${sourceIndex + 1} de ${sources.length}` : "Fuente única";
-  const peersText = state.playerState.telemetry && state.playerState.telemetry.peers !== null
+  const { channel, sources } = selection;
+  const peersText = canManage && state.playerState.telemetry && state.playerState.telemetry.peers !== null
     ? `${state.playerState.telemetry.peers} ${state.playerState.telemetry.peers === 1 ? "par" : "pares"}`
     : null;
+  const detailTelemetry = canManage ? telemetryLine : null;
 
   dom.stageTitle.textContent = channel.name;
   dom.overlaySettings.hidden = true;
@@ -102,16 +101,16 @@ export function renderStage(state: AppState, actions: StageActions): void {
   if (phase === "connecting") {
     dom.stageKicker.textContent = "Conectando señal";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = `${sourceTag} · ${state.playerState.message || "Conectando señal..."}`;
+    dom.stageStatus.textContent = state.playerState.message || "Conectando señal...";
     dom.overlayKicker.textContent = "Conectando señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "Conectando señal...";
+    dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Conectando señal...";
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "ready") {
     dom.stageKicker.textContent = "Señal lista";
     updateStagePeers(null);
-    dom.stageStatus.textContent = sourceTag;
+    dom.stageStatus.textContent = "";
     dom.overlayKicker.textContent = "Señal lista";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa para empezar la reproducción.";
@@ -121,13 +120,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "playing") {
     dom.stageKicker.textContent = "En directo";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = sourceTag;
+    dom.stageStatus.textContent = "";
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
   } else if (phase === "paused") {
     dom.stageKicker.textContent = "En pausa";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = sourceTag;
+    dom.stageStatus.textContent = "";
     dom.overlayKicker.textContent = "En pausa";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa Reproducir para reanudar.";
@@ -139,23 +138,23 @@ export function renderStage(state: AppState, actions: StageActions): void {
     if (isMidStreamRebuffer) {
       dom.stageKicker.textContent = "Esperando buffer";
       updateStagePeers(peersText);
-      dom.stageStatus.textContent = sourceTag;
+      dom.stageStatus.textContent = "";
       dom.overlayRetry.hidden = true;
       dom.overlayNextSource.hidden = !(state.playerState.rebufferStalled && sources.length > 1);
     } else {
       dom.stageKicker.textContent = "Conectando señal";
       updateStagePeers(peersText);
-      dom.stageStatus.textContent = sourceTag;
+      dom.stageStatus.textContent = "";
       dom.overlayKicker.textContent = "Conectando señal";
       dom.overlayTitle.textContent = channel.name;
-      dom.overlayDetail.textContent = telemetryLine || state.playerState.message || "Esperando datos del directo.";
+      dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Esperando datos del directo.";
       dom.overlayRetry.hidden = true;
       dom.overlayNextSource.hidden = sources.length <= 1;
     }
   } else if (phase === "ended") {
     dom.stageKicker.textContent = "Finalizado";
     updateStagePeers(null);
-    dom.stageStatus.textContent = sourceTag;
+    dom.stageStatus.textContent = "";
     dom.overlayKicker.textContent = "Finalizado";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "La emisión ha terminado.";
@@ -172,7 +171,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.stageStatus.textContent = diagnosis;
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = telemetryLine ? `${diagnosis} (${telemetryLine})` : diagnosis;
+    dom.overlayDetail.textContent = detailTelemetry ? `${diagnosis} (${detailTelemetry})` : diagnosis;
     dom.overlayRetry.hidden = false;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else {
@@ -186,7 +185,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.overlayNextSource.hidden = true;
   }
 
-  renderSources(selection, actions);
+  renderSources(selection, actions, canManage);
 }
 
 let sourcesSelectorBound = false;
@@ -236,16 +235,18 @@ function sourcesSignature(
     source: { id: string };
     sources: (Pick<Source, "id" | "quality" | "label" | "kind" | "origin"> & { health: SourceHealth })[];
   },
+  showTechnicalLabels: boolean,
 ): string {
   return JSON.stringify([
+    showTechnicalLabels,
     selection.channel.id,
     selection.source.id,
     selection.sources.map((s) => [
       s.id,
-      s.label ?? "",
+      showTechnicalLabels ? (s.label ?? "") : "",
       s.quality ?? "",
       s.kind ?? "",
-      s.origin ?? "",
+      showTechnicalLabels ? (s.origin ?? "") : "",
       s.health.checks,
       s.health.ok,
       s.health.lastOkAt ?? "",
@@ -260,6 +261,7 @@ function renderSources(
     sources: (Pick<Source, "id" | "quality" | "label" | "kind" | "origin"> & { health: SourceHealth })[];
   } | null,
   actions: StageActions,
+  showTechnicalLabels: boolean,
 ): void {
   bindSourcesSelectorEvents();
   latestStageActions = actions;
@@ -278,7 +280,7 @@ function renderSources(
   }
 
   dom.sourcesWrap.hidden = false;
-  const nextSignature = sourcesSignature(selection);
+  const nextSignature = sourcesSignature(selection, showTechnicalLabels);
   if (nextSignature === lastSourcesSignature && dom.sourcesContainer.children.length > 0) {
     return;
   }
@@ -297,7 +299,9 @@ function renderSources(
     : "Fuente única";
 
   dom.sourcesToggleDot.dataset.tier = activeTier;
-  dom.sourcesToggleSummary.textContent = `${summaryBase} (${activeTierLabel})`;
+  dom.sourcesToggleSummary.textContent = showTechnicalLabels
+    ? `${summaryBase} (${activeTierLabel})`
+    : summaryBase;
   dom.sourcesToggleAction.textContent = activeCount > 1 ? "Cambiar" : "Detalle";
   dom.sourcesToggle.setAttribute(
     "aria-label",
@@ -310,14 +314,18 @@ function renderSources(
     button.className = "source-chip";
     const selected = source.id === selection.source.id;
     const tier = sourceHealthTier(source);
-    const labelText = source.label || `Fuente ${index + 1}`;
+    const labelText = showTechnicalLabels
+      ? (source.label || `Fuente ${index + 1}`)
+      : (index === 0 ? "Fuente 1 · Principal" : `Fuente ${index + 1}`);
     const healthText = formatSourceHealth(source.health, true);
     const tierLabel = sourceHealthTierLabel(tier);
     button.setAttribute("aria-pressed", selected ? "true" : "false");
     button.dataset.healthTier = tier;
-    if (healthText) {
+    if (healthText && showTechnicalLabels) {
       button.title = `${labelText}: ${tierLabel} (${healthText})`;
       button.setAttribute("aria-label", `${labelText}, ${tierLabel}${source.quality ? `, ${source.quality}` : ""}, ${healthText}`);
+    } else {
+      button.setAttribute("aria-label", `${labelText}, ${tierLabel}${source.quality ? `, ${source.quality}` : ""}`);
     }
 
     const top = document.createElement("span");
@@ -343,16 +351,18 @@ function renderSources(
       qual.textContent = source.quality;
       meta.append(qual);
     }
-    if (source.kind === "hls") {
-      const hlsTag = document.createElement("span");
-      hlsTag.className = "origin-pill";
-      hlsTag.textContent = "HLS";
-      meta.append(hlsTag);
-    } else if (source.origin) {
-      const orig = document.createElement("span");
-      orig.className = "origin-pill";
-      orig.textContent = source.origin;
-      meta.append(orig);
+    if (showTechnicalLabels) {
+      if (source.kind === "hls") {
+        const hlsTag = document.createElement("span");
+        hlsTag.className = "origin-pill";
+        hlsTag.textContent = "HLS";
+        meta.append(hlsTag);
+      } else if (source.origin) {
+        const orig = document.createElement("span");
+        orig.className = "origin-pill";
+        orig.textContent = source.origin;
+        meta.append(orig);
+      }
     }
 
     button.append(top, meta);

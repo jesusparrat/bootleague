@@ -159,7 +159,9 @@ describe("createAccountsPanel (activas vs revocadas + purga en dos pasos)", () =
     const originHint = container.querySelector(".account-invite-origin") as HTMLElement | null;
     assert.ok(originHint);
     assert.equal(originHint.dataset.originKind, "public");
-    assert.match(originHint.textContent ?? "", /Origen público configurado/);
+    assert.match(originHint.textContent ?? "", /Dominio público/);
+    const expiryEl = container.querySelector(".account-invite-expiry");
+    assert.match(expiryEl?.textContent ?? "", /2027-01-01 11:00:00 \(Madrid\)/);
     panelPublic.destroy();
 
     // Sin publicOrigin cae al origen del navegador con indicador de fallback
@@ -197,7 +199,7 @@ describe("createAccountsPanel (activas vs revocadas + purga en dos pasos)", () =
     const fallbackHint = container.querySelector(".account-invite-origin") as HTMLElement | null;
     assert.ok(fallbackHint);
     assert.equal(fallbackHint.dataset.originKind, "fallback");
-    assert.match(fallbackHint.textContent ?? "", /origen actual del navegador/i);
+    assert.match(fallbackHint.textContent ?? "", /Origen local del navegador/i);
     panelFallback.destroy();
   });
 });

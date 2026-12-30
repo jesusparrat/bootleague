@@ -1,4 +1,5 @@
 import type { PurgeDeviceResponse } from "@bootleague/domain";
+import { formatAdminTimestamp } from "./admin-time.ts";
 import { ApiError, type DeviceRecord, type DeviceRole, type ListDevicesResponse, type UpdateDeviceRequest, type UpdateDeviceResponse } from "./api.ts";
 
 export type DevicesPanelApi = {
@@ -23,19 +24,8 @@ export type DevicesPanel = {
   destroy(): void;
 };
 
-const MADRID_FORMATTER = new Intl.DateTimeFormat("es-ES", {
-  timeZone: "Europe/Madrid",
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
-
 function defaultFormatTime(iso: string): string {
-  const ms = Date.parse(iso);
-  if (Number.isNaN(ms)) return iso;
-  return MADRID_FORMATTER.format(new Date(ms));
+  return formatAdminTimestamp(iso);
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(

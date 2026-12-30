@@ -52,7 +52,7 @@ describe("helpers de agenda y salud", () => {
     assert.equal(sourceHealthTierLabel("reliable"), "Fiable");
     assert.equal(sourceHealthTierLabel("untested"), "Sin probar");
     assert.equal(sourceHealthTierLabel("flaky"), "Dudosa");
-    assert.equal(sourceHealthTierLabel("failing"), "Fallback");
+    assert.equal(sourceHealthTierLabel("failing"), "Alternativa");
 
     assert.equal(
       formatSourceChipLabel(
@@ -87,7 +87,7 @@ describe("helpers de agenda y salud", () => {
         },
         2,
       ),
-      "Fuente 3 · Fallback · Backup · 0/2 ok",
+      "Fuente 3 · Alternativa · Backup · 0/2 ok",
     );
   });
 

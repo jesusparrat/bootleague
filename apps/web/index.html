@@ -42,10 +42,10 @@
 
       <section id="gate-panel" class="gate-panel" aria-labelledby="gate-title" hidden>
         <h1 id="gate-title">Entrar a BootLeague</h1>
-        <p class="gate-note">Reproductor en casa. La señal no sale de esta red.</p>
+        <p class="gate-note">Reproductor de directos desde tus listas.</p>
         <section id="invite-panel" class="invite-panel" aria-labelledby="invite-panel-title" hidden>
           <h2 id="invite-panel-title">Activar invitación</h2>
-          <p class="form-note">Enlace de un solo uso. Pulsa el botón para activar este dispositivo.</p>
+          <p class="invite-panel-note">Enlace privado de un solo uso para activar este dispositivo.</p>
           <div id="invite-browser-notice" class="invite-browser-notice" role="status" hidden>
             <p id="invite-browser-notice-text" class="form-note"></p>
             <button type="button" id="invite-copy-link" class="btn-outline" hidden>Copiar enlace para Safari</button>
@@ -59,7 +59,7 @@
             <p id="invite-redeem-error" class="form-note" role="alert"></p>
           </form>
         </section>
-        <p id="gate-public-note" class="form-note" hidden>Para entrar desde este móvil necesitas un enlace de invitación. Pídeselo a quien gestiona BootLeague y ábrelo en Safari o Chrome.</p>
+        <p id="gate-public-note" class="form-note" hidden>Para entrar desde este dispositivo necesitas un enlace de invitación. Pídeselo a quien gestiona BootLeague.</p>
         <details id="gate-manual-details" class="gate-code" hidden>
           <summary>Clave manual</summary>
           <form id="gate" class="gate">
@@ -127,7 +127,7 @@
             <div id="stage-overlay" class="stage-overlay" data-phase="idle">
               <p id="overlay-kicker" class="overlay-kicker">En espera</p>
               <p id="overlay-title" class="overlay-title">Elige un canal</p>
-              <p id="overlay-detail" class="overlay-detail">Selecciona un canal de la lista para abrir el directo.</p>
+              <p id="overlay-detail" class="overlay-detail">Selecciona un canal o evento para abrir el directo.</p>
               <span id="overlay-rebuffer-pill" class="overlay-rebuffer-pill" aria-hidden="true" hidden>Esperando buffer...</span>
               <span id="overlay-rebuffer-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
               <div class="overlay-actions">
@@ -298,7 +298,7 @@
 
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
       <div class="settings-head">
-        <h2 id="settings-title">Ajustes y canales</h2>
+        <h2 id="settings-title">Ajustes</h2>
         <button type="button" id="settings-close" class="btn-outline">Cerrar</button>
       </div>
       <div class="settings-body">
@@ -319,10 +319,10 @@
           <summary>Sesión y apariencia</summary>
           <section class="session-section settings-drawer-content" aria-labelledby="session-title">
             <h3 id="session-title" class="sr-only">Sesión y apariencia</h3>
-            <p class="session-note">La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta.</p>
+            <p id="session-note" class="session-note">Tu sesión se mantiene activa en este navegador mientras siga vigente. Puedes cerrarla desde Ajustes.</p>
             <div id="theme-swatches" class="theme-swatches" role="group" aria-label="Temas de color"></div>
             <div class="settings-actions">
-              <button type="button" id="theme" class="btn-outline">Pasar a claro</button>
+              <button type="button" id="theme" class="btn-outline" hidden>Pasar a claro</button>
               <button type="button" id="signout" class="btn-outline" hidden>Salir</button>
               <button type="button" id="logout" class="btn-outline" hidden>Cerrar sesión</button>
             </div>
