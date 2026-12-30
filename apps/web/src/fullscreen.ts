@@ -164,7 +164,9 @@ export type FullscreenAdapterOptions = {
   video: FullscreenVideoLike;
   doc?: FullscreenDocumentLike;
   nav?: FullscreenNavigatorLike;
+  now?: () => number;
   postExitResumeDelayMs?: number;
+  exitPauseGraceMs?: number;
   onChange?: (active: boolean) => void;
   onExit?: (reason: FullscreenExitReason) => void;
   onPlaybackSync?: () => void;
@@ -183,6 +185,7 @@ export type FullscreenAdapter = {
 };
 
 const DEFAULT_POST_EXIT_RESUME_DELAY_MS = 160;
+const DEFAULT_EXIT_PAUSE_GRACE_MS = 1000;
 
 function isIosFullscreenDevice(nav: FullscreenNavigatorLike): boolean {
   const ua = nav.userAgent ?? "";
@@ -195,7 +198,9 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   const { container, video } = opts;
   const doc = opts.doc ?? (document as unknown as FullscreenDocumentLike);
   const nav = opts.nav ?? (typeof navigator !== "undefined" ? navigator : {});
+  const getNow = opts.now ?? (() => Date.now());
   const postExitResumeDelayMs = opts.postExitResumeDelayMs ?? DEFAULT_POST_EXIT_RESUME_DELAY_MS;
+  const exitPauseGraceMs = opts.exitPauseGraceMs ?? DEFAULT_EXIT_PAUSE_GRACE_MS;
 
   let activeMode: "container" | "video" | null = null;
   let webkitFullscreenEnded = false;
@@ -203,6 +208,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   let wasPlayingBeforeFullscreen = false;
   let explicitManualPause = false;
   let pausedInFullscreen = false;
+  let pausedInFullscreenAt: number | null = null;
   let postExitTimer: ReturnType<typeof setTimeout> | null = null;
   let operationId = 0;
   let destroyed = false;
@@ -274,40 +280,69 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     if (destroyed) return;
     const wasContainer = activeMode === "container";
     if (isContainerFullscreen()) {
+      clearPostExitTimer();
       activeMode = "container";
+      if (!wasContainer && !video.paused && !video.ended) {
+        wasPlayingBeforeFullscreen = true;
+        explicitManualPause = false;
+        pausedInFullscreen = false;
+        pausedInFullscreenAt = null;
+      }
       notifyChange();
       return;
     }
     if (wasContainer) {
+      const shouldResume = wasPlayingBeforeFullscreen && !explicitManualPause && !video.ended;
       activeMode = null;
+      wasPlayingBeforeFullscreen = false;
+      explicitManualPause = false;
+      pausedInFullscreen = false;
+      pausedInFullscreenAt = null;
       notifyChange();
       opts.onExit?.("container");
+      if (shouldResume && video.paused) {
+        attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+      } else if (shouldResume && !video.paused && postExitResumeDelayMs > 0) {
+        const exitOp = operationId;
+        postExitTimer = setTimeout(() => {
+          postExitTimer = null;
+          if (destroyed || exitOp !== operationId || isActive() || explicitManualPause || video.ended) {
+            return;
+          }
+          if (video.paused) {
+            attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+          } else {
+            opts.onPlaybackSync?.();
+          }
+        }, postExitResumeDelayMs);
+      }
       return;
     }
     notifyChange();
   }
 
   /**
-   * WebKit en iOS no incluye metadatos en el evento `pause` para diferenciar una pausa del
-   * botón nativo de una pausa disparada antes de anunciar salida. Sin umbrales temporales:
-   * solo se ignora un `pause` como pausa de transición si WebKit ya pasó a modo `inline`
-   * (`webkitPresentationMode === "inline"` o `webkitDisplayingFullscreen === false`) o si la
-   * salida se inició explícitamente con `exit()`. Cualquier `pause` mientras fullscreen sigue
-   * activo se respeta como pausa (incluso si el usuario sale justo después) y la UI sincroniza
-   * el estado pausado real.
+   * En Safari (iOS y macOS), al pulsar la X de salir de pantalla completa, WebKit dispara
+   * frecuentemente `pause` unos milisegundos ANTES de cambiar `webkitDisplayingFullscreen`
+   * o emitir `webkitendfullscreen`. Guardamos el instante de la pausa: si la salida llega
+   * dentro de `exitPauseGraceMs` y no hubo `markManualPause()`, la tratamos como pausa de
+   * transición de Safari y reanudamos inline automáticamente. Una pausa prolongada en
+   * pantalla completa o una pausa explícita se respetan siempre.
    */
   function onVideoPause(): void {
     if (destroyed) return;
     if (isVideoFullscreen() && !exitingVideoFullscreen) {
       pausedInFullscreen = true;
+      pausedInFullscreenAt = getNow();
     }
   }
 
   function onVideoPlay(): void {
     if (destroyed) return;
-    if (isVideoFullscreen() || activeMode === "video") {
+    if (isVideoFullscreen() || activeMode === "video" || activeMode === "container") {
       explicitManualPause = false;
       pausedInFullscreen = false;
+      pausedInFullscreenAt = null;
       wasPlayingBeforeFullscreen = true;
     }
   }
@@ -332,6 +367,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
       wasPlayingBeforeFullscreen = true;
       explicitManualPause = false;
       pausedInFullscreen = false;
+      pausedInFullscreenAt = null;
     }
     if (!alreadyActive) {
       notifyChange();
@@ -342,8 +378,15 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     if (destroyed) return;
     clearPostExitTimer();
     ensureInlineVideoAttributes(video);
-    const hadPauseInFullscreen = explicitManualPause || pausedInFullscreen;
-    const shouldResume = wasPlayingBeforeFullscreen && !hadPauseInFullscreen && !video.ended;
+    const elapsedSincePause = pausedInFullscreenAt === null ? Number.POSITIVE_INFINITY : getNow() - pausedInFullscreenAt;
+    const isTransientSafariExitPause =
+      pausedInFullscreen
+      && !explicitManualPause
+      && elapsedSincePause >= 0
+      && elapsedSincePause <= exitPauseGraceMs;
+    const hadDeliberatePauseInFullscreen =
+      explicitManualPause || (pausedInFullscreen && !isTransientSafariExitPause);
+    const shouldResume = wasPlayingBeforeFullscreen && !hadDeliberatePauseInFullscreen && !video.ended;
 
     activeMode = null;
     webkitFullscreenEnded = true;
@@ -351,10 +394,11 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     wasPlayingBeforeFullscreen = false;
     explicitManualPause = false;
     pausedInFullscreen = false;
+    pausedInFullscreenAt = null;
     notifyChange();
     opts.onExit?.("video");
 
-    if (hadPauseInFullscreen && video.paused) {
+    if (hadDeliberatePauseInFullscreen && video.paused) {
       opts.onResumeBlocked?.("La reproducción se ha pausado. Pulsa para reanudar.");
       return;
     }
@@ -410,6 +454,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
     wasPlayingBeforeFullscreen = !video.paused && !video.ended;
     explicitManualPause = false;
     pausedInFullscreen = false;
+    pausedInFullscreenAt = null;
 
     const canVideoFullscreen =
       typeof video.webkitEnterFullscreen === "function" && video.webkitSupportsFullscreen !== false;

@@ -45,6 +45,27 @@ function focusGuideFallback(preferredChannelId: string | null): void {
 }
 
 let lastActiveChannelIdForFocus: string | null = null;
+let previousLayoutMode: "idle" | "active" = "idle";
+
+function syncAdminMiniPlayer(
+  minimized: boolean,
+  title: string,
+  statusText: string,
+  phase: string,
+): void {
+  const mini = dom.adminMiniPlayer;
+  if (!mini) return;
+  mini.hidden = !minimized;
+  if (!minimized) return;
+  if (dom.adminMiniTitle) dom.adminMiniTitle.textContent = title;
+  if (dom.adminMiniStatus) dom.adminMiniStatus.textContent = statusText;
+  if (dom.adminMiniDot) dom.adminMiniDot.dataset.phase = phase;
+}
+
+function setStageStatusText(text: string): void {
+  dom.stageStatus.textContent = text;
+  dom.stageStatus.hidden = !text;
+}
 
 function updateContinueWatching(state: AppState): void {
   const target = resolveContinueTarget(state.catalog, readLastChannel());
@@ -80,11 +101,14 @@ export function renderStage(state: AppState, actions: StageActions): void {
     isFullscreen,
   });
 
+  const isAdminMinimized = layoutMode === "active" && state.activeDeskTab === "admin" && !isFullscreen;
+  const stageHiddenOrMinimized = layoutMode === "idle" || isAdminMinimized;
+
   if (selection) {
     lastActiveChannelIdForFocus = selection.channel.id;
   }
 
-  if (layoutMode === "idle") {
+  if (stageHiddenOrMinimized) {
     const activeEl = document.activeElement;
     if (
       activeEl instanceof HTMLElement
@@ -94,9 +118,17 @@ export function renderStage(state: AppState, actions: StageActions): void {
     }
   }
 
+  const enteredActive = layoutMode === "active" && previousLayoutMode === "idle";
+  previousLayoutMode = layoutMode;
+
   dom.app.dataset.playerLayout = layoutMode;
-  setElementInert(dom.stage, layoutMode === "idle");
-  setElementInert(dom.sourcesWrap, layoutMode === "idle");
+  if (enteredActive && typeof dom.stage.classList?.remove === "function") {
+    dom.stage.classList.remove("is-entering");
+    void dom.stage.offsetWidth;
+    dom.stage.classList.add("is-entering");
+  }
+  setElementInert(dom.stage, stageHiddenOrMinimized);
+  setElementInert(dom.sourcesWrap, stageHiddenOrMinimized);
 
   const isMidStreamRebuffer = Boolean(
     selection && phase === "buffering" && state.playerState.hasPlayedCurrentGeneration,
@@ -126,7 +158,8 @@ export function renderStage(state: AppState, actions: StageActions): void {
     dom.stageTitle.textContent = hasChannels
       ? "Elige un canal"
       : (canManage ? "Añade tus canales" : "Sin canales");
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
+    syncAdminMiniPlayer(false, "", "", "idle");
 
     dom.overlayKicker.textContent = hasChannels ? "En espera" : "Catálogo vacío";
     dom.overlayTitle.textContent = hasChannels ? "Elige un canal" : "No hay canales todavía";
@@ -159,7 +192,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   if (phase === "connecting") {
     dom.stageKicker.textContent = "Conectando señal";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = state.playerState.message || "Conectando señal...";
+    setStageStatusText("");
     dom.overlayKicker.textContent = "Conectando señal";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Conectando señal...";
@@ -168,7 +201,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "ready") {
     dom.stageKicker.textContent = "Señal lista";
     updateStagePeers(null);
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
     dom.overlayKicker.textContent = "Señal lista";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa para empezar la reproducción.";
@@ -178,13 +211,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "playing") {
     dom.stageKicker.textContent = "En directo";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = true;
   } else if (phase === "paused") {
     dom.stageKicker.textContent = "En pausa";
     updateStagePeers(peersText);
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
     dom.overlayKicker.textContent = "En pausa";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "Pulsa Reproducir para reanudar.";
@@ -196,13 +229,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
     if (isMidStreamRebuffer) {
       dom.stageKicker.textContent = "Esperando buffer";
       updateStagePeers(peersText);
-      dom.stageStatus.textContent = "";
+      setStageStatusText("");
       dom.overlayRetry.hidden = true;
       dom.overlayNextSource.hidden = !(state.playerState.rebufferStalled && sources.length > 1);
     } else {
       dom.stageKicker.textContent = "Conectando señal";
       updateStagePeers(peersText);
-      dom.stageStatus.textContent = "";
+      setStageStatusText("");
       dom.overlayKicker.textContent = "Conectando señal";
       dom.overlayTitle.textContent = channel.name;
       dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Esperando datos del directo.";
@@ -212,7 +245,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else if (phase === "ended") {
     dom.stageKicker.textContent = "Finalizado";
     updateStagePeers(null);
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
     dom.overlayKicker.textContent = "Finalizado";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = state.playerState.message || "La emisión ha terminado.";
@@ -226,7 +259,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     const diagnosis = stageDiagnosisMessage(incident, stageMessage);
     dom.stageKicker.textContent = "Error";
     updateStagePeers(null);
-    dom.stageStatus.textContent = diagnosis;
+    setStageStatusText(diagnosis);
     dom.overlayKicker.textContent = "Sin señal";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = detailTelemetry ? `${diagnosis} (${detailTelemetry})` : diagnosis;
@@ -235,13 +268,20 @@ export function renderStage(state: AppState, actions: StageActions): void {
   } else {
     dom.stageKicker.textContent = "En espera";
     updateStagePeers(null);
-    dom.stageStatus.textContent = "";
+    setStageStatusText("");
     dom.overlayKicker.textContent = "En espera";
     dom.overlayTitle.textContent = channel.name;
     dom.overlayDetail.textContent = "Pulsa el canal para empezar.";
     dom.overlayRetry.hidden = false;
     dom.overlayNextSource.hidden = true;
   }
+
+  syncAdminMiniPlayer(
+    isAdminMinimized,
+    channel.name,
+    dom.stageKicker.textContent ?? "En directo",
+    phase,
+  );
 
   renderSources(selection, actions, canManage);
 }

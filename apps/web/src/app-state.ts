@@ -14,9 +14,11 @@ export type AppState = {
   section: SectionFilter;
   group: string;
   channelCategory: ChannelCategoryFilter;
+  channelSubcategory: string;
   expandedSecondaryDials: boolean;
   favoriteChannelIds: Set<string>;
   activeDeskTab: DeskTab;
+  lastContentDeskTab: "channels" | "agenda";
   editingChannelId: string | null;
   agendaEvents: AgendaEvent[];
   agendaDay: AgendaDayFilter;
@@ -59,9 +61,11 @@ export function createAppState(): AppState {
     section: "all",
     group: "Todos",
     channelCategory: "all",
+    channelSubcategory: "",
     expandedSecondaryDials: false,
     favoriteChannelIds: new Set(),
     activeDeskTab: "channels",
+    lastContentDeskTab: "channels",
     editingChannelId: null,
     agendaEvents: [],
     agendaDay: "today",

@@ -94,7 +94,7 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     restoreDom();
   });
 
-  it("oculta eventos terminados por defecto, conserva sin hora y los muestra al activar Ver terminados", () => {
+  it("oculta eventos terminados por defecto, conserva sin hora y mantiene la barra sin Ver terminados ni Limpiar", () => {
     const clockMs = Date.parse("2026-11-10T14:30:00.000Z"); // 15:30 Madrid
     const state = createAppState();
     state.activeDeskTab = "agenda";
@@ -126,26 +126,18 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
 
     assert.equal(AGENDA_CLOCK_REFRESH_MS, 60_000);
     assert.equal(state.agendaShowFinished, false);
+    assert.equal(document.querySelector("#agenda-show-finished"), null);
+    assert.equal(document.querySelector("#agenda-filter-clear"), null);
 
     agenda.render();
-    let titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
+    const titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
     assert.deepEqual(titles, ["Partido sin hora", "Partido 14:00"]);
     assert.equal(dom.channelCount.textContent, "2 eventos");
-
-    // Activar "Ver terminados" muestra el evento de las 13:00 sin pedir nada al gateway.
-    dom.agendaShowFinished.checked = true;
-    dom.agendaShowFinished.dispatchEvent(new Event("change", { bubbles: true }));
-    titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
-    assert.deepEqual(titles, ["Partido sin hora", "Partido 13:00", "Partido 14:00"]);
-    assert.equal(dom.channelCount.textContent, "3 eventos");
     assert.equal(apiCalls, 0);
 
-    // Desactivar vuelve a ocultarlo.
-    dom.agendaShowFinished.checked = false;
-    dom.agendaShowFinished.dispatchEvent(new Event("change", { bubbles: true }));
-    titles = [...dom.agendaList.querySelectorAll(".agenda-title")].map((el) => el.textContent);
-    assert.deepEqual(titles, ["Partido sin hora", "Partido 14:00"]);
-    assert.equal(apiCalls, 0);
+    // Días en UI: solo Hoy y Mañana (sin chip Todos).
+    const dayIds = [...dom.agendaDayChips.querySelectorAll<HTMLButtonElement>("button")].map((b) => b.dataset.day);
+    assert.deepEqual(dayIds, ["today", "tomorrow"]);
 
     agenda.dispose();
   });

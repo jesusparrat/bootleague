@@ -207,13 +207,6 @@ function setupState(role: SessionRole | null, events: AgendaEvent[]) {
   state.catalog = { version: 1, channels: [], sources: [], events };
   state.api = stubApi();
   writes = [];
-  for (const field of [dom.agendaFilterFrom, dom.agendaFilterTo]) {
-    Object.defineProperty(field, "value", {
-      configurable: true,
-      writable: true,
-      value: "",
-    });
-  }
   applyAgendaChrome(role);
 }
 

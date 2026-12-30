@@ -176,15 +176,23 @@ export function initAgenda(
       sportCounts.set(group, (sportCounts.get(group) ?? 0) + 1);
     }
 
+    if (state.agendaSportGroup && (sportCounts.get(state.agendaSportGroup) ?? 0) === 0) {
+      state.agendaSportGroup = "";
+      state.agendaCompetition = "";
+      actions.onFilterChange?.("replace");
+    }
+
     dom.agendaSportChips.replaceChildren();
     for (const opt of AGENDA_SPORT_GROUP_OPTIONS) {
       const count = opt.id === "" ? dayScopedEvents.length : (sportCounts.get(opt.id) ?? 0);
+      // Ocultar deportes sin eventos en el día activo (cero botones fantasma).
+      if (opt.id !== "" && count === 0) continue;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "agenda-chip";
+      btn.className = "agenda-chip agenda-sport-chip";
       btn.dataset.sportGroup = opt.id;
       btn.setAttribute("aria-pressed", state.agendaSportGroup === opt.id ? "true" : "false");
-      btn.textContent = count > 0 && opt.id !== "" ? `${opt.label} ${count}` : opt.label;
+      btn.textContent = opt.id === "" ? `Todos · ${count}` : `${opt.label} ${count}`;
       btn.addEventListener("click", () => {
         if (state.agendaSportGroup === opt.id) return;
         state.agendaSportGroup = opt.id;
@@ -195,8 +203,11 @@ export function initAgenda(
       dom.agendaSportChips.append(btn);
     }
 
-    const competitions = extractCompetitionOptions(dayScopedEvents, state.agendaSportGroup);
-    const showCompBar = competitions.length >= 2 || Boolean(state.agendaCompetition);
+    // Mostrar sub-chips de competición SOLO al seleccionar un deporte con >= 2 competiciones.
+    const competitions = state.agendaSportGroup
+      ? extractCompetitionOptions(dayScopedEvents, state.agendaSportGroup)
+      : [];
+    const showCompBar = Boolean(state.agendaSportGroup) && (competitions.length >= 2 || Boolean(state.agendaCompetition));
     dom.agendaCompetitionChips.hidden = !showCompBar;
     dom.agendaCompetitionChips.replaceChildren();
     if (showCompBar) {
@@ -263,38 +274,46 @@ export function initAgenda(
     openMoreEventIds: ReadonlySet<string>,
   ): HTMLLIElement {
     const status = agendaEventTemporalStatus(event, nowMs);
+    const isLive = status === "live";
     const row = document.createElement("li");
-    row.className = status === "finished" ? "agenda-item is-finished" : "agenda-item";
+    row.className = status === "finished"
+      ? "agenda-item is-finished"
+      : (isLive ? "agenda-item is-live" : "agenda-item");
     row.dataset.status = status;
     row.dataset.eventId = event.id;
 
+    // Opción A (Filas Guía TV): columna de hora fija a la izquierda
+    const timeCol = document.createElement("div");
+    timeCol.className = "agenda-time-col";
+    const timeVal = document.createElement("span");
+    timeVal.className = "agenda-time";
+    timeVal.textContent = formatHumanAgendaTime(event);
+    timeCol.append(timeVal);
+    if (isLive) {
+      const liveBadge = document.createElement("span");
+      liveBadge.className = "agenda-status-badge is-live";
+      liveBadge.textContent = "En directo";
+      timeCol.append(liveBadge);
+    }
+
+    // Columna central: título en 1 línea + competición discreta
     const main = document.createElement("div");
     main.className = "agenda-item-main";
-
-    const meta = document.createElement("p");
-    meta.className = "agenda-meta";
-    const sportGroupLabel = AGENDA_SPORT_GROUP_LABELS[classifyAgendaSportGroup(event)];
-    const timeText = formatHumanAgendaTime(event);
-    const confidenceTag = event.confidence === "tentative" ? "provisional" : null;
-    meta.textContent = [
-      timeText,
-      event.competition || sportGroupLabel,
-      confidenceTag,
-    ].filter(Boolean).join(" · ");
-
-    if (status === "live" || status === "finished") {
-      const badge = document.createElement("span");
-      badge.className = status === "live" ? "agenda-status-badge is-live" : "agenda-status-badge is-finished";
-      badge.textContent = status === "live" ? "En directo" : "Terminado";
-      meta.append(" ", badge);
-    }
 
     const title = document.createElement("p");
     title.className = "agenda-title";
     title.textContent = event.title;
 
-    main.append(meta, title);
-    row.append(main);
+    const meta = document.createElement("p");
+    meta.className = "agenda-meta";
+    const sportGroupLabel = AGENDA_SPORT_GROUP_LABELS[classifyAgendaSportGroup(event)];
+    const confidenceTag = event.confidence === "tentative" ? "provisional" : null;
+    meta.textContent = [
+      event.competition || sportGroupLabel,
+      confidenceTag,
+    ].filter(Boolean).join(" · ");
+
+    main.append(title, meta);
 
     // matchChannelsForEvent recibe siempre el catálogo completo, nunca una lista plegada.
     const matched = matchChannelsForEvent(event, state.catalog.channels)
@@ -309,39 +328,29 @@ export function initAgenda(
     if (matched.length === 0 && event.broadcasters.length > 0) {
       const broadcasters = document.createElement("p");
       broadcasters.className = "agenda-broadcasters";
-      broadcasters.textContent = `Emisoras: ${event.broadcasters.join(", ")}`;
-      row.append(broadcasters);
+      broadcasters.textContent = event.broadcasters.join(", ");
+      main.append(broadcasters);
     }
 
+    // Columna derecha: chips compactos de canal (acento sólido SOLO en directo) + borrar discreto en admin
     const footer = document.createElement("div");
     footer.className = "agenda-actions";
 
     if (matched.length > 0) {
-      const [primaryMatch, altMatch, ...restMatches] = matched;
+      const [primaryMatch, ...extraMatches] = matched;
       if (primaryMatch) {
         const playBtn = document.createElement("button");
         playBtn.type = "button";
-        playBtn.className = "btn-solid agenda-play";
+        playBtn.className = isLive ? "btn-solid agenda-play is-live-cta" : "btn-outline agenda-play";
         playBtn.dataset.agendaFocusKey = `play:${event.id}:${primaryMatch.channel.id}`;
-        playBtn.textContent = `Ver en ${primaryMatch.channel.name}`;
+        playBtn.textContent = `▶ ${primaryMatch.channel.name}`;
+        playBtn.setAttribute("aria-label", `Ver en ${primaryMatch.channel.name}`);
         playBtn.addEventListener("click", () => {
           actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
         });
         footer.append(playBtn);
       }
-      if (altMatch) {
-        const altBtn = document.createElement("button");
-        altBtn.type = "button";
-        altBtn.className = "btn-outline agenda-play-alt";
-        altBtn.dataset.agendaFocusKey = `alt:${event.id}:${altMatch.channel.id}`;
-        altBtn.textContent = altMatch.channel.name;
-        altBtn.setAttribute("aria-label", `Alternativa: ver en ${altMatch.channel.name}`);
-        altBtn.addEventListener("click", () => {
-          actions.onPlayChannel(altMatch.channel.id, altMatch.primary.id);
-        });
-        footer.append(altBtn);
-      }
-      if (restMatches.length > 0) {
+      if (extraMatches.length > 0) {
         const more = document.createElement("details");
         more.className = "agenda-more-sources";
         more.dataset.eventId = event.id;
@@ -350,16 +359,18 @@ export function initAgenda(
         }
         const summary = document.createElement("summary");
         summary.dataset.agendaFocusKey = `more-summary:${event.id}`;
-        summary.textContent = `Más canales (${restMatches.length})`;
+        summary.textContent = `+${extraMatches.length}`;
+        summary.setAttribute("aria-label", `Más canales (${extraMatches.length})`);
         more.append(summary);
         const moreList = document.createElement("div");
         moreList.className = "agenda-more-list";
-        for (const item of restMatches) {
+        for (const item of extraMatches) {
           const extraBtn = document.createElement("button");
           extraBtn.type = "button";
           extraBtn.className = "btn-outline agenda-play-alt";
           extraBtn.dataset.agendaFocusKey = `more:${event.id}:${item.channel.id}`;
-          extraBtn.textContent = item.channel.name;
+          extraBtn.textContent = `▶ ${item.channel.name}`;
+          extraBtn.setAttribute("aria-label", `Ver en ${item.channel.name}`);
           extraBtn.addEventListener("click", () => {
             actions.onPlayChannel(item.channel.id, item.primary.id);
           });
@@ -371,16 +382,17 @@ export function initAgenda(
     } else {
       const noMatch = document.createElement("span");
       noMatch.className = "agenda-no-match";
-      noMatch.textContent = "Sin canal coincidente en tu lista.";
+      noMatch.textContent = "Sin canal";
       footer.append(noMatch);
     }
 
     if (manage) {
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
-      deleteBtn.className = "btn-outline agenda-delete";
+      deleteBtn.className = "agenda-delete";
       deleteBtn.dataset.agendaFocusKey = `delete:${event.id}`;
-      deleteBtn.textContent = "Borrar";
+      deleteBtn.textContent = "×";
+      deleteBtn.title = `Borrar ${event.title}`;
       deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
       deleteBtn.addEventListener("click", () => {
         if (!state.api) return;
@@ -396,7 +408,11 @@ export function initAgenda(
       });
       footer.append(deleteBtn);
     }
-    row.append(footer);
+
+    const body = document.createElement("div");
+    body.className = "agenda-item-body";
+    body.append(timeCol, main);
+    row.append(body, footer);
     return row;
   }
 
@@ -421,19 +437,14 @@ export function initAgenda(
 
     renderFilterChips(dayScopedEvents);
 
-    if (dom.agendaFilterFrom.value !== state.agendaFrom) {
-      dom.agendaFilterFrom.value = state.agendaFrom;
-    }
-    if (dom.agendaFilterTo.value !== state.agendaTo) {
-      dom.agendaFilterTo.value = state.agendaTo;
-    }
-    dom.agendaShowFinished.checked = state.agendaShowFinished;
+    const visibleAfterChipSync = filterAgendaEventsForView(state.agendaEvents, currentFilters(), nowMs);
+    lastVisibleSignature = computeVisibleSignature(visibleAfterChipSync, nowMs);
 
     if (state.activeDeskTab === "agenda") {
       dom.deskTitle.textContent = "Agenda";
       dom.channelCount.textContent = state.agendaLoading
         ? "Cargando"
-        : `${visibleEvents.length} ${visibleEvents.length === 1 ? "evento" : "eventos"}`;
+        : `${visibleAfterChipSync.length} ${visibleAfterChipSync.length === 1 ? "evento" : "eventos"}`;
     }
 
     const prevScrollTop = dom.agendaList.scrollTop;
@@ -442,7 +453,7 @@ export function initAgenda(
 
     dom.agendaList.replaceChildren();
     const showSkeleton = state.agendaLoading && state.agendaEvents.length === 0;
-    dom.agendaEmpty.hidden = state.agendaLoading || Boolean(state.agendaError) || visibleEvents.length > 0;
+    dom.agendaEmpty.hidden = state.agendaLoading || Boolean(state.agendaError) || visibleAfterChipSync.length > 0;
     if (showSkeleton) {
       const skel = document.createElement("li");
       skel.className = "agenda-skeleton";
@@ -457,20 +468,18 @@ export function initAgenda(
       dom.agendaList.append(skel);
       return;
     }
-    if (!state.agendaLoading && !state.agendaError && visibleEvents.length === 0) {
-      if (state.agendaDay !== "all" && state.agendaEvents.length > 0) {
-        dom.agendaEmpty.textContent = state.agendaDay === "today"
-          ? "No hay eventos para hoy con este filtro. Prueba en Mañana o Todos."
-          : "No hay eventos para mañana con este filtro. Prueba en Todos.";
+    if (!state.agendaLoading && !state.agendaError && visibleAfterChipSync.length === 0) {
+      if (state.agendaDay === "today" && state.agendaEvents.length > 0) {
+        dom.agendaEmpty.textContent = "No hay más eventos hoy. Prueba en Mañana.";
+      } else if (state.agendaDay === "tomorrow" && state.agendaEvents.length > 0) {
+        dom.agendaEmpty.textContent = "No hay eventos para mañana.";
       } else {
-        dom.agendaEmpty.textContent = state.agendaEvents.length > 0 && !state.agendaShowFinished
-          ? "No hay eventos próximos ni en directo. Activa «Ver terminados» para ver los anteriores."
-          : "No hay eventos en la agenda para este filtro.";
+        dom.agendaEmpty.textContent = "No hay eventos próximos ni en directo.";
       }
     }
     const manage = canManageCatalog(state.sessionRole);
 
-    const groups = groupEventsByMadridServiceDay(visibleEvents, nowMs);
+    const groups = groupEventsByMadridServiceDay(visibleAfterChipSync, nowMs);
     for (const group of groups) {
       const dayHeading = document.createElement("li");
       dayHeading.className = "agenda-day-heading";
@@ -528,38 +537,6 @@ export function initAgenda(
 
   dom.agendaFilters.addEventListener("submit", (event) => {
     event.preventDefault();
-    state.agendaFrom = dom.agendaFilterFrom.value;
-    state.agendaTo = dom.agendaFilterTo.value;
-    actions.onFilterChange?.("push");
-    render();
-  });
-
-  dom.agendaFilterFrom.addEventListener("change", () => {
-    state.agendaFrom = dom.agendaFilterFrom.value;
-    actions.onFilterChange?.("push");
-    render();
-  });
-
-  dom.agendaFilterTo.addEventListener("change", () => {
-    state.agendaTo = dom.agendaFilterTo.value;
-    actions.onFilterChange?.("push");
-    render();
-  });
-
-  dom.agendaShowFinished.addEventListener("change", () => {
-    state.agendaShowFinished = dom.agendaShowFinished.checked;
-    actions.onFilterChange?.("push");
-    render();
-  });
-
-  dom.agendaFilterClear.addEventListener("click", () => {
-    state.agendaDay = "today";
-    state.agendaSportGroup = "";
-    state.agendaCompetition = "";
-    state.agendaFrom = "";
-    state.agendaTo = "";
-    state.agendaShowFinished = false;
-    actions.onFilterChange?.("push");
     render();
   });
 

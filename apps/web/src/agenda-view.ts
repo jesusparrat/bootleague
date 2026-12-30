@@ -22,7 +22,6 @@ export type AgendaSportGroupId = Exclude<AgendaSportGroup, "">;
 export const AGENDA_DAY_OPTIONS: readonly { id: AgendaDayFilter; label: string }[] = [
   { id: "today", label: "Hoy" },
   { id: "tomorrow", label: "Mañana" },
-  { id: "all", label: "Todos" },
 ];
 
 export const AGENDA_SPORT_GROUP_OPTIONS: readonly { id: AgendaSportGroup; label: string }[] = [

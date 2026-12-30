@@ -218,15 +218,40 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     expect(activeDesktopMetrics.deskWidth).toBeGreaterThanOrEqual(380);
     expect(activeDesktopMetrics.deskWidth).toBeLessThanOrEqual(480);
 
-    // Cambiar a Agenda y luego a Admin (ancho completo manteniendo el vídeo visible arriba)
+    // Cambiar a Agenda y luego a Admin: el reproductor se minimiza a la mini-barra superior
+    // sin desmontar ni mover #video y Admin ocupa todo el ancho arriba
     await page.locator("#tab-agenda").click();
     await page.locator("#tab-admin").click();
+    await expect(page.locator("#admin-mini-player")).toBeVisible();
+    await expect(page.locator("#admin-mini-title")).toHaveText("M+ LaLigaTV");
     const adminDuringPlayback = await page.evaluate(() => ({
       stageHeight: document.querySelector<HTMLElement>("#stage")!.getBoundingClientRect().height,
       adminWidth: document.querySelector<HTMLElement>("#panel-admin")!.getBoundingClientRect().width,
     }));
-    expect(adminDuringPlayback.stageHeight).toBeGreaterThan(150);
+    expect(adminDuringPlayback.stageHeight).toBe(0);
     expect(adminDuringPlayback.adminWidth).toBeGreaterThan(1000);
+
+    // Volver al vídeo desde la mini-barra restaura el escenario sin perder #video
+    await page.locator("#admin-mini-return").click();
+    await expect(page.locator("#admin-mini-player")).toBeHidden();
+    const returnedStageHeight = await page.evaluate(() => document.querySelector<HTMLElement>("#stage")!.getBoundingClientRect().height);
+    expect(returnedStageHeight).toBeGreaterThan(250);
+
+    // Ventana media de PC (850x950): el vídeo NO debe aplastarse a 35dvh ni perder relación 16:9
+    await page.setViewportSize({ width: 850, height: 950 });
+    await assertNoHorizontalOverflow(page);
+    const mediumPcMetrics = await page.evaluate(() => {
+      const frame = document.querySelector<HTMLElement>("#stage-frame")!.getBoundingClientRect();
+      return {
+        width: frame.width,
+        height: frame.height,
+        ratio: frame.height > 0 ? frame.width / frame.height : 0,
+      };
+    });
+    expect(mediumPcMetrics.height).toBeGreaterThan(360);
+    expect(mediumPcMetrics.ratio).toBeGreaterThan(1.6);
+    expect(mediumPcMetrics.ratio).toBeLessThan(1.95);
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // Abrir y cerrar Ajustes durante la reproducción
     await page.locator("#settings-open").click();
@@ -331,12 +356,20 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     await page.locator('#groups button[data-category="motor"]').click();
     await expect(page.locator("#channels .channel-name")).toHaveText(["DAZN F1"]);
 
-    // Otros deportes ordena Eurosport 1 y 2 antes que Eurosport 4K e incluye M+ #Vamos
-    await page.locator('#groups button[data-category="other-sports"]').click();
-    const otherSportsNames = await page.locator("#channels .channel-name").allTextContents();
-    expect(otherSportsNames).toContain("M+ #Vamos");
-    expect(otherSportsNames.indexOf("Eurosport 1")).toBeLessThan(otherSportsNames.indexOf("Eurosport 4K"));
-    expect(otherSportsNames.indexOf("Eurosport 2")).toBeLessThan(otherSportsNames.indexOf("Eurosport 4K"));
+    // Eurosport dedicado ordena Eurosport 1 y 2 antes que Eurosport 4K
+    await page.locator('#groups button[data-category="eurosport"]').click();
+    const eurosportNames = await page.locator("#channels .channel-name").allTextContents();
+    expect(eurosportNames.indexOf("Eurosport 1")).toBeLessThan(eurosportNames.indexOf("Eurosport 4K"));
+    expect(eurosportNames.indexOf("Eurosport 2")).toBeLessThan(eurosportNames.indexOf("Eurosport 4K"));
+
+    // Multideporte incluye M+ #Vamos y también DAZN 1/2 por multi-categoría + subfiltros discretos
+    await page.locator('#groups button[data-category="multisport"]').click();
+    const multisportNames = await page.locator("#channels .channel-name").allTextContents();
+    expect(multisportNames).toContain("M+ #Vamos");
+    expect(multisportNames).toContain("DAZN 1");
+    await expect(page.locator("#channel-subgroups")).toBeVisible();
+    await page.locator('#channel-subgroups button[data-subcategory="dazn"]').click();
+    await expect(page.locator("#channels .channel-name")).toHaveText(["DAZN 1", "DAZN 2"]);
 
     // Volver a Todos y expandir Mostrar más diales (4)
     await page.locator('#groups button[data-category="all"]').click();
@@ -358,10 +391,16 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     await expect(page.locator("#channels .channel-name")).toHaveText(["LaLiga Hypermotion 10"]);
     await page.locator("#search").fill("");
 
-    // Agenda: Hoy + Baloncesto agrupa Euroliga (other) + NBA, subchips dinámicos, sin Emisoras duplicadas,
-    // y sigue encontrando el dial plegado "M+ Deportes 4"
+    // Agenda: solo Hoy | Mañana (sin Todos, sin Ver terminados, sin Limpiar, sin deportes vacíos)
     await page.locator("#tab-agenda").click();
+    await expect(page.locator("#agenda-day-chips button")).toHaveCount(2);
     await expect(page.locator('#agenda-day-chips button[data-day="today"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#agenda-show-finished")).toHaveCount(0);
+    await expect(page.locator("#agenda-filter-clear")).toHaveCount(0);
+    // Sin deporte elegido, los sub-chips de competición están ocultos y Motor (0 hoy) no aparece
+    await expect(page.locator("#agenda-competition-chips")).toBeHidden();
+    await expect(page.locator('#agenda-sport-chips button[data-sport-group="motor"]')).toHaveCount(0);
+
     await page.locator('#agenda-sport-chips button[data-sport-group="basketball"]').click();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
     await expect(page.locator("#agenda-competition-chips")).toBeVisible();

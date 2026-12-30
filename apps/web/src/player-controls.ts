@@ -7,6 +7,8 @@ export type PlayerControlsElements = {
   playPauseButton: HTMLButtonElement;
   muteButton: HTMLButtonElement;
   volumeInput: HTMLInputElement;
+  volumeGroup?: HTMLElement | null;
+  volumeHud?: HTMLElement | null;
   liveIndicator: HTMLElement;
   fullscreenButton: HTMLButtonElement;
 };
@@ -70,6 +72,8 @@ export function isEditableOrInteractiveTarget(target: EventTarget | null): boole
 }
 
 const DEFAULT_AUTO_HIDE_MS = 4_000;
+const VOLUME_WHEEL_STEP = 0.05;
+const VOLUME_HUD_HIDE_MS = 900;
 
 export function createPlayerControls(
   elements: PlayerControlsElements,
@@ -100,8 +104,32 @@ export function createPlayerControls(
   );
   let visible = true;
   let hideTimer: number | null = null;
+  let volumeHudTimer: number | null = null;
   let suppressNextClick = false;
   let destroyed = false;
+
+  function clearVolumeHudTimer(): void {
+    if (volumeHudTimer !== null) {
+      window.clearTimeout(volumeHudTimer);
+      volumeHudTimer = null;
+    }
+  }
+
+  function showVolumeHud(volume: number, muted: boolean): void {
+    const hud = elements.volumeHud;
+    if (!hud) return;
+    clearVolumeHudTimer();
+    const pct = muted || volume <= 0 ? 0 : Math.round(volume * 100);
+    hud.textContent = pct === 0 ? "Silenciado" : `Volumen ${pct}%`;
+    hud.hidden = false;
+    hud.dataset.visible = "true";
+    volumeHudTimer = window.setTimeout(() => {
+      volumeHudTimer = null;
+      if (destroyed) return;
+      hud.dataset.visible = "false";
+      hud.hidden = true;
+    }, VOLUME_HUD_HIDE_MS);
+  }
 
   function hasFocusInBar(): boolean {
     const active = document.activeElement;
@@ -275,8 +303,28 @@ export function createPlayerControls(
     reveal();
     const next = Number(elements.volumeInput.value);
     if (Number.isFinite(next)) {
-      actions.onSetVolume(Math.min(1, Math.max(0, next)));
+      const clamped = Math.min(1, Math.max(0, next));
+      actions.onSetVolume(clamped);
+      showVolumeHud(clamped, clamped === 0);
     }
+  }
+
+  function onVolumeWheel(event: WheelEvent): void {
+    if (destroyed) return;
+    if (options.isBlocked?.()) return;
+    if (isNativeControlsActive()) return;
+    if (!lastSnapshot.capabilities.volumeControl) return;
+    if (lastSnapshot.phase === "idle") return;
+    if (!Number.isFinite(event.deltaY) || event.deltaY === 0) return;
+
+    event.preventDefault();
+    reveal();
+    const base = lastSnapshot.muted ? 0 : lastSnapshot.volume;
+    const direction = event.deltaY < 0 ? 1 : -1;
+    const next = Math.round(Math.min(1, Math.max(0, base + direction * VOLUME_WHEEL_STEP)) * 100) / 100;
+    elements.volumeInput.value = String(next);
+    actions.onSetVolume(next);
+    showVolumeHud(next, next === 0);
   }
 
   function onFullscreenClick(): void {
@@ -395,9 +443,16 @@ export function createPlayerControls(
     }
   }
 
+  const wheelTargets: HTMLElement[] = elements.volumeGroup
+    ? [elements.volumeGroup]
+    : [elements.muteButton, elements.volumeInput];
+
   elements.playPauseButton.addEventListener("click", onPlayPauseClick);
   elements.muteButton.addEventListener("click", onMuteClick);
   elements.volumeInput.addEventListener("input", onVolumeInput);
+  for (const target of wheelTargets) {
+    target.addEventListener("wheel", onVolumeWheel, { passive: false });
+  }
   elements.fullscreenButton.addEventListener("click", onFullscreenClick);
   elements.frame.addEventListener("pointermove", onFramePointerMove);
   elements.frame.addEventListener("pointerdown", onFramePointerDown);
@@ -432,9 +487,13 @@ export function createPlayerControls(
     destroy() {
       destroyed = true;
       clearHideTimer();
+      clearVolumeHudTimer();
       elements.playPauseButton.removeEventListener("click", onPlayPauseClick);
       elements.muteButton.removeEventListener("click", onMuteClick);
       elements.volumeInput.removeEventListener("input", onVolumeInput);
+      for (const target of wheelTargets) {
+        target.removeEventListener("wheel", onVolumeWheel);
+      }
       elements.fullscreenButton.removeEventListener("click", onFullscreenClick);
       elements.frame.removeEventListener("pointermove", onFramePointerMove);
       elements.frame.removeEventListener("pointerdown", onFramePointerDown);
