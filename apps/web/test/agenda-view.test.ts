@@ -6,6 +6,7 @@ import {
   classifyAgendaSportGroup,
   extractCompetitionOptions,
   filterAgendaEventsForView,
+  formatCompactChannelLabel,
   formatHumanAgendaTime,
   isValidIsoCalendarDay,
   shiftIsoCalendarDay,
@@ -119,5 +120,21 @@ describe("agenda-view (día de servicio Madrid, grupos visuales, competiciones y
     assert.equal(formatHumanAgendaTime({ startsAt: "2026-07-15T19:30:00.000Z", timeKnown: true }), "21:30");
     assert.equal(formatHumanAgendaTime({ startsAt: "2026-12-30T23:00:00.000Z", timeKnown: true }), "00:00");
     assert.equal(formatHumanAgendaTime({ startsAt: "2026-12-30", timeKnown: false }), "Hora por confirmar");
+  });
+
+  it("formatCompactChannelLabel abrevia nombres largos preservando siempre el número final de canal", () => {
+    assert.equal(formatCompactChannelLabel("DAZN 1"), "DAZN 1");
+    assert.equal(formatCompactChannelLabel("NBA TV"), "NBA TV");
+    assert.equal(formatCompactChannelLabel("Eurosport 4K"), "Eurosport 4K");
+    assert.equal(formatCompactChannelLabel("DAZN Baloncesto"), "DAZN Bal.");
+    assert.equal(formatCompactChannelLabel("DAZN Baloncesto 2"), "DAZN Bal. 2");
+    assert.equal(formatCompactChannelLabel("M+ Liga De Campeones 2"), "M+ Camp. 2");
+    assert.equal(formatCompactChannelLabel("M+ Liga De Campeones 3"), "M+ Camp. 3");
+    assert.equal(formatCompactChannelLabel("M+ Deportes 3"), "M+ Deportes 3");
+    assert.equal(formatCompactChannelLabel("M+ Deportes 10"), "M+ Dep. 10");
+    assert.equal(formatCompactChannelLabel("LaLiga TV Hypermotion 10"), "Hyper. 10");
+    const longGeneric = formatCompactChannelLabel("Canal Deportivo Super Largo 7");
+    assert.equal(longGeneric.endsWith(" 7"), true);
+    assert.ok(longGeneric.length <= 14);
   });
 });

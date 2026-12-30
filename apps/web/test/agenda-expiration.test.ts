@@ -359,4 +359,70 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
 
     agenda.dispose();
   });
+
+  it("popover +N se abre hacia arriba cerca del borde inferior, cierra otros abiertos y responde a Escape y clic fuera", () => {
+    const clockMs = Date.parse("2026-11-10T14:00:00.000Z");
+    const state = createAppState();
+    state.activeDeskTab = "agenda";
+    state.agendaDay = "today";
+    state.sessionRole = "lector";
+    state.catalog = {
+      version: 1,
+      channels: [
+        { id: "c1", name: "DAZN 1", aliases: [], group: "DAZN", broadcaster: "DAZN", sports: ["football"] },
+        { id: "c2", name: "DAZN 2", aliases: [], group: "DAZN", broadcaster: "DAZN", sports: ["football"] },
+      ],
+      sources: [
+        { id: "s1", channelId: "c1", acestreamId: "1111111111111111111111111111111111111111", kind: "acestream", label: "HD", quality: "HD", health: { ok: 0, fail: 0, lastOkAt: null, lastFailAt: null, avgConnectMs: null } },
+        { id: "s2", channelId: "c2", acestreamId: "2222222222222222222222222222222222222222", kind: "acestream", label: "HD", quality: "HD", health: { ok: 0, fail: 0, lastOkAt: null, lastFailAt: null, avgConnectMs: null } },
+      ],
+      events: [],
+    };
+    state.agendaEvents = [
+      { ...makeEvent("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "Evento 1", "2026-11-10T18:00:00.000Z", true), broadcasters: ["DAZN 1", "DAZN 2"] },
+      { ...makeEvent("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Evento 2", "2026-11-10T19:00:00.000Z", true), broadcasters: ["DAZN 1", "DAZN 2"] },
+    ];
+
+    const agenda = initAgenda(
+      state,
+      { onPlayChannel() {}, onCatalogUpdated() {} },
+      { now: () => clockMs },
+    );
+    agenda.render();
+
+    const detailsList = [...dom.agendaList.querySelectorAll<HTMLDetailsElement>("details.agenda-more-sources")];
+    assert.equal(detailsList.length, 2);
+    const [first, second] = detailsList as [HTMLDetailsElement, HTMLDetailsElement];
+    const firstSummary = first.querySelector("summary")!;
+    const secondSummary = second.querySelector("summary")!;
+
+    // Simular primer evento arriba (abre hacia abajo) y segundo cerca del borde inferior (abre hacia arriba)
+    const prevInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+    firstSummary.getBoundingClientRect = () => ({ top: 150, bottom: 186, left: 0, right: 32, width: 32, height: 36, x: 0, y: 150, toJSON: () => ({}) });
+    secondSummary.getBoundingClientRect = () => ({ top: 760, bottom: 796, left: 0, right: 32, width: 32, height: 36, x: 0, y: 760, toJSON: () => ({}) });
+
+    first.open = true;
+    first.dispatchEvent(new Event("toggle"));
+    assert.equal(first.dataset.drop, "down");
+
+    // Abrir el segundo cierra el primero y decide apertura hacia arriba
+    second.open = true;
+    second.dispatchEvent(new Event("toggle"));
+    assert.equal(first.open, false);
+    assert.equal(second.dataset.drop, "up");
+
+    // Escape cierra el popover abierto
+    document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(second.open, false);
+
+    // Clic fuera cierra el popover abierto
+    second.open = true;
+    second.dispatchEvent(new Event("toggle"));
+    document.body.click();
+    assert.equal(second.open, false);
+
+    Object.defineProperty(window, "innerHeight", { value: prevInnerHeight, configurable: true });
+    agenda.dispose();
+  });
 });

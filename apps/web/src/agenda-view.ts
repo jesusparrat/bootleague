@@ -307,3 +307,39 @@ export function formatHumanAgendaTime(event: Pick<AgendaEvent, "startsAt" | "tim
   const formatted = madridClockFormatter.format(new Date(parsed));
   return formatted.startsWith("24:") ? `00:${formatted.slice(3)}` : formatted;
 }
+
+const COMPACT_CHANNEL_RULES: readonly [RegExp, string][] = [
+  [/\bLiga\s+De\s+Campeones\b/gi, "Camp."],
+  [/\bBaloncesto\b/gi, "Bal."],
+  [/\bDeportes\b/gi, "Dep."],
+  [/\bLaLiga\s*TV\s+Hypermotion\b/gi, "Hyper."],
+  [/\bLaLiga\s+Hypermotion\b/gi, "Hyper."],
+  [/\bLaLigaTV\b/gi, "LaLiga"],
+  [/\bTennis\s+Channel\b/gi, "Tennis Ch."],
+  [/\bSky\s+Sports?\s+/gi, "Sky "],
+];
+
+/**
+ * Etiqueta compacta para el chip de canal en Agenda móvil (<= 640 px),
+ * preservando siempre el número final de canal (p. ej. "DAZN Baloncesto 2" -> "DAZN Bal. 2").
+ */
+export function formatCompactChannelLabel(rawName: string): string {
+  const trimmed = rawName.trim().replace(/\s+/g, " ");
+  if (trimmed.length <= 13) return trimmed;
+  let compact = trimmed;
+  for (const [pattern, replacement] of COMPACT_CHANNEL_RULES) {
+    compact = compact.replace(pattern, replacement);
+  }
+  compact = compact.replace(/\s+/g, " ").trim();
+  if (compact.length <= 14) return compact;
+  const suffixMatch = /^(.*?)(\s+(?:\d+|4K))$/i.exec(compact);
+  if (suffixMatch) {
+    const base = suffixMatch[1]!.trim();
+    const suffix = suffixMatch[2]!;
+    const maxBase = Math.max(4, 14 - suffix.length - 1);
+    if (base.length > maxBase) {
+      return `${base.slice(0, maxBase).trimEnd()}…${suffix}`;
+    }
+  }
+  return compact;
+}

@@ -22,6 +22,7 @@ import {
   extractCompetitionOptions,
   filterAgendaEventsForDayAndDates,
   filterAgendaEventsForView,
+  formatCompactChannelLabel,
   formatHumanAgendaTime,
   shiftIsoCalendarDay,
   type AgendaDayFilter,
@@ -84,6 +85,35 @@ export function initAgenda(
     }
     deleteConfirmTimers.clear();
   }
+
+  function closeOpenMorePopovers(except?: HTMLDetailsElement): void {
+    for (const details of dom.agendaList.querySelectorAll<HTMLDetailsElement>("details.agenda-more-sources[open]")) {
+      if (details !== except) {
+        details.open = false;
+      }
+    }
+  }
+
+  function onDocumentClick(event: MouseEvent): void {
+    const target = event.target as Node | null;
+    if (!target || typeof target.nodeType !== "number") return;
+    for (const details of dom.agendaList.querySelectorAll<HTMLDetailsElement>("details.agenda-more-sources[open]")) {
+      if (!details.contains(target)) {
+        details.open = false;
+      }
+    }
+  }
+
+  function onDocumentKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape") return;
+    const openDetails = dom.agendaList.querySelector<HTMLDetailsElement>("details.agenda-more-sources[open]");
+    if (!openDetails) return;
+    openDetails.open = false;
+    openDetails.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+  }
+
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeydown);
 
   function currentFilters() {
     return {
@@ -343,11 +373,16 @@ export function initAgenda(
         playBtn.type = "button";
         playBtn.className = isLive ? "btn-solid agenda-play is-live-cta" : "btn-outline agenda-play";
         playBtn.dataset.agendaFocusKey = `play:${event.id}:${primaryMatch.channel.id}`;
-        const label = document.createElement("span");
-        label.className = "agenda-play-label";
-        label.textContent = primaryMatch.channel.name;
-        playBtn.append(createPlayIconSvg(), label);
+        const fullLabel = document.createElement("span");
+        fullLabel.className = "agenda-play-label agenda-play-label-full";
+        fullLabel.textContent = primaryMatch.channel.name;
+        const compactLabel = document.createElement("span");
+        compactLabel.className = "agenda-play-label agenda-play-label-compact";
+        compactLabel.setAttribute("aria-hidden", "true");
+        compactLabel.textContent = formatCompactChannelLabel(primaryMatch.channel.name);
+        playBtn.append(createPlayIconSvg(), fullLabel, compactLabel);
         playBtn.setAttribute("aria-label", `Ver en ${primaryMatch.channel.name}`);
+        playBtn.title = `Ver en ${primaryMatch.channel.name}`;
         playBtn.addEventListener("click", () => {
           actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
         });
@@ -378,11 +413,34 @@ export function initAgenda(
           extraBtn.append(createPlayIconSvg(), extraLabel);
           extraBtn.setAttribute("aria-label", `Ver en ${item.channel.name}`);
           extraBtn.addEventListener("click", () => {
+            more.open = false;
             actions.onPlayChannel(item.channel.id, item.primary.id);
           });
           moreList.append(extraBtn);
         }
         more.append(moreList);
+        more.addEventListener("toggle", () => {
+          if (!more.open) {
+            delete more.dataset.drop;
+            return;
+          }
+          closeOpenMorePopovers(more);
+          const rect = summary.getBoundingClientRect();
+          const viewportBottom = typeof window !== "undefined" ? window.innerHeight : 900;
+          const listRect = dom.agendaList.getBoundingClientRect();
+          const listStyle = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+            ? window.getComputedStyle(dom.agendaList)
+            : null;
+          const listClips = Boolean(
+            listStyle && (listStyle.overflowY === "auto" || listStyle.overflowY === "scroll"),
+          );
+          const bottomLimit = listClips && listRect.height > 0
+            ? Math.min(viewportBottom, listRect.bottom)
+            : viewportBottom;
+          const spaceBelow = bottomLimit - rect.bottom;
+          const estimatedHeight = Math.max(88, extraMatches.length * 44 + 18);
+          more.dataset.drop = spaceBelow < estimatedHeight && rect.top > estimatedHeight ? "up" : "down";
+        });
         footer.append(more);
       }
     } else {
@@ -650,6 +708,8 @@ export function initAgenda(
     dispose() {
       stopClockTicker();
       clearDeleteConfirmTimers();
+      document.removeEventListener("click", onDocumentClick);
+      document.removeEventListener("keydown", onDocumentKeydown);
     },
   };
 }
