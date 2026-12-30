@@ -81,7 +81,7 @@ test("continuar viendo guarda el canal sin autoplay y limpia al cerrar sesión",
 
   await page.reload();
   await expect(page.locator("#app")).toBeVisible();
-  await expect(page.locator("#stage-overlay")).toBeVisible();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "idle");
 
   const continueBtn = page.locator("#continue-watching");
   await expect(continueBtn).toBeVisible();
@@ -115,21 +115,51 @@ test("oculta continuar viendo si el canal ya no existe", async ({ page }) => {
   await expect(page.locator("#continue-watching")).toBeHidden();
 });
 
-test("continuar viendo pasa axe y foco por teclado", async ({ page }) => {
+test("continuar viendo pasa axe, queda fuera de #stage inerte y funciona con foco y teclado tras parar y tras recargar", async ({ page }) => {
   await login(page);
   await addChannel(page, CHANNEL_A11Y, ACE_A11Y);
   await page.locator(".channel-play", { hasText: CHANNEL_A11Y }).click();
   await waitPlaying(page);
-  await page.reload();
-  await expect(page.locator("#continue-watching")).toBeVisible();
+
+  // Tras pulsar Parar el escenario vuelve a idle e inerte, pero #continue-watching sigue visible y activable con teclado
+  await page.locator("#stop").click();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "idle");
+  await expect(page.locator("#stage")).toHaveAttribute("inert", "");
+  await expect(page.locator("#stage")).toHaveAttribute("aria-hidden", "true");
 
   const continueBtn = page.locator("#continue-watching");
+  await expect(continueBtn).toBeVisible();
+  await expect(continueBtn).toContainText(`Continuar viendo: ${CHANNEL_A11Y}`);
+
+  const accessiblePlacement = await page.evaluate(() => {
+    const stage = document.querySelector("#stage");
+    const btn = document.querySelector("#continue-watching");
+    if (!stage || !btn) return null;
+    return {
+      insideStage: stage.contains(btn),
+      hasInertAncestor: Boolean(btn.closest("[inert]")),
+    };
+  });
+  expect(accessiblePlacement).toEqual({ insideStage: false, hasInertAncestor: false });
+
+  for (let i = 0; i < 40; i += 1) {
+    if (await continueBtn.evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(continueBtn).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "active");
+  await waitPlaying(page);
+
+  await page.reload();
+  await expect(continueBtn).toBeVisible();
+
   for (let i = 0; i < 40; i += 1) {
     if (await continueBtn.evaluate((el) => el === document.activeElement)) break;
     await page.keyboard.press("Tab");
   }
   await expect(continueBtn).toBeFocused();
 
-  const a11y = await new AxeBuilder({ page }).include("#stage").analyze();
+  const a11y = await new AxeBuilder({ page }).include("main").analyze();
   expect(a11y.violations).toEqual([]);
 });

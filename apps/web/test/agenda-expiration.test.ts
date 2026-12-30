@@ -98,6 +98,7 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     const clockMs = Date.parse("2026-11-10T14:30:00.000Z"); // 15:30 Madrid
     const state = createAppState();
     state.activeDeskTab = "agenda";
+    state.agendaDay = "all";
     state.sessionRole = "lector";
     state.agendaEvents = [
       makeEvent("11111111-1111-4111-8111-111111111111", "Partido 13:00", "2026-11-10T12:00:00.000Z", true),
@@ -153,6 +154,7 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     let clockMs = Date.parse("2026-11-10T14:29:00.000Z"); // 15:29 Madrid -> 13:00 sigue en directo
     const state = createAppState();
     state.activeDeskTab = "agenda";
+    state.agendaDay = "all";
     state.sessionRole = "lector";
     state.agendaEvents = [
       makeEvent("11111111-1111-4111-8111-111111111111", "Partido 13:00", "2026-11-10T12:00:00.000Z", true),
@@ -197,6 +199,7 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     let clockMs = Date.parse("2026-11-10T14:28:00.000Z"); // 15:28 Madrid
     const state = createAppState();
     state.activeDeskTab = "agenda";
+    state.agendaDay = "all";
     state.sessionRole = "lector";
 
     const channels = [

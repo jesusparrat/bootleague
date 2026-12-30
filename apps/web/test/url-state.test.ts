@@ -7,38 +7,129 @@ import {
   syncUrlViewState,
 } from "../src/url-state.ts";
 
-describe("url-state (persistencia de pestaña y filtros en la URL)", () => {
-  it("parsea valores válidos y aplica fallback seguro ante parámetros inválidos", () => {
+describe("url-state (persistencia de pestaña y filtros en la URL con retrocompatibilidad)", () => {
+  it("parsea valores nuevos válidos y aplica fallback seguro ante parámetros inválidos", () => {
     assert.deepEqual(parseUrlViewState(""), DEFAULT_URL_VIEW_STATE);
     assert.deepEqual(
-      parseUrlViewState("?tab=agenda&section=sports&group=F%C3%BAtbol&sport=football&finished=1"),
+      parseUrlViewState(
+        "?tab=agenda&category=motor&day=tomorrow&sportGroup=basketball&competition=Liga%20Endesa&from=2026-12-30&to=2026-12-31&finished=1",
+      ),
       {
         tab: "agenda",
-        section: "sports",
-        group: "Fútbol",
-        sport: "football",
+        category: "motor",
+        section: "all",
+        group: "Todos",
+        day: "tomorrow",
+        sportGroup: "basketball",
+        competition: "liga-endesa",
+        from: "2026-12-30",
+        to: "2026-12-31",
         finished: true,
       },
     );
     assert.deepEqual(
-      parseUrlViewState("?tab=invalid&section=nope&sport=curling&finished=0&token=secret"),
+      parseUrlViewState("?tab=admin"),
+      { ...DEFAULT_URL_VIEW_STATE, tab: "admin" },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?tab=invalid&section=nope&sport=curling&day=nextweek&from=2026-02-31&to=bad&finished=0&token=secret"),
       DEFAULT_URL_VIEW_STATE,
     );
   });
 
-  it("construye URLs limpias omitiendo valores por defecto y preservando #invite=", () => {
+  it("mantiene retrocompatibilidad con URLs antiguas (?sport=f1|motogp|nba|football, section, group)", () => {
+    assert.deepEqual(
+      parseUrlViewState("?tab=agenda&sport=f1&finished=1"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        tab: "agenda",
+        sportGroup: "motor",
+        competition: "f1",
+        finished: true,
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?tab=agenda&sport=motogp"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        tab: "agenda",
+        sportGroup: "motor",
+        competition: "motogp",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?tab=agenda&sport=nba"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        tab: "agenda",
+        sportGroup: "basketball",
+        competition: "nba",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?tab=agenda&sport=football&group=F%C3%BAtbol"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        tab: "agenda",
+        category: "football",
+        sportGroup: "football",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?section=tdt"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        category: "tdt",
+      },
+    );
+    assert.deepEqual(
+      parseUrlViewState("?favorite=1"),
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        category: "favorites",
+      },
+    );
+  });
+
+  it("construye URLs limpias omitiendo valores por defecto, limpiando legacy contradictorio y preservando #invite= y ajenos", () => {
     const clean = buildRelativeUrlWithViewState(
-      { pathname: "/", search: "?tab=agenda&sport=nba", hash: "#invite=tok123" },
+      { pathname: "/", search: "?tab=agenda&sport=nba&utm=keep", hash: "#invite=tok123" },
       DEFAULT_URL_VIEW_STATE,
     );
-    assert.equal(clean, "/#invite=tok123");
+    assert.equal(clean, "/?utm=keep#invite=tok123");
 
     const filtered = buildRelativeUrlWithViewState(
-      { pathname: "/", search: "", hash: "#invite=tok123" },
-      { tab: "agenda", section: "all", group: "Todos", sport: "f1", finished: true },
+      { pathname: "/", search: "?sport=f1", hash: "#invite=tok123" },
+      {
+        ...DEFAULT_URL_VIEW_STATE,
+        tab: "agenda",
+        day: "all",
+        sportGroup: "motor",
+        competition: "f1",
+        from: "2026-12-30",
+        to: "2026-12-31",
+        finished: true,
+      },
     );
-    assert.equal(filtered, "/?tab=agenda&sport=f1&finished=1#invite=tok123");
+    assert.equal(
+      filtered,
+      "/?tab=agenda&day=all&sportGroup=motor&competition=f1&from=2026-12-30&to=2026-12-31&finished=1#invite=tok123",
+    );
+    assert.equal(filtered.includes("sport="), false);
     assert.equal(filtered.includes("token="), false);
+
+    // Round-trip completo
+    const reparsed = parseUrlViewState(filtered.slice(1, filtered.indexOf("#")));
+    assert.deepEqual(reparsed, {
+      ...DEFAULT_URL_VIEW_STATE,
+      tab: "agenda",
+      day: "all",
+      sportGroup: "motor",
+      competition: "f1",
+      from: "2026-12-30",
+      to: "2026-12-31",
+      finished: true,
+    });
   });
 
   it("syncUrlViewState evita entradas duplicadas en el historial", () => {
@@ -54,25 +145,25 @@ describe("url-state (persistencia de pestaña y filtros en la URL)", () => {
     };
 
     syncUrlViewState(
-      { tab: "agenda", section: "all", group: "Todos", sport: "football", finished: false },
+      { ...DEFAULT_URL_VIEW_STATE, tab: "agenda", sportGroup: "football" },
       "push",
-      { pathname: "/", search: "?tab=agenda&sport=football", hash: "" },
+      { pathname: "/", search: "?tab=agenda&sportGroup=football", hash: "" },
       hist,
     );
     assert.deepEqual(pushed, []);
 
     syncUrlViewState(
-      { tab: "agenda", section: "all", group: "Todos", sport: "nba", finished: false },
+      { ...DEFAULT_URL_VIEW_STATE, tab: "agenda", sportGroup: "basketball", competition: "nba" },
       "push",
-      { pathname: "/", search: "?tab=agenda&sport=football", hash: "" },
+      { pathname: "/", search: "?tab=agenda&sportGroup=football", hash: "" },
       hist,
     );
-    assert.deepEqual(pushed, ["/?tab=agenda&sport=nba"]);
+    assert.deepEqual(pushed, ["/?tab=agenda&sportGroup=basketball&competition=nba"]);
 
     syncUrlViewState(
       DEFAULT_URL_VIEW_STATE,
       "replace",
-      { pathname: "/", search: "?tab=agenda", hash: "" },
+      { pathname: "/", search: "?tab=admin", hash: "" },
       hist,
     );
     assert.deepEqual(replaced, ["/"]);

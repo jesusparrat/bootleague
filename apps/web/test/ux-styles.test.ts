@@ -90,6 +90,11 @@ describe("invariantes UX 8B-2", () => {
     assert.match(bodyBlock, /overflow-y:\s*auto;/);
 
     for (const id of [
+      "tab-admin",
+      "panel-admin",
+      "admin-panel-slot",
+      "admin-tools",
+      "settings-admin-slot",
       "link-tv-section",
       "session-drawer",
       "add-drawer",
@@ -99,18 +104,22 @@ describe("invariantes UX 8B-2", () => {
       "catalog-check-drawer",
       "diagnostics-drawer",
     ]) {
-      assert.match(indexHtml, new RegExp(`id="${id}"`), `Falta #${id} en index.html`);
+      const matches = indexHtml.match(new RegExp(`id="${id}"`, "g")) ?? [];
+      assert.equal(matches.length, 1, `Debe existir exactamente un #${id} en index.html`);
     }
 
-    const linkTvPos = indexHtml.indexOf('id="link-tv-section"');
+    const adminToolsPos = indexHtml.indexOf('id="admin-tools"');
     const accountsPos = indexHtml.indexOf('id="accounts-panel-slot"');
     const devicesPos = indexHtml.indexOf('id="devices-panel-slot"');
-    const sessionPos = indexHtml.indexOf('id="session-drawer"');
     const addPos = indexHtml.indexOf('id="add-drawer"');
-    assert.ok(linkTvPos > 0 && linkTvPos < accountsPos);
+    const linkTvPos = indexHtml.indexOf('id="link-tv-section"');
+    const sessionPos = indexHtml.indexOf('id="session-drawer"');
+    const settingsAdminSlotPos = indexHtml.indexOf('id="settings-admin-slot"');
+    assert.ok(adminToolsPos > 0 && adminToolsPos < accountsPos);
     assert.ok(accountsPos < devicesPos);
-    assert.ok(devicesPos < sessionPos);
-    assert.ok(sessionPos < addPos);
+    assert.ok(devicesPos < addPos);
+    assert.ok(linkTvPos > 0 && linkTvPos < sessionPos);
+    assert.ok(sessionPos < settingsAdminSlotPos);
   });
 
   it("copy público agnóstico y vigencia de sesión compatible con TTL", () => {

@@ -202,11 +202,12 @@ function applyAgendaChrome(role: SessionRole | null) {
 function setupState(role: SessionRole | null, events: AgendaEvent[]) {
   state.sessionRole = role;
   state.activeDeskTab = events.length > 0 ? "agenda" : "channels";
+  state.agendaDay = "all";
   state.agendaEvents = events;
   state.catalog = { version: 1, channels: [], sources: [], events };
   state.api = stubApi();
   writes = [];
-  for (const field of [dom.agendaFilterSport, dom.agendaFilterFrom, dom.agendaFilterTo]) {
+  for (const field of [dom.agendaFilterFrom, dom.agendaFilterTo]) {
     Object.defineProperty(field, "value", {
       configurable: true,
       writable: true,

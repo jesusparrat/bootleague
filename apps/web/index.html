@@ -76,7 +76,7 @@
         <p id="gate-error" class="form-note" role="alert"></p>
       </section>
 
-      <div id="app" class="player-shell" hidden>
+      <div id="app" class="player-shell" data-player-layout="idle" data-desk-tab="channels" hidden>
         <section class="stage" id="stage" aria-labelledby="stage-title">
           <div class="stage-head">
             <div class="stage-heading" id="stage-heading">
@@ -84,7 +84,7 @@
                 <p class="kicker" id="stage-kicker">En espera</p>
                 <p class="stage-peers" id="stage-peers" hidden></p>
               </div>
-              <h1 id="stage-title">Elige un canal</h1>
+              <h2 id="stage-title">Elige un canal</h2>
             </div>
             <p class="clock" id="clock"></p>
           </div>
@@ -131,7 +131,6 @@
               <span id="overlay-rebuffer-pill" class="overlay-rebuffer-pill" aria-hidden="true" hidden>Esperando buffer...</span>
               <span id="overlay-rebuffer-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></span>
               <div class="overlay-actions">
-                <button type="button" id="continue-watching" class="btn-overlay btn-continue" hidden>Continuar viendo</button>
                 <button type="button" id="overlay-play" class="btn-overlay" hidden>Reproducir ahora</button>
                 <button type="button" id="overlay-settings" class="btn-overlay" hidden>Añadir o importar canales</button>
                 <button type="button" id="overlay-retry" class="btn-overlay" hidden>Reintentar</button>
@@ -164,9 +163,10 @@
 
         <section class="desk" aria-labelledby="desk-title">
           <div class="desk-top">
-            <h2 id="desk-title">Canales</h2>
+            <h1 id="desk-title">Canales</h1>
             <p id="channel-count" class="channel-count"></p>
           </div>
+          <button type="button" id="continue-watching" class="btn-solid btn-continue btn-continue-bar" hidden>Continuar viendo</button>
 
           <div id="desk-tabs" class="desk-tabs" role="tablist" aria-label="Vistas de la guía" hidden>
             <button
@@ -175,6 +175,7 @@
               role="tab"
               aria-selected="true"
               aria-controls="panel-channels"
+              tabindex="0"
             >Canales</button>
             <button
               type="button"
@@ -183,17 +184,30 @@
               role="tab"
               aria-selected="false"
               aria-controls="panel-agenda"
+              tabindex="-1"
             >Agenda</button>
+            <button
+              type="button"
+              id="tab-admin"
+              hidden
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-admin"
+              tabindex="-1"
+            >Admin</button>
           </div>
 
           <div id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
             <label class="search">Buscar
-              <input id="search" type="search" autocomplete="off" />
+              <input id="search" type="search" placeholder="Buscar canal..." autocomplete="off" />
             </label>
-            <div id="groups" class="groups" aria-label="Grupos"></div>
+            <div id="groups" class="groups" aria-label="Categorías de canales"></div>
             <p id="empty" class="empty" hidden>Todavía no hay canales disponibles.</p>
             <p id="catalog-error" class="form-note" role="alert" hidden></p>
             <ul id="channels" class="channels"></ul>
+            <div id="channels-more-wrap" class="channels-more-wrap" hidden>
+              <button type="button" id="channels-more-btn" class="btn-outline channels-more-btn" aria-expanded="false"></button>
+            </div>
             <p id="agenda-add-wrap" class="agenda-add-wrap" hidden>
               <button type="button" id="agenda-add-first" class="link-quiet">Añadir evento</button>
             </p>
@@ -201,40 +215,30 @@
 
           <div id="panel-agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
             <form id="agenda-filters" class="agenda-filters">
-              <div class="agenda-filter-row">
-                <label class="agenda-filter-sport">Deporte
-                  <select id="agenda-filter-sport" name="sport">
-                    <option value="">Todos</option>
-                    <option value="nfl">NFL</option>
-                    <option value="football">Fútbol</option>
-                    <option value="f1">Fórmula 1</option>
-                    <option value="motogp">MotoGP</option>
-                    <option value="nba">NBA</option>
-                    <option value="tennis">Tenis</option>
-                    <option value="other">Otros</option>
-                  </select>
-                </label>
-                <div class="agenda-filter-actions">
-                  <button type="submit" class="btn-solid">Filtrar</button>
-                  <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
-                </div>
+              <div class="agenda-chips-bar">
+                <div id="agenda-day-chips" class="agenda-day-chips" role="group" aria-label="Día"></div>
+                <div id="agenda-sport-chips" class="agenda-sport-chips" role="group" aria-label="Deporte"></div>
               </div>
+              <div id="agenda-competition-chips" class="agenda-competition-chips" role="group" aria-label="Competición" hidden></div>
               <div class="agenda-filter-footer">
                 <label class="check agenda-show-finished">
                   <input id="agenda-show-finished" type="checkbox" />
                   <span>Ver terminados</span>
                 </label>
-                <details class="agenda-filter-more">
-                  <summary>Fechas</summary>
-                  <div class="agenda-dates">
-                    <label>Desde
-                      <input id="agenda-filter-from" name="from" type="date" />
-                    </label>
-                    <label>Hasta
-                      <input id="agenda-filter-to" name="to" type="date" />
-                    </label>
-                  </div>
-                </details>
+                <div class="agenda-filter-tools">
+                  <details id="agenda-dates-details" class="agenda-filter-more">
+                    <summary>Fechas</summary>
+                    <div class="agenda-dates">
+                      <label>Desde
+                        <input id="agenda-filter-from" name="from" type="date" />
+                      </label>
+                      <label>Hasta
+                        <input id="agenda-filter-to" name="to" type="date" />
+                      </label>
+                    </div>
+                  </details>
+                  <button type="button" id="agenda-filter-clear" class="btn-outline">Limpiar</button>
+                </div>
               </div>
             </form>
 
@@ -292,6 +296,126 @@
               </form>
             </details>
           </div>
+
+          <div id="panel-admin" role="tabpanel" aria-labelledby="tab-admin" hidden>
+            <div id="admin-panel-slot" class="admin-panel-slot">
+              <div id="admin-tools" class="admin-tools" hidden>
+                <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
+                <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
+
+                <details id="add-drawer" class="settings-drawer" hidden>
+                  <summary>Añadir un canal</summary>
+                  <form id="add" class="add settings-drawer-content">
+                    <h3 class="sr-only">Añadir un canal</h3>
+                    <label>Nombre
+                      <input name="name" required maxlength="80" autocomplete="off" />
+                    </label>
+                    <label>Grupo
+                      <input name="group" maxlength="40" autocomplete="off" />
+                    </label>
+                    <label>Identificador
+                      <input name="ace" required maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" />
+                    </label>
+                    <label>Calidad
+                      <select name="quality">
+                        <option value="">sin marcar</option>
+                        <option>SD</option>
+                        <option>HD</option>
+                        <option>FHD</option>
+                        <option>4K</option>
+                      </select>
+                    </label>
+                    <button type="submit" class="btn-outline">Añadir canal</button>
+                    <p id="add-error" class="form-note" role="alert"></p>
+                  </form>
+                </details>
+
+                <details id="import-drawer" class="settings-drawer" hidden>
+                  <summary>Importar una lista M3U</summary>
+                  <section class="import-section settings-drawer-content" aria-labelledby="import-title">
+                    <h3 id="import-title" class="sr-only">Importar una lista M3U</h3>
+                    <label class="file-pick">Cargar archivo .m3u
+                      <input id="import-file" type="file" accept=".m3u,.m3u8,text/plain" />
+                    </label>
+                    <form id="import-form" class="import-form">
+                      <label>O pega el texto de la lista
+                        <textarea name="text" rows="5" spellcheck="false"></textarea>
+                      </label>
+                      <label>Filtro de grupos (opcional, separados por coma)
+                        <input name="groups" type="text" autocomplete="off" />
+                      </label>
+                      <button type="submit" class="btn-outline">Incorporar lista</button>
+                      <p id="import-result" class="form-note" role="status"></p>
+                    </form>
+                  </section>
+                </details>
+
+                <details id="m3u-sources-drawer" class="settings-drawer" hidden>
+                  <summary>Fuentes M3U guardadas</summary>
+                  <div class="m3u-sources-block settings-drawer-content">
+                    <h4 id="m3u-sources-title" class="sr-only">Fuentes M3U guardadas</h4>
+                    <form id="m3u-source-form" class="import-form">
+                      <label>Nombre
+                        <input name="name" type="text" required maxlength="80" autocomplete="off" />
+                      </label>
+                      <label>URL HTTPS
+                        <input name="url" type="url" required placeholder="https://ejemplo.test/lista.m3u" autocomplete="off" />
+                      </label>
+                      <label>Filtro de grupos (opcional, separados por coma)
+                        <input name="groups" type="text" autocomplete="off" />
+                      </label>
+                      <label>Actualización automática en minutos (opcional, mín. 15)
+                        <input name="refreshIntervalMinutes" type="number" min="15" max="10080" step="1" autocomplete="off" />
+                      </label>
+                      <button type="submit" class="btn-outline">Guardar fuente</button>
+                      <p id="m3u-sources-status" class="form-note" role="status" aria-live="polite"></p>
+                    </form>
+                    <p id="m3u-sources-empty" class="form-note" hidden>No hay fuentes M3U guardadas.</p>
+                    <ul id="m3u-sources-list" class="m3u-sources-list" aria-labelledby="m3u-sources-title"></ul>
+                  </div>
+                </details>
+
+                <details id="manage-channels-drawer" class="settings-drawer" hidden>
+                  <summary>Gestionar canales</summary>
+                  <section class="manage-channels-section settings-drawer-content" aria-labelledby="manage-channels-title">
+                    <h3 id="manage-channels-title" class="sr-only">Gestionar canales</h3>
+                    <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
+                    <ul id="manage-channels-list" class="manage-channels-list"></ul>
+                  </section>
+                </details>
+
+                <details id="catalog-check-drawer" class="settings-drawer" hidden>
+                  <summary>Comprobación del catálogo</summary>
+                  <div class="catalog-check-block settings-drawer-content">
+                    <h4 id="catalog-check-title" class="sr-only">Comprobación del catálogo</h4>
+                    <p class="form-note">En modo metadatos no se abren sesiones ni se reordena. En modo real se abre cada fuente en serie para verificar HTTP 200 y #EXTM3U, colocando primero las verificadas sin eliminar ninguna. Ninguno confirma reproducción real, peers ni estabilidad.</p>
+                    <div class="catalog-check-controls">
+                      <label class="sr-only" for="catalog-check-mode">Modo de comprobación</label>
+                      <select id="catalog-check-mode" class="catalog-check-mode">
+                        <option value="metadata">Metadatos (sin abrir sesión)</option>
+                        <option value="real">Real (HTTP 200 + #EXTM3U y reordena)</option>
+                      </select>
+                      <button type="button" id="catalog-check-run" class="btn-outline">Comprobar catálogo</button>
+                    </div>
+                    <p id="catalog-check-status" class="form-note" role="status" aria-live="polite"></p>
+                    <p id="catalog-check-summary" class="catalog-check-summary" hidden></p>
+                    <ul id="catalog-check-list" class="catalog-check-list" aria-labelledby="catalog-check-title"></ul>
+                  </div>
+                </details>
+
+                <details id="diagnostics-drawer" class="settings-drawer" hidden>
+                  <summary>Diagnóstico</summary>
+                  <section class="diagnostics-section settings-drawer-content" aria-labelledby="diagnostics-title">
+                    <h3 id="diagnostics-title" class="sr-only">Diagnóstico</h3>
+                    <p id="engine" class="engine">Comprobando el motor</p>
+                    <div id="diagnostics-panel" class="diagnostics-panel">
+                      <p class="form-note">Sin incidentes recientes.</p>
+                    </div>
+                  </section>
+                </details>
+              </div>
+            </div>
+          </div>
         </section>
       </div>
     </main>
@@ -312,9 +436,6 @@
           </div>
         </section>
 
-        <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>
-        <div id="devices-panel-slot" class="devices-panel-slot" hidden></div>
-
         <details id="session-drawer" class="settings-drawer">
           <summary>Sesión y apariencia</summary>
           <section class="session-section settings-drawer-content" aria-labelledby="session-title">
@@ -329,116 +450,7 @@
           </section>
         </details>
 
-        <details id="add-drawer" class="settings-drawer" hidden>
-          <summary>Añadir un canal</summary>
-          <form id="add" class="add settings-drawer-content">
-            <h3 class="sr-only">Añadir un canal</h3>
-            <label>Nombre
-              <input name="name" required maxlength="80" autocomplete="off" />
-            </label>
-            <label>Grupo
-              <input name="group" maxlength="40" autocomplete="off" />
-            </label>
-            <label>Identificador
-              <input name="ace" required maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" />
-            </label>
-            <label>Calidad
-              <select name="quality">
-                <option value="">sin marcar</option>
-                <option>SD</option>
-                <option>HD</option>
-                <option>FHD</option>
-                <option>4K</option>
-              </select>
-            </label>
-            <button type="submit" class="btn-outline">Añadir canal</button>
-            <p id="add-error" class="form-note" role="alert"></p>
-          </form>
-        </details>
-
-        <details id="import-drawer" class="settings-drawer" hidden>
-          <summary>Importar una lista M3U</summary>
-          <section class="import-section settings-drawer-content" aria-labelledby="import-title">
-            <h3 id="import-title" class="sr-only">Importar una lista M3U</h3>
-            <label class="file-pick">Cargar archivo .m3u
-              <input id="import-file" type="file" accept=".m3u,.m3u8,text/plain" />
-            </label>
-            <form id="import-form" class="import-form">
-              <label>O pega el texto de la lista
-                <textarea name="text" rows="5" spellcheck="false"></textarea>
-              </label>
-              <label>Filtro de grupos (opcional, separados por coma)
-                <input name="groups" type="text" autocomplete="off" />
-              </label>
-              <button type="submit" class="btn-outline">Incorporar lista</button>
-              <p id="import-result" class="form-note" role="status"></p>
-            </form>
-          </section>
-        </details>
-
-        <details id="m3u-sources-drawer" class="settings-drawer" hidden>
-          <summary>Fuentes M3U guardadas</summary>
-          <div class="m3u-sources-block settings-drawer-content">
-            <h4 id="m3u-sources-title" class="sr-only">Fuentes M3U guardadas</h4>
-            <form id="m3u-source-form" class="import-form">
-              <label>Nombre
-                <input name="name" type="text" required maxlength="80" autocomplete="off" />
-              </label>
-              <label>URL HTTPS
-                <input name="url" type="url" required placeholder="https://ejemplo.test/lista.m3u" autocomplete="off" />
-              </label>
-              <label>Filtro de grupos (opcional, separados por coma)
-                <input name="groups" type="text" autocomplete="off" />
-              </label>
-              <label>Actualización automática en minutos (opcional, mín. 15)
-                <input name="refreshIntervalMinutes" type="number" min="15" max="10080" step="1" autocomplete="off" />
-              </label>
-              <button type="submit" class="btn-outline">Guardar fuente</button>
-              <p id="m3u-sources-status" class="form-note" role="status" aria-live="polite"></p>
-            </form>
-            <p id="m3u-sources-empty" class="form-note" hidden>No hay fuentes M3U guardadas.</p>
-            <ul id="m3u-sources-list" class="m3u-sources-list" aria-labelledby="m3u-sources-title"></ul>
-          </div>
-        </details>
-
-        <details id="manage-channels-drawer" class="settings-drawer" hidden>
-          <summary>Gestionar canales</summary>
-          <section class="manage-channels-section settings-drawer-content" aria-labelledby="manage-channels-title">
-            <h3 id="manage-channels-title" class="sr-only">Gestionar canales</h3>
-            <p id="manage-channels-empty" class="form-note" hidden>No hay canales guardados.</p>
-            <ul id="manage-channels-list" class="manage-channels-list"></ul>
-          </section>
-        </details>
-
-        <details id="catalog-check-drawer" class="settings-drawer" hidden>
-          <summary>Comprobación del catálogo</summary>
-          <div class="catalog-check-block settings-drawer-content">
-            <h4 id="catalog-check-title" class="sr-only">Comprobación del catálogo</h4>
-            <p class="form-note">En modo metadatos no se abren sesiones ni se reordena. En modo real se abre cada fuente en serie para verificar HTTP 200 y #EXTM3U, colocando primero las verificadas sin eliminar ninguna. Ninguno confirma reproducción real, peers ni estabilidad.</p>
-            <div class="catalog-check-controls">
-              <label class="sr-only" for="catalog-check-mode">Modo de comprobación</label>
-              <select id="catalog-check-mode" class="catalog-check-mode">
-                <option value="metadata">Metadatos (sin abrir sesión)</option>
-                <option value="real">Real (HTTP 200 + #EXTM3U y reordena)</option>
-              </select>
-              <button type="button" id="catalog-check-run" class="btn-outline">Comprobar catálogo</button>
-            </div>
-            <p id="catalog-check-status" class="form-note" role="status" aria-live="polite"></p>
-            <p id="catalog-check-summary" class="catalog-check-summary" hidden></p>
-            <ul id="catalog-check-list" class="catalog-check-list" aria-labelledby="catalog-check-title"></ul>
-          </div>
-        </details>
-
-        <details id="diagnostics-drawer" class="settings-drawer" hidden>
-          <summary>Diagnóstico</summary>
-          <section class="diagnostics-section settings-drawer-content" aria-labelledby="diagnostics-title">
-            <h3 id="diagnostics-title" class="sr-only">Diagnóstico</h3>
-            <p id="engine" class="engine">Comprobando el motor</p>
-            <div id="diagnostics-panel" class="diagnostics-panel">
-              <p class="form-note">Sin incidentes recientes.</p>
-            </div>
-          </section>
-        </details>
+        <div id="settings-admin-slot" class="settings-admin-slot"></div>
       </div>
     </dialog>
 

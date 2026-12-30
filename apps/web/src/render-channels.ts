@@ -1,10 +1,17 @@
-import { channelSection, groupCounts, sourceHealthTier, type Section } from "@bootleague/domain";
+import { sourceHealthTier } from "@bootleague/domain";
 import { formatDial, signalBarAriaLabel, signalBarSegments } from "./agenda-helpers.ts";
-import type { AppState, SectionFilter } from "./app-state.ts";
-import { visibleChannels } from "./catalog-view.ts";
+import type { AppState } from "./app-state.ts";
+import { channelSources } from "./catalog-view.ts";
+import {
+  buildChannelListView,
+  CHANNEL_CATEGORY_LABELS,
+  CHANNEL_CATEGORY_ORDER,
+  type ChannelCategoryFilter,
+} from "./channel-taxonomy.ts";
 import { dom } from "./dom.ts";
 import { attachHorizontalScrollControls, syncHorizontalScrollVisibility } from "./h-scroll.ts";
 import type { LogoLoadOptions, LogoLoadResult } from "./logo-loader.ts";
+import { firstPlayableSource } from "./playable-source.ts";
 import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
@@ -12,7 +19,7 @@ export type ChannelListActions = {
   onToggleFavorite?(channelId: string): void;
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
-  onFilterChange?(): void;
+  onFilterChange?(mode?: "push" | "replace"): void;
   loadLogo?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<string | null>;
   loadLogoResult?(url: string, signal?: AbortSignal, options?: LogoLoadOptions): Promise<LogoLoadResult>;
   onLogoRateLimitClear?(listener: () => void): () => void;
@@ -40,75 +47,12 @@ function createStarSvg(filled: boolean): SVGSVGElement {
   return svg;
 }
 
-const SECTION_LABELS: Record<Section, string> = {
-  sports: "Deportes",
-  tdt: "TDT",
-  fast: "FAST",
-  other: "Otros",
-};
-
-function renderSectionBar(state: AppState, actions: ChannelListActions): void {
+function hideLegacySectionBarIfPresent(): void {
   const existing = document.querySelector<HTMLElement>("#sections-bar");
-  const counts = new Map<Section, number>();
-  for (const channel of state.catalog.channels) {
-    const sec = channelSection(channel);
-    counts.set(sec, (counts.get(sec) ?? 0) + 1);
+  if (existing) {
+    existing.hidden = true;
+    syncHorizontalScrollVisibility(existing, true);
   }
-  const showBar = counts.size > 1;
-  let bar = existing;
-  if (!showBar) {
-    if (bar) {
-      bar.hidden = true;
-      syncHorizontalScrollVisibility(bar, true);
-    }
-    return;
-  }
-  if (!bar) {
-    bar = document.createElement("div");
-    bar.id = "sections-bar";
-    bar.className = "sections-bar";
-    bar.setAttribute("role", "group");
-    bar.setAttribute("aria-label", "Secciones");
-    const groupsAnchor = dom.groups.parentElement?.classList.contains("h-scroll-wrap")
-      ? dom.groups.parentElement
-      : dom.groups;
-    groupsAnchor.before(bar);
-  }
-  bar.hidden = false;
-  syncHorizontalScrollVisibility(bar, false);
-  const activeEl = document.activeElement;
-  const focusedSection = activeEl instanceof HTMLButtonElement && bar.contains(activeEl)
-    ? activeEl.dataset.section ?? null
-    : null;
-  bar.replaceChildren();
-  const options: { id: SectionFilter; label: string; count: number }[] = [
-    { id: "all", label: "Todo", count: state.catalog.channels.length },
-  ];
-  for (const sec of ["sports", "tdt", "fast", "other"] as const) {
-    const n = counts.get(sec) ?? 0;
-    if (n > 0) options.push({ id: sec, label: SECTION_LABELS[sec], count: n });
-  }
-  for (const option of options) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "section-tab";
-    btn.dataset.section = option.id;
-    btn.setAttribute("aria-pressed", state.section === option.id ? "true" : "false");
-    btn.textContent = `${option.label} ${option.count}`;
-    btn.addEventListener("click", () => {
-      state.section = option.id;
-      state.group = "Todos";
-      actions.onFilterChange?.();
-      renderList(state, actions);
-    });
-    bar.append(btn);
-  }
-  if (focusedSection) {
-    const match = Array.from(bar.querySelectorAll<HTMLButtonElement>("button"))
-      .find((btn) => btn.dataset.section === focusedSection);
-    match?.focus();
-  }
-  attachHorizontalScrollControls(bar, "secciones");
 }
 
 let logoRenderAbort: AbortController | null = null;
@@ -246,7 +190,29 @@ function createLazyLogoScheduler(
   };
 }
 
+let moreBtnBound = false;
+let latestRenderState: AppState | null = null;
+let latestRenderActions: ChannelListActions | null = null;
+
+function ensureMoreButtonBound(): void {
+  if (moreBtnBound) return;
+  moreBtnBound = true;
+  dom.channelsMoreBtn.addEventListener("click", () => {
+    if (!latestRenderState || !latestRenderActions) return;
+    latestRenderState.expandedSecondaryDials = !latestRenderState.expandedSecondaryDials;
+    renderList(latestRenderState, latestRenderActions);
+    if (!dom.channelsMoreWrap.hidden) {
+      dom.channelsMoreBtn.focus({ preventScroll: true });
+    }
+  });
+}
+
 export function renderList(state: AppState, actions: ChannelListActions): void {
+  latestRenderState = state;
+  latestRenderActions = actions;
+  ensureMoreButtonBound();
+  hideLegacySectionBarIfPresent();
+
   logoRenderAbort?.abort();
   const renderAbort = new AbortController();
   logoRenderAbort = renderAbort;
@@ -267,63 +233,93 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   renderAbort.signal.addEventListener("abort", () => {
     logoScheduler?.disconnect();
   }, { once: true });
-  const visible = visibleChannels(state);
-  const scopedChannels = state.section === "all"
-    ? state.catalog.channels
-    : state.catalog.channels.filter((ch) => channelSection(ch) === state.section);
-  const names = groupCounts(scopedChannels);
+
+  const view = buildChannelListView({
+    channels: state.catalog.channels,
+    sourcesForChannel: (channelId) => channelSources(state.catalog, channelId),
+    pickPrimarySource: (sources) => firstPlayableSource(sources),
+    favoriteChannelIds: state.favoriteChannelIds,
+    category: state.channelCategory,
+    query: state.query,
+    activeChannelId: state.activeChannelId,
+    expandedSecondary: state.expandedSecondaryDials,
+    legacySection: state.section,
+    legacyGroup: state.group,
+  });
+
+  if (state.channelCategory === "favorites" && view.favoriteCount === 0) {
+    state.channelCategory = "all";
+    actions.onFilterChange?.("replace");
+  }
+
+  const visible = view.visibleRows;
+  const totalScoped = view.primaryRows.length + view.secondaryRows.length;
 
   if (state.activeDeskTab === "channels") {
     dom.deskTitle.textContent = "Canales";
-    dom.channelCount.textContent = `${visible.length} de ${state.catalog.channels.length}`;
+    dom.channelCount.textContent = `${totalScoped} de ${view.totalPlayableCount}`;
   }
 
-  renderSectionBar(state, actions);
-
-  const activeGroupEl = document.activeElement;
-  const focusedGroup = activeGroupEl instanceof HTMLButtonElement && dom.groups.contains(activeGroupEl)
-    ? activeGroupEl.dataset.group ?? null
+  const activeEl = document.activeElement;
+  const focusedCategory = activeEl instanceof HTMLButtonElement && dom.groups.contains(activeEl)
+    ? activeEl.dataset.category ?? null
     : null;
-  const focusedFavChannelId = activeGroupEl instanceof HTMLButtonElement
-    && dom.channels.contains(activeGroupEl)
-    && activeGroupEl.classList.contains("channel-fav")
-    ? activeGroupEl.dataset.channelId ?? null
+  const focusedFavChannelId = activeEl instanceof HTMLButtonElement
+    && dom.channels.contains(activeEl)
+    && activeEl.classList.contains("channel-fav")
+    ? activeEl.dataset.channelId ?? null
     : null;
 
   const prevScrollTop = dom.channels.scrollTop;
 
   dom.groups.replaceChildren();
-  const all = chip("Todos", scopedChannels.length, state.group === "Todos");
-  all.dataset.group = "Todos";
-  all.addEventListener("click", () => {
-    state.group = "Todos";
-    actions.onFilterChange?.();
-    renderList(state, actions);
-  });
-  dom.groups.append(all);
-  for (const item of names) {
-    const button = chip(item.name, item.count, state.group === item.name);
-    button.dataset.group = item.name;
+  const categoryOptions: { id: ChannelCategoryFilter; label: string; count: number }[] = [
+    { id: "all", label: "Todos", count: view.totalPlayableCount },
+  ];
+  if (view.favoriteCount > 0) {
+    categoryOptions.push({ id: "favorites", label: "Favoritos", count: view.favoriteCount });
+  }
+  for (const cat of CHANNEL_CATEGORY_ORDER) {
+    const count = view.categoryCounts[cat];
+    if (count > 0 || state.channelCategory === cat) {
+      categoryOptions.push({ id: cat, label: CHANNEL_CATEGORY_LABELS[cat], count });
+    }
+  }
+
+  const isLegacyFiltered = state.channelCategory === "all"
+    && (state.section !== "all" || state.group !== "Todos");
+
+  for (const option of categoryOptions) {
+    const pressed = option.id === "all"
+      ? state.channelCategory === "all" && !isLegacyFiltered
+      : state.channelCategory === option.id;
+    const button = chip(option.label, option.count, pressed);
+    button.dataset.category = option.id;
+    button.dataset.group = option.label;
     button.addEventListener("click", () => {
-      state.group = item.name;
-      actions.onFilterChange?.();
+      state.channelCategory = option.id;
+      state.section = "all";
+      state.group = "Todos";
+      state.expandedSecondaryDials = false;
+      actions.onFilterChange?.("push");
       renderList(state, actions);
     });
     dom.groups.append(button);
   }
-  if (focusedGroup) {
+
+  if (focusedCategory) {
     const match = Array.from(dom.groups.querySelectorAll<HTMLButtonElement>("button"))
-      .find((btn) => btn.dataset.group === focusedGroup);
+      .find((btn) => btn.dataset.category === focusedCategory);
     match?.focus();
   }
-  attachHorizontalScrollControls(dom.groups, "grupos");
+  attachHorizontalScrollControls(dom.groups, "categorías");
 
   dom.channels.replaceChildren();
   const nothing = state.catalog.channels.length === 0;
   dom.empty.hidden = visible.length > 0;
   dom.empty.textContent = nothing
     ? (canManageCatalog(state.sessionRole)
-      ? "No hay canales todavía. Añádelos desde Ajustes."
+      ? "No hay canales todavía. Añádelos desde Admin o Ajustes."
       : "Todavía no hay canales disponibles.")
     : "Ningún canal coincide con la búsqueda.";
   if (state.catalogOpError) {
@@ -335,14 +331,18 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
   }
 
   visible.forEach((item, index) => {
-    const isFavorite = state.favoriteChannelIds.has(item.channel.id);
+    const isFavorite = item.isFavorite;
     const row = document.createElement("li");
     row.className = item.channel.id === state.activeChannelId ? "channel is-on" : "channel";
     if (isFavorite) row.classList.add("is-fav");
+    if (item.classification.isSecondaryDial) row.classList.add("is-secondary-dial");
+    row.dataset.channelId = item.channel.id;
+    row.dataset.category = item.classification.category;
 
     const play = document.createElement("button");
     play.type = "button";
     play.className = "channel-play";
+    play.dataset.channelId = item.channel.id;
 
     const dial = document.createElement("span");
     dial.className = "channel-dial";
@@ -369,9 +369,10 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
 
     const meta = document.createElement("span");
     meta.className = "channel-meta";
+    const catLabel = CHANNEL_CATEGORY_LABELS[item.classification.category];
     const sourceLabel = item.sources.length > 1 ? `${item.sources.length} fuentes` : null;
     const hlsLabel = item.primary.kind === "hls" ? "HLS" : null;
-    const metaText = [item.channel.group, sourceLabel, hlsLabel].filter(Boolean).join(" · ");
+    const metaText = [catLabel, sourceLabel, hlsLabel].filter(Boolean).join(" · ");
     meta.textContent = metaText;
 
     textWrap.append(nameRow, meta);
@@ -427,6 +428,16 @@ export function renderList(state: AppState, actions: ChannelListActions): void {
       logoScheduler.schedule(logoPlaceholder, safeLogo);
     }
   });
+
+  const canToggleMore = !view.isAutoExpanded && view.secondaryRows.length > 0;
+  dom.channelsMoreWrap.hidden = !canToggleMore;
+  if (canToggleMore) {
+    const expanded = state.expandedSecondaryDials;
+    dom.channelsMoreBtn.setAttribute("aria-expanded", expanded ? "true" : "false");
+    dom.channelsMoreBtn.textContent = expanded
+      ? "Ocultar más diales"
+      : `Mostrar más diales (${view.hiddenSecondaryCount})`;
+  }
 
   if (focusedFavChannelId) {
     const match = Array.from(dom.channels.querySelectorAll<HTMLButtonElement>(".channel-fav"))

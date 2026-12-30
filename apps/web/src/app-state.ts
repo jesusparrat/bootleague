@@ -1,9 +1,11 @@
-import type { AgendaEvent, Catalog, Channel, Section, Source, Sport } from "@bootleague/domain";
+import type { AgendaEvent, Catalog, Channel, Section, Source } from "@bootleague/domain";
+import type { AgendaDayFilter, AgendaSportGroup } from "./agenda-view.ts";
 import type { Api } from "./api.ts";
+import type { ChannelCategoryFilter } from "./channel-taxonomy.ts";
 import type { Player, PlayerState } from "./player.ts";
 import type { SessionRole } from "./session-role.ts";
 
-export type DeskTab = "channels" | "agenda";
+export type DeskTab = "channels" | "agenda" | "admin";
 export type SectionFilter = "all" | Section;
 
 export type AppState = {
@@ -11,11 +13,15 @@ export type AppState = {
   query: string;
   section: SectionFilter;
   group: string;
+  channelCategory: ChannelCategoryFilter;
+  expandedSecondaryDials: boolean;
   favoriteChannelIds: Set<string>;
   activeDeskTab: DeskTab;
   editingChannelId: string | null;
   agendaEvents: AgendaEvent[];
-  agendaSport: Sport | "";
+  agendaDay: AgendaDayFilter;
+  agendaSportGroup: AgendaSportGroup;
+  agendaCompetition: string;
   agendaFrom: string;
   agendaTo: string;
   agendaShowFinished: boolean;
@@ -52,11 +58,15 @@ export function createAppState(): AppState {
     query: "",
     section: "all",
     group: "Todos",
+    channelCategory: "all",
+    expandedSecondaryDials: false,
     favoriteChannelIds: new Set(),
     activeDeskTab: "channels",
     editingChannelId: null,
     agendaEvents: [],
-    agendaSport: "",
+    agendaDay: "today",
+    agendaSportGroup: "",
+    agendaCompetition: "",
     agendaFrom: "",
     agendaTo: "",
     agendaShowFinished: false,
