@@ -5,6 +5,7 @@ import {
   buildChannelListView,
   classifyChannel,
   detectSecondaryDial,
+  TDT_ALLOWLIST,
 } from "../src/channel-taxonomy.ts";
 
 function makeFixtureChannel(
@@ -59,6 +60,84 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y dial
 
     for (const [ch, expectedCategory] of cases) {
       assert.equal(classifyChannel(ch).category, expectedCategory, `Categoría inesperada para ${ch.name}`);
+    }
+  });
+
+  it("limita TDT_ALLOWLIST exclusivamente a los 7 canales del inventario y rechaza cadenas ajenas y marcas de pago", () => {
+    assert.deepEqual(
+      [...TDT_ALLOWLIST].sort(),
+      [
+        "esport 3",
+        "esport3",
+        "la 1",
+        "la otra",
+        "la1",
+        "mega",
+        "real madrid tv",
+        "telecinco",
+        "teledeporte",
+      ],
+    );
+
+    // Los 7 canales TDT autorizados y sus variantes de espaciado
+    for (const name of [
+      "La 1",
+      "La1",
+      "Teledeporte",
+      "Telecinco",
+      "Mega",
+      "Real Madrid TV",
+      "Esport3",
+      "Esport 3",
+      "La Otra",
+    ]) {
+      const ch = makeFixtureChannel(`tdt-ok-${name}`, name, "TDT", { section: "tdt" }).channel;
+      assert.equal(classifyChannel(ch).category, "tdt", `${name} debe clasificarse como TDT`);
+    }
+
+    // Cadenas fuera del inventario de 86 canales NO entran automáticamente en TDT
+    for (const name of [
+      "La 2",
+      "TDP",
+      "Antena 3",
+      "Cuatro",
+      "La Sexta",
+      "Neox",
+      "Nova",
+      "Atreseries",
+      "FDF",
+      "Energy",
+      "Divinity",
+      "Be Mad",
+      "Boing",
+      "Clan",
+      "24h",
+      "DMAX",
+      "DKiss",
+      "Ten",
+      "Trece",
+      "Gol Play",
+      "Telemadrid",
+      "TV3",
+      "Canal Sur",
+      "ETB 1",
+      "TVG",
+    ]) {
+      const ch = makeFixtureChannel(`tdt-no-${name}`, name, "TDT", { section: "tdt" }).channel;
+      assert.notEqual(classifyChannel(ch).category, "tdt", `${name} NO debe entrar en TDT sin figurar en el inventario`);
+    }
+
+    // Marcas de suscripción nunca clasifican como TDT aunque vengan etiquetadas como grupo/section TDT
+    for (const name of [
+      "M+ #Vamos",
+      "M+ Vamos 2",
+      "M+ Vamos 3",
+      "M+ Golf",
+      "M+ Golf 2",
+      "Movistar +",
+    ]) {
+      const ch = makeFixtureChannel(`tdt-pay-${name}`, name, "TDT", { section: "tdt" }).channel;
+      assert.equal(classifyChannel(ch).category, "other-sports", `${name} debe ir a Otros deportes y nunca a TDT`);
     }
   });
 

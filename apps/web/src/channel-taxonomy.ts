@@ -36,57 +36,20 @@ export const CHANNEL_CATEGORY_LABELS: Record<ChannelCategory, string> = {
 };
 
 /**
- * Whitelist positiva de canales TDT españoles reales en abierto (normalizados).
- * Derivada del inventario del catálogo familiar + cadenas TDT en abierto conocidas.
+ * Whitelist positiva estricta de los 7 canales TDT del inventario real inspeccionado.
+ * Incluye únicamente variantes de escritura y espaciado de esos mismos 7 nombres.
  * Nunca incluye marcas de suscripción (M+, Movistar+, DAZN, Eurosport, Sky, ESPN...).
  */
 export const TDT_ALLOWLIST: ReadonlySet<string> = new Set([
   "la 1",
-  "la 2",
+  "la1",
   "teledeporte",
-  "tdp",
-  "antena 3",
-  "cuatro",
   "telecinco",
-  "lasexta",
-  "la sexta",
   "mega",
-  "neox",
-  "nova",
-  "atreseries",
-  "fdf",
-  "energy",
-  "divinity",
-  "be mad",
-  "boing",
-  "clan",
-  "24h",
-  "canal 24h",
-  "paramount network",
-  "dmax",
-  "dkiss",
-  "ten",
-  "trece",
-  "gol play",
   "real madrid tv",
   "esport3",
   "esport 3",
   "la otra",
-  "telemadrid",
-  "tv3",
-  "canal sur",
-  "etb 1",
-  "etb 2",
-  "tvg",
-  "a punt",
-  "aragon tv",
-  "cmm",
-  "tpa",
-  "rtpa",
-  "canal extremadura",
-  "7rm",
-  "ib3",
-  "television canaria",
 ]);
 
 function foldChannelText(raw: string | null | undefined): string {
@@ -246,12 +209,13 @@ function computePriorityRank(
     return 100;
   }
   if (category === "tdt") {
-    if (nameFolded === "la 1") return 10;
-    if (nameFolded === "teledeporte" || nameFolded === "tdp") return 15;
-    if (nameFolded === "la 2") return 20;
-    if (nameFolded === "telecinco") return 30;
-    if (nameFolded === "mega") return 40;
-    if (nameFolded === "real madrid tv") return 50;
+    if (nameFolded === "la 1" || nameFolded === "la1") return 10;
+    if (nameFolded === "teledeporte") return 15;
+    if (nameFolded === "telecinco") return 20;
+    if (nameFolded === "mega") return 30;
+    if (nameFolded === "real madrid tv") return 40;
+    if (nameFolded === "esport3" || nameFolded === "esport 3") return 50;
+    if (nameFolded === "la otra") return 60;
     return 100;
   }
   return 100;

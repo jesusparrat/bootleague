@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { Window as HappyWindow } from "happy-dom";
 import { createAdminDock } from "../src/admin-dock.ts";
@@ -90,6 +91,25 @@ describe("layout-state y admin-dock", () => {
     assert.equal(adminPanel.hidden, true);
     assert.equal(deskTabsBarVisible({ agendaVisible: false, role: "lector" }), false);
     assert.equal(deskTabsBarVisible({ agendaVisible: false, role: "admin" }), true);
+
+    win.close();
+  });
+
+  it("index.html mantiene #continue-watching fuera de #stage y #sources-wrap para seguir accesible en idle", () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const win = new HappyWindow({ url: "https://bootleague.test/" });
+    const doc = win.document;
+    doc.documentElement.innerHTML = html;
+
+    const stage = doc.querySelector("#stage");
+    const sourcesWrap = doc.querySelector("#sources-wrap");
+    const desk = doc.querySelector(".desk");
+    const continueBtn = doc.querySelector("#continue-watching");
+
+    assert.ok(stage && sourcesWrap && desk && continueBtn);
+    assert.equal(stage.contains(continueBtn), false);
+    assert.equal(sourcesWrap.contains(continueBtn), false);
+    assert.equal(desk.contains(continueBtn), true);
 
     win.close();
   });
