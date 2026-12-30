@@ -574,11 +574,32 @@ class Wave9UiBehaviorTest {
                 gatewayUrl = "http://192.168.1.10:8080",
             ),
         )
+        assertTrue(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = false,
+                requiresServerChange = true,
+                gatewayUrl = "",
+            ),
+        )
         assertFalse(
             WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
                 editingWelcomeServer = true,
                 requiresServerChange = true,
                 gatewayUrl = "http://192.168.1.10:8080",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = false,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = true,
+                requiresServerChange = true,
+                gatewayUrl = "",
             ),
         )
 
@@ -599,9 +620,37 @@ class Wave9UiBehaviorTest {
         )
         assertFalse(
             WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = true,
+                requiresServerChange = false,
+                gatewayUrl = "",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = true,
+                requiresServerChange = false,
+                gatewayUrl = "",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
                 editingWelcomeServer = false,
                 requiresServerChange = false,
                 gatewayUrl = "https://tv.example.com",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = false,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = false,
+                requiresServerChange = false,
+                gatewayUrl = "",
             ),
         )
 
