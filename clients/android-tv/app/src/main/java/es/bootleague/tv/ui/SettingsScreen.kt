@@ -138,13 +138,24 @@ fun SettingsScreen(
     // Back cierra primero confirmación, luego panel de conexión desplegado, y por último vuelve a Home.
     // Si un SettingsField está en modo edición, su BackHandler interno se ejecuta antes.
     val handleBack = panelState.confirmingUnlink ||
-        (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank() && !ui.requiresServerChange) ||
+        (!isConfigured && WelcomeFocusPolicy.shouldHandleWelcomeBack(
+            editingWelcomeServer = editingWelcomeServer,
+            requiresServerChange = ui.requiresServerChange,
+            gatewayUrl = ui.gatewayUrl,
+        )) ||
         (isConfigured && panelState.connectionPanel != ConnectionEditPanel.Collapsed) ||
         (isConfigured && onBack != null)
 
     BackHandler(enabled = handleBack) {
-        if (!isConfigured && editingWelcomeServer && ui.gatewayUrl.isNotBlank() && !ui.requiresServerChange) {
-            editingWelcomeServer = false
+        if (!isConfigured) {
+            if (WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                    editingWelcomeServer = editingWelcomeServer,
+                    requiresServerChange = ui.requiresServerChange,
+                    gatewayUrl = ui.gatewayUrl,
+                )
+            ) {
+                editingWelcomeServer = false
+            }
             return@BackHandler
         }
         val (next, outcome) = SettingsPanelStateMachine.onBackPressed(panelState)

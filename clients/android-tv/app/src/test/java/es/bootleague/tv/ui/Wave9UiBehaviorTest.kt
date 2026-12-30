@@ -559,6 +559,52 @@ class Wave9UiBehaviorTest {
             ),
         )
 
+        // Con requiresServerChange = true, Back se consume sin cerrar Ajustes ni ocultar el editor
+        assertTrue(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = false,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+            ),
+        )
+        assertTrue(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = true,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = true,
+                requiresServerChange = true,
+                gatewayUrl = "http://192.168.1.10:8080",
+            ),
+        )
+
+        // Sin requiresServerChange, Back cierra el editor solo si estaba abierto con URL no vacia
+        assertTrue(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = true,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+            ),
+        )
+        assertTrue(
+            WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack(
+                editingWelcomeServer = true,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+            ),
+        )
+        assertFalse(
+            WelcomeFocusPolicy.shouldHandleWelcomeBack(
+                editingWelcomeServer = false,
+                requiresServerChange = false,
+                gatewayUrl = "https://tv.example.com",
+            ),
+        )
+
         // Verificar wiring en SettingsScreen.kt, HomeScreen.kt, AndroidManifest.xml y network_security_config.xml
         val settingsFile = listOf(
             File("src/main/java/es/bootleague/tv/ui/SettingsScreen.kt"),
@@ -569,6 +615,14 @@ class Wave9UiBehaviorTest {
         assertTrue(
             "SettingsScreen debe resolver el foco inicial con WelcomeFocusPolicy",
             settingsSource.contains("WelcomeFocusPolicy.resolveInitialFocusTarget"),
+        )
+        assertTrue(
+            "SettingsScreen debe consumir Back bajo requiresServerChange usando WelcomeFocusPolicy",
+            settingsSource.contains("WelcomeFocusPolicy.shouldHandleWelcomeBack"),
+        )
+        assertTrue(
+            "SettingsScreen debe decidir cierre del editor con WelcomeFocusPolicy",
+            settingsSource.contains("WelcomeFocusPolicy.shouldCloseWelcomeEditorOnBack"),
         )
         assertTrue(
             "SettingsField debe asignar initialFocus cuando el objetivo es ServerUrlField",
