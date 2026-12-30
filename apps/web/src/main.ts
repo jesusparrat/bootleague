@@ -416,7 +416,22 @@ function syncAgendaTab() {
     role: state.sessionRole,
   });
   applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, showAgenda);
+  syncMastHeight();
 }
+
+const mastElement = document.querySelector<HTMLElement>(".mast");
+function syncMastHeight() {
+  if (!mastElement) return;
+  const h = Math.ceil(mastElement.getBoundingClientRect().height);
+  if (h > 0) {
+    document.documentElement.style.setProperty("--mast-height", `${h}px`);
+  }
+}
+if (mastElement && typeof ResizeObserver === "function") {
+  new ResizeObserver(syncMastHeight).observe(mastElement);
+}
+window.addEventListener("resize", syncMastHeight);
+syncMastHeight();
 
 const engineBadge = createEngineBadgeController();
 
@@ -443,6 +458,23 @@ dom.tabAdmin.addEventListener("click", () => {
   }
 });
 dom.adminBack?.addEventListener("click", returnToContentTab);
+
+for (const jumpBtn of document.querySelectorAll<HTMLButtonElement>("[data-admin-jump]")) {
+  jumpBtn.addEventListener("click", () => {
+    const targetKey = jumpBtn.dataset.adminJump;
+    if (targetKey === "accounts") {
+      dom.accountsPanelSlot.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (targetKey === "devices") {
+      dom.devicesPanelSlot.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (targetKey === "channels") {
+      dom.addDrawer.open = true;
+      dom.addDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (targetKey === "diagnostics") {
+      dom.diagnosticsDrawer.open = true;
+      dom.diagnosticsDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+}
 dom.agendaAddFirst.addEventListener("click", () => {
   agendaForced = true;
   setDeskTab("agenda");

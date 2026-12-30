@@ -35,7 +35,9 @@ describe("invariantes UX 8B-2", () => {
     assert.match(stylesCss, /\.frame\[data-controls-visible="false"\]\s+\.fullscreen-exit:focus-visible/);
     assert.match(stylesCss, /:-webkit-full-screen/);
     assert.match(stylesCss, /@media \(max-width: 960px\)\s*\{[\s\S]*?font-size:\s*16px;/);
-    assert.match(stylesCss, /top:\s*calc\(61px \+ env\(safe-area-inset-top, 0px\)\);/);
+    assert.match(stylesCss, /top:\s*var\(--mast-height,\s*calc\(114px \+ env\(safe-area-inset-top, 0px\)\)\);/);
+    assert.match(mainTs, /setProperty\("--mast-height"/);
+    assert.match(stylesCss, /\.admin-panel-slot \.admin-tools\s*\{[\s\S]*?grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/);
     assert.match(stylesCss, /overflow-y:\s*visible;/);
     assert.match(stylesCss, /overscroll-behavior:\s*contain;/);
     assert.match(indexHtml, /name="apple-mobile-web-app-status-bar-style"/);

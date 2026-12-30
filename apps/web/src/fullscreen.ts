@@ -210,6 +210,7 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
   let pausedInFullscreen = false;
   let pausedInFullscreenAt: number | null = null;
   let postExitTimer: ReturnType<typeof setTimeout> | null = null;
+  let postExitFollowupTimer: ReturnType<typeof setTimeout> | null = null;
   let operationId = 0;
   let destroyed = false;
 
@@ -220,6 +221,35 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
       clearTimeout(postExitTimer);
       postExitTimer = null;
     }
+    if (postExitFollowupTimer !== null) {
+      clearTimeout(postExitFollowupTimer);
+      postExitFollowupTimer = null;
+    }
+  }
+
+  function schedulePostExitResumeGuard(blockedMessage: string): void {
+    if (postExitResumeDelayMs <= 0) return;
+    const exitOp = operationId;
+    const checkAndResume = () => {
+      if (destroyed || exitOp !== operationId || isActive() || explicitManualPause || video.ended) {
+        return;
+      }
+      if (video.paused) {
+        attemptInlineResume(blockedMessage);
+      } else {
+        opts.onPlaybackSync?.();
+      }
+    };
+    postExitTimer = setTimeout(() => {
+      postExitTimer = null;
+      checkAndResume();
+    }, postExitResumeDelayMs);
+    // En iOS Safari, AVFullScreenViewController puede disparar un segundo pause ~250-400 ms
+    // despues de webkitendfullscreen al desmontar la capa nativa de pantalla completa.
+    postExitFollowupTimer = setTimeout(() => {
+      postExitFollowupTimer = null;
+      checkAndResume();
+    }, Math.round(postExitResumeDelayMs * 2.5));
   }
 
   function isSupported(): boolean {
@@ -302,19 +332,9 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
       opts.onExit?.("container");
       if (shouldResume && video.paused) {
         attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
-      } else if (shouldResume && !video.paused && postExitResumeDelayMs > 0) {
-        const exitOp = operationId;
-        postExitTimer = setTimeout(() => {
-          postExitTimer = null;
-          if (destroyed || exitOp !== operationId || isActive() || explicitManualPause || video.ended) {
-            return;
-          }
-          if (video.paused) {
-            attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
-          } else {
-            opts.onPlaybackSync?.();
-          }
-        }, postExitResumeDelayMs);
+        schedulePostExitResumeGuard("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+      } else if (shouldResume && !video.paused) {
+        schedulePostExitResumeGuard("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
       }
       return;
     }
@@ -405,25 +425,15 @@ export function createFullscreenAdapter(opts: FullscreenAdapterOptions): Fullscr
 
     if (shouldResume && video.paused) {
       attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
+      schedulePostExitResumeGuard("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
       return;
     }
 
     opts.onPlaybackSync?.();
 
-    // En iOS Safari a veces el elemento inline se pausa un frame después de webkitendfullscreen.
-    if (shouldResume && !video.paused && postExitResumeDelayMs > 0) {
-      const exitOp = operationId;
-      postExitTimer = setTimeout(() => {
-        postExitTimer = null;
-        if (destroyed || exitOp !== operationId || isActive() || explicitManualPause || video.ended) {
-          return;
-        }
-        if (video.paused) {
-          attemptInlineResume("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
-        } else {
-          opts.onPlaybackSync?.();
-        }
-      }, postExitResumeDelayMs);
+    // En iOS Safari a veces el elemento inline se pausa uno o varios frames después de webkitendfullscreen.
+    if (shouldResume && !video.paused) {
+      schedulePostExitResumeGuard("La reproducción se ha pausado al salir de pantalla completa. Pulsa para reanudar.");
     }
   }
 

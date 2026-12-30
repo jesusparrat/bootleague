@@ -240,6 +240,37 @@ describe("adaptador de fullscreen PC + iOS", () => {
       adapter.destroy();
     }
 
+    // Caso A2: doble pause de iOS AVFullScreenViewController (pausa en webkitendfullscreen + segundo pause diferido tras el primer play()).
+    {
+      let clockMs = 10_000;
+      const doc = makeFakeDoc();
+      const video = makeFakeVideo({ paused: false });
+      const adapter = createFullscreenAdapter({
+        container: {},
+        video,
+        doc,
+        now: () => clockMs,
+        postExitResumeDelayMs: 25,
+      });
+
+      await adapter.enter();
+      video.webkitDisplayingFullscreen = true;
+      video.webkitPresentationMode = "fullscreen";
+      video.paused = true;
+      video.emit("pause");
+      clockMs += 80;
+      video.webkitDisplayingFullscreen = false;
+      video.webkitPresentationMode = "inline";
+      video.emit("webkitendfullscreen");
+
+      assert.equal(video.playCalls, 1);
+      // Simular segundo pause tardío de iOS Safari al desmontar AVFullScreenViewController
+      video.paused = true;
+      await new Promise((r) => setTimeout(r, 90));
+      assert.ok(video.playCalls >= 2, "debe vigilar y reanudar ante el segundo pause diferido de iOS");
+      adapter.destroy();
+    }
+
     // Caso B1: exactamente 1000 ms (límite inferior de pausa deliberada) -> NO fuerza play().
     {
       let clockMs = 10_000;

@@ -320,7 +320,12 @@
 
           <section id="panel-admin" aria-label="Administración" hidden>
             <div class="admin-panel-head">
-              <p class="admin-panel-note">Consola privada de cuentas, invitaciones y dispositivos.</p>
+              <nav class="admin-quick-nav" aria-label="Accesos rápidos de administración">
+                <button type="button" class="admin-quick-btn" data-admin-jump="accounts">Cuentas</button>
+                <button type="button" class="admin-quick-btn" data-admin-jump="devices">Dispositivos</button>
+                <button type="button" class="admin-quick-btn" data-admin-jump="channels">Canales y M3U</button>
+                <button type="button" class="admin-quick-btn" data-admin-jump="diagnostics">Diagnóstico</button>
+              </nav>
               <button type="button" id="admin-back" class="btn-outline btn-compact">Volver a la guía</button>
             </div>
             <div id="admin-panel-slot" class="admin-panel-slot">
