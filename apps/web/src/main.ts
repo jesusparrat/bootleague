@@ -331,10 +331,9 @@ function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
 
   dom.tabChannels.setAttribute("aria-selected", isChannels ? "true" : "false");
   dom.tabAgenda.setAttribute("aria-selected", isAgenda ? "true" : "false");
-  dom.tabAdmin.setAttribute("aria-selected", isAdmin ? "true" : "false");
-  dom.tabChannels.tabIndex = isChannels ? 0 : -1;
+  dom.tabAdmin.setAttribute("aria-pressed", isAdmin ? "true" : "false");
+  dom.tabChannels.tabIndex = isAgenda ? -1 : 0;
   dom.tabAgenda.tabIndex = isAgenda ? 0 : -1;
-  dom.tabAdmin.tabIndex = isAdmin ? 0 : -1;
 
   dom.panelChannels.hidden = !isChannels;
   dom.panelAgenda.hidden = !isAgenda;
@@ -403,15 +402,16 @@ let agendaForced = false;
 function syncAgendaTab() {
   const hasEvents = state.catalog.events.length > 0;
   if (hasEvents) agendaForced = false;
-  const showAgenda = agendaDeskTabVisible({
+  const appVisible = catalogLoadedOnce && !dom.app.hidden;
+  const showAgenda = appVisible && agendaDeskTabVisible({
     hasEvents,
     agendaForced,
     activeDeskTab: state.activeDeskTab,
   });
-  const isAdmin = canManageCatalog(state.sessionRole);
+  const isAdmin = appVisible && canManageCatalog(state.sessionRole);
   dom.tabAgenda.hidden = !showAgenda;
   dom.tabAdmin.hidden = !isAdmin;
-  dom.deskTabs.hidden = !deskTabsBarVisible({
+  dom.deskTabs.hidden = !appVisible || !deskTabsBarVisible({
     agendaVisible: showAgenda,
     role: state.sessionRole,
   });
@@ -426,9 +426,23 @@ startClock();
 
 dom.themeButton.addEventListener("click", toggleStoredTheme);
 
+function returnToContentTab() {
+  const target: DeskTab = state.lastContentDeskTab === "agenda" && state.catalog.events.length > 0
+    ? "agenda"
+    : "channels";
+  setDeskTab(target);
+}
+
 dom.tabChannels.addEventListener("click", () => setDeskTab("channels"));
 dom.tabAgenda.addEventListener("click", () => setDeskTab("agenda"));
-dom.tabAdmin.addEventListener("click", () => setDeskTab("admin"));
+dom.tabAdmin.addEventListener("click", () => {
+  if (state.activeDeskTab === "admin") {
+    returnToContentTab();
+  } else {
+    setDeskTab("admin");
+  }
+});
+dom.adminBack?.addEventListener("click", returnToContentTab);
 dom.agendaAddFirst.addEventListener("click", () => {
   agendaForced = true;
   setDeskTab("agenda");
@@ -827,6 +841,43 @@ dom.gate.addEventListener("submit", (event) => {
   });
 });
 
+function setSearchOpen(open: boolean, opts: { focus?: boolean; clearQuery?: boolean } = {}) {
+  if (dom.searchBox) dom.searchBox.hidden = !open;
+  if (dom.searchToggle) dom.searchToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!open && opts.clearQuery) {
+    dom.search.value = "";
+    if (state.query !== "") {
+      state.query = "";
+      ui.renderList();
+    }
+  }
+  if (open && opts.focus) {
+    dom.search.focus({ preventScroll: true });
+  } else if (!open && opts.focus) {
+    dom.searchToggle?.focus({ preventScroll: true });
+  }
+}
+
+dom.searchToggle?.addEventListener("click", () => {
+  const currentlyOpen = dom.searchBox ? !dom.searchBox.hidden : false;
+  if (currentlyOpen) {
+    setSearchOpen(false, { focus: true, clearQuery: true });
+  } else {
+    setSearchOpen(true, { focus: true });
+  }
+});
+
+dom.searchClear?.addEventListener("click", () => {
+  setSearchOpen(false, { focus: true, clearQuery: true });
+});
+
+dom.search.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    setSearchOpen(false, { focus: true, clearQuery: true });
+  }
+});
+
 dom.search.addEventListener("input", () => {
   state.query = dom.search.value;
   ui.renderList();
@@ -893,12 +944,7 @@ dom.adminMiniStop.addEventListener("click", () => {
   void stopPlaybackOnState(state, ui);
 });
 
-dom.adminMiniReturn.addEventListener("click", () => {
-  const target: DeskTab = state.lastContentDeskTab === "agenda" && state.catalog.events.length > 0
-    ? "agenda"
-    : "channels";
-  setDeskTab(target);
-});
+dom.adminMiniReturn.addEventListener("click", returnToContentTab);
 
 const anyDialogOpen = () => dom.settingsDialog.open || dom.channelDialog.open || dom.linkTvDialog.open;
 
@@ -1161,6 +1207,8 @@ async function enter(
   dom.boot.hidden = false;
   dom.gatePanel.hidden = true;
   dom.app.hidden = true;
+  dom.deskTabs.hidden = true;
+  dom.tabAdmin.hidden = true;
   dom.settingsOpen.hidden = true;
   dom.linkTvSection.hidden = true;
   dom.linkTvOpen.hidden = true;
@@ -1302,6 +1350,8 @@ function showGate() {
   dom.boot.hidden = true;
   dom.gatePanel.hidden = false;
   dom.app.hidden = true;
+  dom.deskTabs.hidden = true;
+  dom.tabAdmin.hidden = true;
   dom.settingsOpen.hidden = true;
   dom.linkTvSection.hidden = true;
   dom.linkTvOpen.hidden = true;

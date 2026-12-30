@@ -36,7 +36,11 @@ function focusGuideFallback(preferredChannelId: string | null): void {
       firstChannel.focus({ preventScroll: true });
       return;
     }
-    dom.search.focus({ preventScroll: true });
+    if (dom.searchBox?.hidden && dom.searchToggle) {
+      dom.searchToggle.focus({ preventScroll: true });
+    } else {
+      dom.search.focus({ preventScroll: true });
+    }
     return;
   }
   if (!dom.settingsOpen.hidden) {
@@ -68,6 +72,11 @@ function setStageStatusText(text: string): void {
 }
 
 function updateContinueWatching(state: AppState): void {
+  if (state.activeDeskTab === "admin") {
+    dom.continueWatching.hidden = true;
+    dom.continueWatching.textContent = "";
+    return;
+  }
   const target = resolveContinueTarget(state.catalog, readLastChannel());
   if (!target) {
     dom.continueWatching.hidden = true;

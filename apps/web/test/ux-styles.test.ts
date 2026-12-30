@@ -95,6 +95,10 @@ describe("invariantes UX 8B-2", () => {
       "pc-volume-group",
       "pc-volume-hud",
       "channel-subgroups",
+      "search-toggle",
+      "search-box",
+      "search-clear",
+      "admin-back",
       "tab-admin",
       "panel-admin",
       "admin-panel-slot",
@@ -130,7 +134,9 @@ describe("invariantes UX 8B-2", () => {
     assert.ok(sessionPos < settingsAdminSlotPos);
   });
 
-  it("copy público agnóstico y vigencia de sesión compatible con TTL", () => {
+  it("copy público agnóstico, sin jerga 'diales' en UI y vigencia de sesión compatible con TTL", () => {
+    const renderChannelsTs = readFileSync(resolve(webRoot, "src/render-channels.ts"), "utf8");
+    assert.doesNotMatch(renderChannelsTs, /Mostrar más diales|Ocultar más diales/i);
     assert.doesNotMatch(indexHtml, /hasta que cierres sesión/i);
     assert.doesNotMatch(mainTs, /hasta que cierres sesión/i);
     assert.match(indexHtml, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);

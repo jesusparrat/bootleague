@@ -22,8 +22,40 @@
           <span class="mark-cells" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
           <span class="mark-name">BootLeague</span>
         </p>
+        <div id="desk-tabs" class="desk-tabs" role="tablist" aria-label="Vistas de la guía" hidden>
+          <button
+            type="button"
+            id="tab-channels"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-channels"
+            tabindex="0"
+          >Canales</button>
+          <button
+            type="button"
+            id="tab-agenda"
+            hidden
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-agenda"
+            tabindex="-1"
+          >Agenda</button>
+        </div>
       </div>
       <div class="mast-actions">
+        <button
+          type="button"
+          id="tab-admin"
+          class="btn-outline mast-admin-btn"
+          aria-pressed="false"
+          aria-controls="panel-admin"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z" />
+          </svg>
+          <span>Admin</span>
+        </button>
         <button type="button" id="settings-open" class="btn-outline" hidden>Ajustes</button>
       </div>
     </header>
@@ -180,40 +212,35 @@
           </div>
           <button type="button" id="continue-watching" class="btn-solid btn-continue btn-continue-bar" hidden>Continuar viendo</button>
 
-          <div id="desk-tabs" class="desk-tabs" role="tablist" aria-label="Vistas de la guía" hidden>
-            <button
-              type="button"
-              id="tab-channels"
-              role="tab"
-              aria-selected="true"
-              aria-controls="panel-channels"
-              tabindex="0"
-            >Canales</button>
-            <button
-              type="button"
-              id="tab-agenda"
-              hidden
-              role="tab"
-              aria-selected="false"
-              aria-controls="panel-agenda"
-              tabindex="-1"
-            >Agenda</button>
-            <button
-              type="button"
-              id="tab-admin"
-              hidden
-              role="tab"
-              aria-selected="false"
-              aria-controls="panel-admin"
-              tabindex="-1"
-            >Admin</button>
-          </div>
-
           <div id="panel-channels" role="tabpanel" aria-labelledby="tab-channels">
-            <label class="search">Buscar
+            <div class="channels-toolbar">
+              <div id="groups" class="groups" aria-label="Categorías de canales"></div>
+              <button
+                type="button"
+                id="search-toggle"
+                class="btn-outline search-toggle"
+                aria-expanded="false"
+                aria-controls="search-box"
+                aria-label="Buscar canal"
+                title="Buscar canal"
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+              </button>
+            </div>
+            <div id="search-box" class="search-box" hidden>
+              <label class="sr-only" for="search">Buscar canal</label>
               <input id="search" type="search" placeholder="Buscar canal..." autocomplete="off" />
-            </label>
-            <div id="groups" class="groups" aria-label="Categorías de canales"></div>
+              <button
+                type="button"
+                id="search-clear"
+                class="btn-outline search-clear"
+                aria-label="Cerrar búsqueda"
+                title="Cerrar búsqueda"
+              >×</button>
+            </div>
             <div id="channel-subgroups" class="channel-subgroups" role="group" aria-label="Subcategorías de canales" hidden></div>
             <p id="empty" class="empty" hidden>Todavía no hay canales disponibles.</p>
             <p id="catalog-error" class="form-note" role="alert" hidden></p>
@@ -291,7 +318,11 @@
             </details>
           </div>
 
-          <div id="panel-admin" role="tabpanel" aria-labelledby="tab-admin" hidden>
+          <section id="panel-admin" aria-label="Administración" hidden>
+            <div class="admin-panel-head">
+              <p class="admin-panel-note">Consola privada de cuentas, invitaciones y dispositivos.</p>
+              <button type="button" id="admin-back" class="btn-outline btn-compact">Volver a la guía</button>
+            </div>
             <div id="admin-panel-slot" class="admin-panel-slot">
               <div id="admin-tools" class="admin-tools" hidden>
                 <div id="accounts-panel-slot" class="accounts-panel-slot" hidden></div>

@@ -33,6 +33,23 @@ import { dom } from "./dom.ts";
 import { canManageCatalog } from "./session-role.ts";
 
 export const AGENDA_CLOCK_REFRESH_MS = 60_000;
+const DELETE_CONFIRM_TIMEOUT_MS = 4_000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createPlayIconSvg(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "agenda-play-icon");
+  svg.setAttribute("viewBox", "0 0 12 12");
+  svg.setAttribute("width", "9");
+  svg.setAttribute("height", "9");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M2.5 1.8v8.4L10 6z");
+  path.setAttribute("fill", "currentColor");
+  svg.append(path);
+  return svg;
+}
 
 export type AgendaActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
@@ -59,6 +76,14 @@ export function initAgenda(
   const tickIntervalMs = options.tickIntervalMs ?? AGENDA_CLOCK_REFRESH_MS;
   let clockTimer: ReturnType<typeof setInterval> | null = null;
   let lastVisibleSignature: string | null = null;
+  const deleteConfirmTimers = new Set<ReturnType<typeof setTimeout>>();
+
+  function clearDeleteConfirmTimers(): void {
+    for (const timer of deleteConfirmTimers) {
+      clearTimeout(timer);
+    }
+    deleteConfirmTimers.clear();
+  }
 
   function currentFilters() {
     return {
@@ -217,20 +242,6 @@ export function initAgenda(
     dom.agendaCompetitionChips.hidden = !showCompBar;
     dom.agendaCompetitionChips.replaceChildren();
     if (showCompBar) {
-      const allBtn = document.createElement("button");
-      allBtn.type = "button";
-      allBtn.className = "agenda-chip agenda-comp-chip";
-      allBtn.dataset.competition = "";
-      allBtn.setAttribute("aria-pressed", state.agendaCompetition === "" ? "true" : "false");
-      allBtn.textContent = "Todas";
-      allBtn.addEventListener("click", () => {
-        if (!state.agendaCompetition) return;
-        state.agendaCompetition = "";
-        actions.onFilterChange?.("push");
-        render();
-      });
-      dom.agendaCompetitionChips.append(allBtn);
-
       for (const comp of competitions) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -332,7 +343,10 @@ export function initAgenda(
         playBtn.type = "button";
         playBtn.className = isLive ? "btn-solid agenda-play is-live-cta" : "btn-outline agenda-play";
         playBtn.dataset.agendaFocusKey = `play:${event.id}:${primaryMatch.channel.id}`;
-        playBtn.textContent = `▶ ${primaryMatch.channel.name}`;
+        const label = document.createElement("span");
+        label.className = "agenda-play-label";
+        label.textContent = primaryMatch.channel.name;
+        playBtn.append(createPlayIconSvg(), label);
         playBtn.setAttribute("aria-label", `Ver en ${primaryMatch.channel.name}`);
         playBtn.addEventListener("click", () => {
           actions.onPlayChannel(primaryMatch.channel.id, primaryMatch.primary.id);
@@ -358,7 +372,10 @@ export function initAgenda(
           extraBtn.type = "button";
           extraBtn.className = "btn-outline agenda-play-alt";
           extraBtn.dataset.agendaFocusKey = `more:${event.id}:${item.channel.id}`;
-          extraBtn.textContent = `▶ ${item.channel.name}`;
+          const extraLabel = document.createElement("span");
+          extraLabel.className = "agenda-play-label";
+          extraLabel.textContent = item.channel.name;
+          extraBtn.append(createPlayIconSvg(), extraLabel);
           extraBtn.setAttribute("aria-label", `Ver en ${item.channel.name}`);
           extraBtn.addEventListener("click", () => {
             actions.onPlayChannel(item.channel.id, item.primary.id);
@@ -380,11 +397,32 @@ export function initAgenda(
       deleteBtn.type = "button";
       deleteBtn.className = "agenda-delete";
       deleteBtn.dataset.agendaFocusKey = `delete:${event.id}`;
+      deleteBtn.dataset.confirm = "false";
       deleteBtn.textContent = "×";
       deleteBtn.title = `Borrar ${event.title}`;
       deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
+      let resetTimer: ReturnType<typeof setTimeout> | null = null;
+      const resetConfirm = () => {
+        if (resetTimer !== null) {
+          clearTimeout(resetTimer);
+          deleteConfirmTimers.delete(resetTimer);
+          resetTimer = null;
+        }
+        deleteBtn.dataset.confirm = "false";
+        deleteBtn.textContent = "×";
+        deleteBtn.setAttribute("aria-label", `Borrar ${event.title}`);
+      };
       deleteBtn.addEventListener("click", () => {
         if (!state.api) return;
+        if (deleteBtn.dataset.confirm !== "true") {
+          deleteBtn.dataset.confirm = "true";
+          deleteBtn.textContent = "¿Borrar?";
+          deleteBtn.setAttribute("aria-label", `Confirmar borrado de ${event.title}`);
+          resetTimer = setTimeout(resetConfirm, DELETE_CONFIRM_TIMEOUT_MS);
+          deleteConfirmTimers.add(resetTimer);
+          return;
+        }
+        resetConfirm();
         void state.api.removeEvent(event.id).then((result) => {
           state.catalog = result.catalog;
           state.agendaEvents = result.catalog.events;
@@ -440,6 +478,7 @@ export function initAgenda(
     dom.agendaError.hidden = !state.agendaError;
     dom.agendaError.textContent = state.agendaError;
 
+    clearDeleteConfirmTimers();
     dom.agendaList.replaceChildren();
     const showSkeleton = state.agendaLoading && state.agendaEvents.length === 0;
     dom.agendaEmpty.hidden = state.agendaLoading || Boolean(state.agendaError) || visibleAfterChipSync.length > 0;
@@ -604,5 +643,13 @@ export function initAgenda(
     });
   });
 
-  return { refresh, render, setVisible, dispose: stopClockTicker };
+  return {
+    refresh,
+    render,
+    setVisible,
+    dispose() {
+      stopClockTicker();
+      clearDeleteConfirmTimers();
+    },
+  };
 }

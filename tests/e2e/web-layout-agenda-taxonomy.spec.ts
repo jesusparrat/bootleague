@@ -157,9 +157,11 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     expect(idleMetrics.deskWidth).toBeGreaterThan(1100);
     await assertNoHorizontalOverflow(page);
 
-    // 2) Pestaña Admin a ancho completo + reparenting único con modal Ajustes (sin IDs duplicados)
+    // 2) Botón Admin en cabecera a ancho completo + reparenting único con modal Ajustes (sin IDs duplicados)
+    await expect(page.locator(".mast-actions #tab-admin")).toBeVisible();
     await page.locator("#tab-admin").click();
     await expect(page.locator("#panel-admin")).toBeVisible();
+    await expect(page.locator("#continue-watching")).toBeHidden();
     await expect(page.locator("#admin-panel-slot #admin-tools")).toBeVisible();
     const adminWidth = await page.evaluate(() => document.querySelector<HTMLElement>("#panel-admin")!.getBoundingClientRect().width);
     expect(adminWidth).toBeGreaterThan(1100);
@@ -339,9 +341,9 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     // Sin favoritos, el chip Favoritos no aparece
     await expect(page.locator('#groups button[data-category="favorites"]')).toHaveCount(0);
 
-    // 4 diales secundarios plegados: Hypermotion 10, Hypermotion M2, Campeones 4, M+ Deportes 4
+    // 4 canales secundarios plegados: Hypermotion 10, Hypermotion M2, Campeones 4, M+ Deportes 4
     await expect(page.locator("#channels-more-btn")).toBeVisible();
-    await expect(page.locator("#channels-more-btn")).toHaveText("Mostrar más diales (4)");
+    await expect(page.locator("#channels-more-btn")).toHaveText("Mostrar 4 canales más");
     await expect(page.locator("#channels-more-btn")).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".channel-play", { hasText: "DAZN 1" })).toBeVisible();
     await expect(page.locator(".channel-play", { hasText: "DAZN 2" })).toBeVisible();
@@ -384,15 +386,24 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     await page.locator('#groups button[data-category="favorites"]').click();
     await expect(page.locator("#channels .channel-name")).toHaveText(["M+ Deportes 4"]);
 
-    // Quitar de favoritos y comprobar que la búsqueda revela un secundario plegado
+    // Quitar de favoritos y comprobar que la lupa despliega la búsqueda y revela un canal secundario plegado
     await page.getByRole("button", { name: "Quitar M+ Deportes 4 de favoritos" }).click();
     await expect(page.locator('#groups button[data-category="favorites"]')).toHaveCount(0);
+    await expect(page.locator("#search-box")).toBeHidden();
+    await page.locator("#search-toggle").click();
+    await expect(page.locator("#search-box")).toBeVisible();
     await page.locator("#search").fill("Hypermotion 10");
     await expect(page.locator("#channels .channel-name")).toHaveText(["LaLiga Hypermotion 10"]);
-    await page.locator("#search").fill("");
+    await page.locator("#search-clear").click();
+    await expect(page.locator("#search-box")).toBeHidden();
+
+    // Filtrar por categoría en Canales y cambiar a Agenda: la URL queda limpia sin category=
+    await page.locator('#groups button[data-category="football"]').click();
+    await expect(page).toHaveURL(/category=football/);
 
     // Agenda: solo Hoy | Mañana (sin Todos, sin Ver terminados, sin Limpiar, sin deportes vacíos)
     await page.locator("#tab-agenda").click();
+    await expect(page).not.toHaveURL(/category=/);
     await expect(page.locator("#agenda-day-chips button")).toHaveCount(2);
     await expect(page.locator('#agenda-day-chips button[data-day="today"]')).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("#agenda-show-finished")).toHaveCount(0);

@@ -90,7 +90,8 @@ describe("layout-state y admin-dock", () => {
     assert.equal(adminTab.hidden, true);
     assert.equal(adminPanel.hidden, true);
     assert.equal(deskTabsBarVisible({ agendaVisible: false, role: "lector" }), false);
-    assert.equal(deskTabsBarVisible({ agendaVisible: false, role: "admin" }), true);
+    assert.equal(deskTabsBarVisible({ agendaVisible: false, role: "admin" }), false);
+    assert.equal(deskTabsBarVisible({ agendaVisible: true, role: "lector" }), true);
 
     win.close();
   });
@@ -105,11 +106,21 @@ describe("layout-state y admin-dock", () => {
     const sourcesWrap = doc.querySelector("#sources-wrap");
     const desk = doc.querySelector(".desk");
     const continueBtn = doc.querySelector("#continue-watching");
+    const mast = doc.querySelector(".mast");
+    const mastActions = doc.querySelector(".mast-actions");
+    const deskTabs = doc.querySelector("#desk-tabs");
+    const tabAdmin = doc.querySelector("#tab-admin");
+    const searchToggle = doc.querySelector("#search-toggle");
+    const searchBox = doc.querySelector<HTMLElement>("#search-box");
 
-    assert.ok(stage && sourcesWrap && desk && continueBtn);
+    assert.ok(stage && sourcesWrap && desk && continueBtn && mast && mastActions && deskTabs && tabAdmin && searchToggle && searchBox);
     assert.equal(stage.contains(continueBtn), false);
     assert.equal(sourcesWrap.contains(continueBtn), false);
     assert.equal(desk.contains(continueBtn), true);
+    assert.equal(mast.contains(deskTabs), true);
+    assert.equal(mastActions.contains(tabAdmin), true);
+    assert.equal(deskTabs.contains(tabAdmin), false);
+    assert.equal(searchBox.hidden, true);
 
     win.close();
   });

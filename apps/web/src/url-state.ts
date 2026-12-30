@@ -188,22 +188,28 @@ export function buildRelativeUrlWithViewState(
     params.delete("tab");
   }
 
-  if (view.category !== "all") {
-    params.set("category", view.category);
-    params.delete("section");
-    params.delete("group");
+  if (view.tab === "channels") {
+    if (view.category !== "all") {
+      params.set("category", view.category);
+      params.delete("section");
+      params.delete("group");
+    } else {
+      params.delete("category");
+      if (view.section !== "all") {
+        params.set("section", view.section);
+      } else {
+        params.delete("section");
+      }
+      if (view.group && view.group !== "Todos") {
+        params.set("group", view.group);
+      } else {
+        params.delete("group");
+      }
+    }
   } else {
     params.delete("category");
-    if (view.section !== "all") {
-      params.set("section", view.section);
-    } else {
-      params.delete("section");
-    }
-    if (view.group && view.group !== "Todos") {
-      params.set("group", view.group);
-    } else {
-      params.delete("group");
-    }
+    params.delete("section");
+    params.delete("group");
   }
 
   if (view.tab === "agenda") {
