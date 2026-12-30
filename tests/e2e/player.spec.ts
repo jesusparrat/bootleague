@@ -46,8 +46,7 @@ async function addChannelViaSettings(page: Page, name: string, ace: string, qual
 test("la PWA reproduce el stream, permite elegir fuente y parar", async ({ page }) => {
   await login(page);
 
-  await expect(page.locator("#stage-overlay")).toBeVisible();
-  await expect(page.locator("#overlay-settings")).toBeVisible();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "idle");
 
   await addChannelViaSettings(page, CHANNEL, ACE_PRIMARY, "FHD");
   await addChannelViaSettings(page, CHANNEL, ACE_BACKUP, "HD");
@@ -56,6 +55,7 @@ test("la PWA reproduce el stream, permite elegir fuente y parar", async ({ page 
   await expect(play).toBeVisible();
   await expect(play).toContainText("2 fuentes");
   await play.click();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "active");
 
   await expect(page.locator("#sources-wrap")).toBeVisible();
   await expect(page.locator(".source-chip")).toHaveCount(2);
@@ -125,8 +125,13 @@ test("la PWA reproduce el stream, permite elegir fuente y parar", async ({ page 
   );
 
   await page.locator("#stop").click();
-  await expect(page.locator("#stage-overlay")).toBeVisible();
+  await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "idle");
   await expect(page.locator("#stop")).toBeDisabled();
+  const focusInsideStage = await page.evaluate(() => {
+    const stage = document.querySelector("#stage");
+    return Boolean(stage && document.activeElement && stage.contains(document.activeElement));
+  });
+  expect(focusInsideStage).toBe(false);
 });
 
 const ALL_PALETTES = [

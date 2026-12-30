@@ -3,11 +3,9 @@ import {
   AGENDA_TIME_SLOTS,
   agendaEventTemporalStatus,
   currentMadridServiceDay,
-  filterVisibleAgendaEvents,
-  formatMadrid,
   groupEventsByMadridServiceDay,
+  madridServiceDayInfo,
   matchChannelsForEvent,
-  SPORTS,
   type AgendaEvent,
   type Sport,
 } from "@bootleague/domain";
@@ -15,8 +13,20 @@ import {
   madridDateTimeToUtcIso,
   parseAgendaImportPayload,
   parseCsvList,
-  sportLabel,
 } from "./agenda-helpers.ts";
+import {
+  AGENDA_DAY_OPTIONS,
+  AGENDA_SPORT_GROUP_LABELS,
+  AGENDA_SPORT_GROUP_OPTIONS,
+  classifyAgendaSportGroup,
+  extractCompetitionOptions,
+  filterAgendaEventsForDayAndDates,
+  filterAgendaEventsForView,
+  formatHumanAgendaTime,
+  shiftIsoCalendarDay,
+  type AgendaDayFilter,
+  type AgendaSportGroup,
+} from "./agenda-view.ts";
 import type { AppState } from "./app-state.ts";
 import { agendaPlaySource, channelSources } from "./catalog-view.ts";
 import { dom } from "./dom.ts";
@@ -27,7 +37,7 @@ export const AGENDA_CLOCK_REFRESH_MS = 60_000;
 export type AgendaActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
   onCatalogUpdated(): void;
-  onFilterChange?(): void;
+  onFilterChange?(mode?: "push" | "replace"): void;
 };
 
 export type AgendaOptions = {
@@ -50,15 +60,34 @@ export function initAgenda(
   let clockTimer: ReturnType<typeof setInterval> | null = null;
   let lastVisibleSignature: string | null = null;
 
+  function currentFilters() {
+    return {
+      day: state.agendaDay,
+      sportGroup: state.agendaSportGroup,
+      competition: state.agendaCompetition,
+      from: state.agendaFrom,
+      to: state.agendaTo,
+      showFinished: state.agendaShowFinished,
+    };
+  }
+
   function computeVisibleSignature(
     visibleEvents: readonly AgendaEvent[],
     nowMs: number,
-    showFinished: boolean,
   ): string {
     const items = visibleEvents
       .map((event) => `${event.id}:${agendaEventTemporalStatus(event, nowMs)}`)
       .join(",");
-    return `${currentMadridServiceDay(nowMs)}|${showFinished ? "1" : "0"}|${items}`;
+    return [
+      currentMadridServiceDay(nowMs),
+      state.agendaDay,
+      state.agendaSportGroup,
+      state.agendaCompetition,
+      state.agendaFrom,
+      state.agendaTo,
+      state.agendaShowFinished ? "1" : "0",
+      items,
+    ].join("|");
   }
 
   function stopClockTicker(): void {
@@ -74,8 +103,8 @@ export function initAgenda(
       return;
     }
     const nowMs = getNow();
-    const visibleEvents = filterVisibleAgendaEvents(state.agendaEvents, nowMs, state.agendaShowFinished);
-    const nextSignature = computeVisibleSignature(visibleEvents, nowMs, state.agendaShowFinished);
+    const visibleEvents = filterAgendaEventsForView(state.agendaEvents, currentFilters(), nowMs);
+    const nextSignature = computeVisibleSignature(visibleEvents, nowMs);
     if (lastVisibleSignature !== null && nextSignature === lastVisibleSignature) {
       return;
     }
@@ -99,17 +128,131 @@ export function initAgenda(
     state.agendaError = "";
     render();
     try {
-      const response = await state.api.listEvents({
-        sport: state.agendaSport || undefined,
-        from: state.agendaFrom || undefined,
-        to: state.agendaTo || undefined,
-      });
+      // Pedimos la agenda completa sin filtrar por sport/from/to en servidor:
+      // la agrupación visual (Baloncesto/Motor) y el día de servicio Madrid (08:00-07:59)
+      // se resuelven de forma instantánea y consistente en cliente sin tocar el gateway.
+      const response = await state.api.listEvents({});
       state.agendaEvents = response.events;
     } catch (error) {
       state.agendaError = error instanceof Error ? error.message : "No se ha podido cargar la agenda.";
     } finally {
       state.agendaLoading = false;
       render();
+    }
+  }
+
+  function renderFilterChips(dayScopedEvents: readonly AgendaEvent[]): void {
+    const activeEl = document.activeElement;
+    const focusedDay = activeEl instanceof HTMLButtonElement && dom.agendaDayChips.contains(activeEl)
+      ? activeEl.dataset.day ?? null
+      : null;
+    const focusedSport = activeEl instanceof HTMLButtonElement && dom.agendaSportChips.contains(activeEl)
+      ? activeEl.dataset.sportGroup ?? null
+      : null;
+    const focusedComp = activeEl instanceof HTMLButtonElement && dom.agendaCompetitionChips.contains(activeEl)
+      ? activeEl.dataset.competition ?? null
+      : null;
+
+    dom.agendaDayChips.replaceChildren();
+    for (const opt of AGENDA_DAY_OPTIONS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "agenda-chip";
+      btn.dataset.day = opt.id;
+      btn.setAttribute("aria-pressed", state.agendaDay === opt.id ? "true" : "false");
+      btn.textContent = opt.label;
+      btn.addEventListener("click", () => {
+        if (state.agendaDay === opt.id) return;
+        state.agendaDay = opt.id;
+        actions.onFilterChange?.("push");
+        render();
+      });
+      dom.agendaDayChips.append(btn);
+    }
+
+    const sportCounts = new Map<AgendaSportGroup, number>();
+    for (const ev of dayScopedEvents) {
+      const group = classifyAgendaSportGroup(ev);
+      sportCounts.set(group, (sportCounts.get(group) ?? 0) + 1);
+    }
+
+    dom.agendaSportChips.replaceChildren();
+    for (const opt of AGENDA_SPORT_GROUP_OPTIONS) {
+      const count = opt.id === "" ? dayScopedEvents.length : (sportCounts.get(opt.id) ?? 0);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "agenda-chip";
+      btn.dataset.sportGroup = opt.id;
+      btn.setAttribute("aria-pressed", state.agendaSportGroup === opt.id ? "true" : "false");
+      btn.textContent = count > 0 && opt.id !== "" ? `${opt.label} ${count}` : opt.label;
+      btn.addEventListener("click", () => {
+        if (state.agendaSportGroup === opt.id) return;
+        state.agendaSportGroup = opt.id;
+        state.agendaCompetition = "";
+        actions.onFilterChange?.("push");
+        render();
+      });
+      dom.agendaSportChips.append(btn);
+    }
+
+    const competitions = extractCompetitionOptions(dayScopedEvents, state.agendaSportGroup);
+    const showCompBar = competitions.length >= 2 || Boolean(state.agendaCompetition);
+    dom.agendaCompetitionChips.hidden = !showCompBar;
+    dom.agendaCompetitionChips.replaceChildren();
+    if (showCompBar) {
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "agenda-chip agenda-comp-chip";
+      allBtn.dataset.competition = "";
+      allBtn.setAttribute("aria-pressed", state.agendaCompetition === "" ? "true" : "false");
+      allBtn.textContent = "Todas";
+      allBtn.addEventListener("click", () => {
+        if (!state.agendaCompetition) return;
+        state.agendaCompetition = "";
+        actions.onFilterChange?.("push");
+        render();
+      });
+      dom.agendaCompetitionChips.append(allBtn);
+
+      let activeIncluded = state.agendaCompetition === "";
+      for (const comp of competitions) {
+        if (comp.key === state.agendaCompetition) activeIncluded = true;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "agenda-chip agenda-comp-chip";
+        btn.dataset.competition = comp.key;
+        btn.setAttribute("aria-pressed", state.agendaCompetition === comp.key ? "true" : "false");
+        btn.textContent = `${comp.label} ${comp.count}`;
+        btn.addEventListener("click", () => {
+          state.agendaCompetition = state.agendaCompetition === comp.key ? "" : comp.key;
+          actions.onFilterChange?.("push");
+          render();
+        });
+        dom.agendaCompetitionChips.append(btn);
+      }
+
+      if (!activeIncluded && state.agendaCompetition) {
+        const orphanBtn = document.createElement("button");
+        orphanBtn.type = "button";
+        orphanBtn.className = "agenda-chip agenda-comp-chip";
+        orphanBtn.dataset.competition = state.agendaCompetition;
+        orphanBtn.setAttribute("aria-pressed", "true");
+        orphanBtn.textContent = state.agendaCompetition;
+        orphanBtn.addEventListener("click", () => {
+          state.agendaCompetition = "";
+          actions.onFilterChange?.("push");
+          render();
+        });
+        dom.agendaCompetitionChips.append(orphanBtn);
+      }
+    }
+
+    if (focusedDay) {
+      dom.agendaDayChips.querySelector<HTMLButtonElement>(`button[data-day="${CSS.escape(focusedDay)}"]`)?.focus();
+    } else if (focusedSport !== null) {
+      dom.agendaSportChips.querySelector<HTMLButtonElement>(`button[data-sport-group="${CSS.escape(focusedSport)}"]`)?.focus();
+    } else if (focusedComp !== null && !dom.agendaCompetitionChips.hidden) {
+      dom.agendaCompetitionChips.querySelector<HTMLButtonElement>(`button[data-competition="${CSS.escape(focusedComp)}"]`)?.focus();
     }
   }
 
@@ -125,13 +268,17 @@ export function initAgenda(
     row.dataset.status = status;
     row.dataset.eventId = event.id;
 
+    const main = document.createElement("div");
+    main.className = "agenda-item-main";
+
     const meta = document.createElement("p");
     meta.className = "agenda-meta";
+    const sportGroupLabel = AGENDA_SPORT_GROUP_LABELS[classifyAgendaSportGroup(event)];
+    const timeText = formatHumanAgendaTime(event);
     const confidenceTag = event.confidence === "tentative" ? "provisional" : null;
     meta.textContent = [
-      sportLabel(event.sport),
-      event.competition,
-      formatMadrid(event),
+      timeText,
+      event.competition || sportGroupLabel,
       confidenceTag,
     ].filter(Boolean).join(" · ");
 
@@ -146,9 +293,20 @@ export function initAgenda(
     title.className = "agenda-title";
     title.textContent = event.title;
 
-    row.append(meta, title);
+    main.append(meta, title);
+    row.append(main);
 
-    if (event.broadcasters.length > 0) {
+    // matchChannelsForEvent recibe siempre el catálogo completo, nunca una lista plegada.
+    const matched = matchChannelsForEvent(event, state.catalog.channels)
+      .map((channel) => {
+        const sources = channelSources(state.catalog, channel.id);
+        const primary = agendaPlaySource(sources);
+        return primary ? { channel, primary } : null;
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    // No duplicar "Emisoras:" cuando ya mostramos botones con los canales coincidentes.
+    if (matched.length === 0 && event.broadcasters.length > 0) {
       const broadcasters = document.createElement("p");
       broadcasters.className = "agenda-broadcasters";
       broadcasters.textContent = `Emisoras: ${event.broadcasters.join(", ")}`;
@@ -157,14 +315,6 @@ export function initAgenda(
 
     const footer = document.createElement("div");
     footer.className = "agenda-actions";
-
-    const matched = matchChannelsForEvent(event, state.catalog.channels)
-      .map((channel) => {
-        const sources = channelSources(state.catalog, channel.id);
-        const primary = agendaPlaySource(sources);
-        return primary ? { channel, primary } : null;
-      })
-      .filter((item): item is NonNullable<typeof item> => item !== null);
 
     if (matched.length > 0) {
       const [primaryMatch, altMatch, ...restMatches] = matched;
@@ -236,6 +386,7 @@ export function initAgenda(
         if (!state.api) return;
         void state.api.removeEvent(event.id).then((result) => {
           state.catalog = result.catalog;
+          state.agendaEvents = result.catalog.events;
           actions.onCatalogUpdated();
           void refresh();
         }).catch((error: unknown) => {
@@ -251,8 +402,10 @@ export function initAgenda(
 
   function render(): void {
     const nowMs = getNow();
-    const visibleEvents = filterVisibleAgendaEvents(state.agendaEvents, nowMs, state.agendaShowFinished);
-    lastVisibleSignature = computeVisibleSignature(visibleEvents, nowMs, state.agendaShowFinished);
+    const filters = currentFilters();
+    const dayScopedEvents = filterAgendaEventsForDayAndDates(state.agendaEvents, filters, nowMs);
+    const visibleEvents = filterAgendaEventsForView(state.agendaEvents, filters, nowMs);
+    lastVisibleSignature = computeVisibleSignature(visibleEvents, nowMs);
 
     // Captura desplegables abiertos y foco activo antes de reconstruir la lista.
     const openMoreEventIds = new Set<string>();
@@ -266,9 +419,14 @@ export function initAgenda(
       ? activeEl.dataset.agendaFocusKey ?? null
       : null;
 
-    dom.agendaFilterSport.value = state.agendaSport;
-    dom.agendaFilterFrom.value = state.agendaFrom;
-    dom.agendaFilterTo.value = state.agendaTo;
+    renderFilterChips(dayScopedEvents);
+
+    if (dom.agendaFilterFrom.value !== state.agendaFrom) {
+      dom.agendaFilterFrom.value = state.agendaFrom;
+    }
+    if (dom.agendaFilterTo.value !== state.agendaTo) {
+      dom.agendaFilterTo.value = state.agendaTo;
+    }
     dom.agendaShowFinished.checked = state.agendaShowFinished;
 
     if (state.activeDeskTab === "agenda") {
@@ -300,9 +458,15 @@ export function initAgenda(
       return;
     }
     if (!state.agendaLoading && !state.agendaError && visibleEvents.length === 0) {
-      dom.agendaEmpty.textContent = state.agendaEvents.length > 0 && !state.agendaShowFinished
-        ? "No hay eventos próximos ni en directo. Activa «Ver terminados» para ver los anteriores."
-        : "No hay eventos en la agenda para este filtro.";
+      if (state.agendaDay !== "all" && state.agendaEvents.length > 0) {
+        dom.agendaEmpty.textContent = state.agendaDay === "today"
+          ? "No hay eventos para hoy con este filtro. Prueba en Mañana o Todos."
+          : "No hay eventos para mañana con este filtro. Prueba en Todos.";
+      } else {
+        dom.agendaEmpty.textContent = state.agendaEvents.length > 0 && !state.agendaShowFinished
+          ? "No hay eventos próximos ni en directo. Activa «Ver terminados» para ver los anteriores."
+          : "No hay eventos en la agenda para este filtro.";
+      }
     }
     const manage = canManageCatalog(state.sessionRole);
 
@@ -343,36 +507,60 @@ export function initAgenda(
     dom.agendaList.scrollTop = prevScrollTop;
   }
 
+  function adjustDayAfterAdminMutation(targetEvents: readonly AgendaEvent[]): void {
+    if (targetEvents.length === 0 || state.agendaDay === "all") return;
+    const nowMs = getNow();
+    const today = currentMadridServiceDay(nowMs);
+    const tomorrow = shiftIsoCalendarDay(today, 1);
+    const days = new Set(
+      targetEvents
+        .map((ev) => madridServiceDayInfo(ev).serviceDay)
+        .filter((d): d is string => Boolean(d)),
+    );
+    const wanted: AgendaDayFilter | null = state.agendaDay === "today"
+      ? (days.has(today) ? null : (days.size === 1 && days.has(tomorrow) ? "tomorrow" : "all"))
+      : (days.has(tomorrow) ? null : "all");
+    if (wanted) {
+      state.agendaDay = wanted;
+      actions.onFilterChange?.("replace");
+    }
+  }
+
   dom.agendaFilters.addEventListener("submit", (event) => {
     event.preventDefault();
-    const sportRaw = dom.agendaFilterSport.value;
-    state.agendaSport = (SPORTS as readonly string[]).includes(sportRaw) ? (sportRaw as Sport) : "";
     state.agendaFrom = dom.agendaFilterFrom.value;
     state.agendaTo = dom.agendaFilterTo.value;
-    actions.onFilterChange?.();
-    void refresh();
+    actions.onFilterChange?.("push");
+    render();
   });
 
-  dom.agendaFilterSport.addEventListener("change", () => {
-    const sportRaw = dom.agendaFilterSport.value;
-    state.agendaSport = (SPORTS as readonly string[]).includes(sportRaw) ? (sportRaw as Sport) : "";
-    actions.onFilterChange?.();
-    void refresh();
+  dom.agendaFilterFrom.addEventListener("change", () => {
+    state.agendaFrom = dom.agendaFilterFrom.value;
+    actions.onFilterChange?.("push");
+    render();
+  });
+
+  dom.agendaFilterTo.addEventListener("change", () => {
+    state.agendaTo = dom.agendaFilterTo.value;
+    actions.onFilterChange?.("push");
+    render();
   });
 
   dom.agendaShowFinished.addEventListener("change", () => {
     state.agendaShowFinished = dom.agendaShowFinished.checked;
-    actions.onFilterChange?.();
+    actions.onFilterChange?.("push");
     render();
   });
 
   dom.agendaFilterClear.addEventListener("click", () => {
-    state.agendaSport = "";
+    state.agendaDay = "today";
+    state.agendaSportGroup = "";
+    state.agendaCompetition = "";
     state.agendaFrom = "";
     state.agendaTo = "";
     state.agendaShowFinished = false;
-    actions.onFilterChange?.();
-    void refresh();
+    actions.onFilterChange?.("push");
+    render();
   });
 
   dom.agendaCreateForm.addEventListener("submit", (event) => {
@@ -410,8 +598,10 @@ export function initAgenda(
       confidence: "confirmed",
     }).then((result) => {
       state.catalog = result.catalog;
+      state.agendaEvents = result.catalog.events;
       dom.agendaCreateForm.reset();
       dom.agendaCreateStatus.textContent = "Evento guardado.";
+      adjustDayAfterAdminMutation([result.event]);
       actions.onCatalogUpdated();
       void refresh();
     }).catch((error: unknown) => {
@@ -437,8 +627,10 @@ export function initAgenda(
 
     void state.api.importEvents(payload).then((result) => {
       state.catalog = result.catalog;
+      state.agendaEvents = result.catalog.events;
       dom.agendaImportForm.reset();
       dom.agendaImportStatus.textContent = `${result.count} eventos importados en ${result.source}.`;
+      adjustDayAfterAdminMutation(result.catalog.events);
       actions.onCatalogUpdated();
       void refresh();
     }).catch((error: unknown) => {

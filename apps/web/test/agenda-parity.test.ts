@@ -95,6 +95,7 @@ describe("Web Agenda: paridad de cabeceras relativas (Hoy/Mañana/Ayer) y franja
     const nowMs = Date.parse("2026-12-26T11:00:00.000Z");
     const state = createAppState();
     state.activeDeskTab = "agenda";
+    state.agendaDay = "all";
     state.sessionRole = "lector";
     state.agendaShowFinished = true;
     state.agendaEvents = [
@@ -187,6 +188,7 @@ describe("Web Agenda: paridad de cabeceras relativas (Hoy/Mañana/Ayer) y franja
     let clockMs = Date.parse("2026-12-26T06:59:00.000Z");
     const state = createAppState();
     state.activeDeskTab = "agenda";
+    state.agendaDay = "all";
     state.sessionRole = "lector";
     state.agendaEvents = [
       makeEvent({

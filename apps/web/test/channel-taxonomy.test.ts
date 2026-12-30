@@ -1,0 +1,217 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { matchChannelsForEvent, type AgendaEvent, type Channel, type Source } from "@bootleague/domain";
+import {
+  buildChannelListView,
+  classifyChannel,
+  detectSecondaryDial,
+} from "../src/channel-taxonomy.ts";
+
+function makeFixtureChannel(
+  id: string,
+  name: string,
+  group: string,
+  extra: Partial<Channel> = {},
+): { channel: Channel; source: Source } {
+  const channel: Channel = {
+    id,
+    name,
+    group,
+    aliases: [],
+    broadcaster: null,
+    sports: [],
+    ...extra,
+  };
+  const source: Source = {
+    id: `src-${id}`,
+    channelId: id,
+    acestreamId: id.padEnd(40, "0").slice(0, 40),
+    quality: "FHD",
+    label: null,
+    priority: 0,
+    health: { checks: 0, ok: 0, lastOkAt: null },
+  };
+  return { channel, source };
+}
+
+describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y diales secundarios)", () => {
+  it("clasifica categorías reales, saca M+ #Vamos/M+ Golf/Movistar + de TDT y evita categoría MOVISTAR rota", () => {
+    const cases: Array<[Channel, string]> = [
+      [makeFixtureChannel("c1", "M+ LaLigaTV", "LIGA").channel, "football"],
+      [makeFixtureChannel("c2", "M+ Liga De Campeones", "LIGA DE CAMPEONES").channel, "football"],
+      [makeFixtureChannel("c3", "DAZN 1", "DAZN").channel, "football"],
+      [makeFixtureChannel("c4", "DAZN 2", "DAZN").channel, "football"],
+      [makeFixtureChannel("c5", "DAZN F1", "DAZN").channel, "motor"],
+      [makeFixtureChannel("c6", "DAZN MotoGP", "MOTOR").channel, "motor"],
+      [makeFixtureChannel("c7", "M+ Baloncesto", "BALONCESTO").channel, "basketball"],
+      [makeFixtureChannel("c8", "NBA TV", "BALONCESTO").channel, "basketball"],
+      [makeFixtureChannel("c9", "Eurosport 1", "Eurosport").channel, "other-sports"],
+      [makeFixtureChannel("c10", "Eurosport 4K", "Eurosport").channel, "other-sports"],
+      [makeFixtureChannel("c11", "Tennis Channel", "TENIS").channel, "other-sports"],
+      [makeFixtureChannel("c12", "M+ #Vamos", "TDT", { section: "tdt" }).channel, "other-sports"],
+      [makeFixtureChannel("c13", "M+ Golf", "TDT", { section: "tdt" }).channel, "other-sports"],
+      [makeFixtureChannel("c14", "Movistar +", "TDT", { section: "tdt" }).channel, "other-sports"],
+      [makeFixtureChannel("c15", "La 1", "TDT", { section: "tdt" }).channel, "tdt"],
+      [makeFixtureChannel("c16", "Teledeporte", "TDT", { section: "tdt" }).channel, "tdt"],
+      [makeFixtureChannel("c17", "Telecinco", "TDT", { section: "tdt" }).channel, "tdt"],
+      [makeFixtureChannel("c18", "Disney Junior", "MOVISTAR").channel, "other"],
+    ];
+
+    for (const [ch, expectedCategory] of cases) {
+      assert.equal(classifyChannel(ch).category, expectedCategory, `Categoría inesperada para ${ch.name}`);
+    }
+  });
+
+  it("detecta diales secundarios por familia explícita, mantiene DAZN 1-2 principales y fail-open en desconocidos o 4K", () => {
+    // Secundarios positivos
+    for (const name of [
+      "LaLiga Hypermotion M2",
+      "LaLiga Hypermotion 3",
+      "LaLiga Hypermotion 10",
+      "M+ LaLigaTV 3",
+      "M+ LaLiga 4",
+      "M+ LaLiga 5",
+      "DAZN LaLiga 3",
+      "M+ Liga De Campeones 4",
+      "M+ Liga De Campeones 6",
+      "M+ Deportes 3",
+      "M+ Deportes 8",
+      "M+ Vamos 2",
+      "M+ Golf 2",
+      "Eurosport 3",
+    ]) {
+      assert.equal(detectSecondaryDial(name).isSecondary, true, `${name} debe ser secundario`);
+    }
+
+    // Principales y fail-open (NO plegar)
+    for (const name of [
+      "M+ LaLigaTV",
+      "M+ LaLigaTV 2",
+      "DAZN LaLiga",
+      "DAZN LaLiga 2",
+      "LaLiga Hypermotion",
+      "M+ Liga De Campeones",
+      "M+ Liga De Campeones 2",
+      "M+ Liga De Campeones 3",
+      "DAZN 1",
+      "DAZN 2",
+      "M+ Deportes",
+      "M+ Deportes 2",
+      "Eurosport 1",
+      "Eurosport 2",
+      "Eurosport 4K",
+      "DAZN F1 4K",
+      "Canal Local 2",
+      "Canal Deportivo 7",
+    ]) {
+      assert.equal(detectSecondaryDial(name).isSecondary, false, `${name} NO debe ser secundario`);
+    }
+  });
+
+  it("ordena principales primero, coloca Eurosport 1 y 2 antes que 4K, pliega secundarios con N exacto y nunca muta el catálogo", () => {
+    const entries = [
+      makeFixtureChannel("hyp10", "LaLiga Hypermotion 10", "LIGA"),
+      makeFixtureChannel("hypm2", "LaLiga Hypermotion M2", "LIGA"),
+      makeFixtureChannel("mliga", "M+ LaLigaTV", "LIGA"),
+      makeFixtureChannel("dazn2", "DAZN 2", "DAZN"),
+      makeFixtureChannel("dazn1", "DAZN 1", "DAZN"),
+      makeFixtureChannel("eu4k", "Eurosport 4K", "Eurosport"),
+      makeFixtureChannel("eu2", "Eurosport 2", "Eurosport"),
+      makeFixtureChannel("eu1", "Eurosport 1", "Eurosport"),
+      makeFixtureChannel("mdep4", "M+ Deportes 4", "DEPORTES"),
+      makeFixtureChannel("f1", "DAZN F1", "DAZN"),
+    ];
+    const channels = entries.map((e) => e.channel);
+    const sources = entries.map((e) => e.source);
+    const snapshotBefore = JSON.stringify(channels);
+
+    const view = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(),
+      category: "all",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+
+    // Ninguna mutación del catálogo
+    assert.equal(JSON.stringify(channels), snapshotBefore);
+
+    // 3 secundarios plegados: Hypermotion 10, Hypermotion M2, M+ Deportes 4
+    assert.equal(view.hiddenSecondaryCount, 3);
+    assert.equal(view.isAutoExpanded, false);
+    assert.deepEqual(
+      view.visibleRows.map((r) => r.channel.id),
+      ["mliga", "dazn1", "dazn2", "f1", "eu1", "eu2", "eu4k"],
+    );
+
+    // Eurosport 1 y 2 estrictamente antes que Eurosport 4K
+    const visibleIds = view.visibleRows.map((r) => r.channel.id);
+    assert.ok(visibleIds.indexOf("eu1") < visibleIds.indexOf("eu4k"));
+    assert.ok(visibleIds.indexOf("eu2") < visibleIds.indexOf("eu4k"));
+
+    // Búsqueda revela diales plegados automáticamente
+    const searched = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(),
+      category: "all",
+      query: "Hypermotion 10",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.equal(searched.isAutoExpanded, true);
+    assert.equal(searched.hiddenSecondaryCount, 0);
+    assert.deepEqual(searched.visibleRows.map((r) => r.channel.id), ["hyp10"]);
+
+    // Favoritos muestra incluso un dial secundario
+    const favView = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["mdep4"]),
+      category: "favorites",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.equal(favView.hiddenSecondaryCount, 0);
+    assert.deepEqual(favView.visibleRows.map((r) => r.channel.id), ["mdep4"]);
+
+    // Canal activo secundario fuerza expansión
+    const activeSecondary = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(),
+      category: "all",
+      query: "",
+      activeChannelId: "mdep4",
+      expandedSecondary: false,
+    });
+    assert.equal(activeSecondary.isAutoExpanded, true);
+    assert.equal(activeSecondary.hiddenSecondaryCount, 0);
+    assert.ok(activeSecondary.visibleRows.some((r) => r.channel.id === "mdep4"));
+
+    // matchChannelsForEvent sobre catálogo completo sigue encontrando el dial plegado M+ Deportes 4
+    const ev: AgendaEvent = {
+      id: "ev-1",
+      sport: "other",
+      competition: "Euroliga",
+      title: "Virtus - Milán",
+      home: null,
+      away: null,
+      startsAt: "2026-12-30T19:30:00Z",
+      timeKnown: true,
+      durationEstMin: null,
+      broadcasters: ["M+ Deportes 4"],
+      source: "manual",
+      confidence: "confirmed",
+    };
+    const matched = matchChannelsForEvent(ev, channels);
+    assert.deepEqual(matched.map((c) => c.id), ["mdep4"]);
+  });
+});

@@ -6,12 +6,45 @@ import { readLastChannel, resolveContinueTarget } from "./continue-watching.ts";
 import { getLastIncidentSince } from "./diagnostics.ts";
 import { isExplicitStageError, stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
+import { resolvePlayerLayoutMode, setElementInert } from "./layout-state.ts";
 import { canManageCatalog, shouldShowOverlaySettings } from "./session-role.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
 export type StageActions = {
   onPickSource(channelId: string, sourceId: string): void;
+  isFullscreen?(): boolean;
 };
+
+function focusGuideFallback(preferredChannelId: string | null): void {
+  if (preferredChannelId && !dom.panelChannels.hidden) {
+    const channelRow = dom.channels.querySelector<HTMLButtonElement>(
+      `.channel-play[data-channel-id="${CSS.escape(preferredChannelId)}"]`,
+    );
+    if (channelRow) {
+      channelRow.focus({ preventScroll: true });
+      return;
+    }
+  }
+  const activeTab = document.querySelector<HTMLButtonElement>('.desk-tabs [role="tab"][aria-selected="true"]:not([hidden])');
+  if (activeTab) {
+    activeTab.focus({ preventScroll: true });
+    return;
+  }
+  if (!dom.panelChannels.hidden) {
+    const firstChannel = dom.channels.querySelector<HTMLButtonElement>(".channel-play");
+    if (firstChannel) {
+      firstChannel.focus({ preventScroll: true });
+      return;
+    }
+    dom.search.focus({ preventScroll: true });
+    return;
+  }
+  if (!dom.settingsOpen.hidden) {
+    dom.settingsOpen.focus({ preventScroll: true });
+  }
+}
+
+let lastActiveChannelIdForFocus: string | null = null;
 
 function updateContinueWatching(state: AppState): void {
   const target = resolveContinueTarget(state.catalog, readLastChannel());
@@ -40,6 +73,31 @@ export function renderStage(state: AppState, actions: StageActions): void {
   const canManage = canManageCatalog(state.sessionRole);
   const telemetryLine = formatTelemetry(state.playerState.telemetry);
   const phase = selection ? state.playerState.phase : "idle";
+  const isFullscreen = Boolean(actions.isFullscreen?.());
+  const layoutMode = resolvePlayerLayoutMode({
+    hasSelection: Boolean(selection),
+    phase,
+    isFullscreen,
+  });
+
+  if (selection) {
+    lastActiveChannelIdForFocus = selection.channel.id;
+  }
+
+  if (layoutMode === "idle") {
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLElement
+      && (dom.stage.contains(activeEl) || dom.sourcesWrap.contains(activeEl))
+    ) {
+      focusGuideFallback(lastActiveChannelIdForFocus);
+    }
+  }
+
+  dom.app.dataset.playerLayout = layoutMode;
+  setElementInert(dom.stage, layoutMode === "idle");
+  setElementInert(dom.sourcesWrap, layoutMode === "idle");
+
   const isMidStreamRebuffer = Boolean(
     selection && phase === "buffering" && state.playerState.hasPlayedCurrentGeneration,
   );

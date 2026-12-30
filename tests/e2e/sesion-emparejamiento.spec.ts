@@ -335,15 +335,15 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       await page.reload();
       await expect(page.locator("#app")).toBeVisible();
 
-      // Seleccionar grupo "Motor" actualiza la URL y sobrevive a recarga.
+      // Seleccionar categoría "Motor" actualiza la URL y sobrevive a recarga.
       await page.locator("#groups button", { hasText: "Motor" }).click();
-      await expect(page).toHaveURL(/group=Motor/);
+      await expect(page).toHaveURL(/category=motor/);
       expect(page.url().includes(TOKEN)).toBe(false);
 
       await page.reload();
       await expect(page.locator("#groups button", { hasText: "Motor" })).toHaveAttribute("aria-pressed", "true");
 
-      // Cambiar a pestaña Agenda actualiza ?tab=agenda y Atrás vuelve a Canales con group=Motor.
+      // Cambiar a pestaña Agenda actualiza ?tab=agenda y Atrás vuelve a Canales con category=motor.
       await page.locator("#tab-agenda").click();
       await expect(page).toHaveURL(/tab=agenda/);
       await expect(page.locator("#panel-agenda")).toBeVisible();
@@ -355,10 +355,10 @@ test.describe("Sesión recordada, Agenda vacía y emparejamiento", () => {
       await page.goForward();
       await expect(page.locator("#panel-agenda")).toBeVisible();
 
-      // Enlace compartido directo a Agenda filtrada por f1 + Ver terminados.
+      // Enlace antiguo compartido directo a Agenda filtrada por ?sport=f1 + Ver terminados (retrocompatibilidad).
       await page.goto("/?tab=agenda&sport=f1&finished=1");
       await expect(page.locator("#panel-agenda")).toBeVisible();
-      await expect(page.locator("#agenda-filter-sport")).toHaveValue("f1");
+      await expect(page.locator('#agenda-sport-chips button[data-sport-group="motor"]')).toHaveAttribute("aria-pressed", "true");
       await expect(page.locator("#agenda-show-finished")).toBeChecked();
 
       // Verificación Axe en 375 px móvil (oscuro y claro).

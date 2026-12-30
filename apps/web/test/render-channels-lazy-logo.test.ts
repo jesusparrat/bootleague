@@ -139,15 +139,34 @@ function ensureMinimalChannelDom() {
     <div id="desk-tabs"></div>
     <button id="tab-channels"></button>
     <button id="tab-agenda"></button>
+    <button id="tab-admin"></button>
     <div id="panel-channels"></div>
     <div id="panel-agenda"></div>
+    <div id="panel-admin">
+      <div id="admin-panel-slot">
+        <div id="admin-tools">
+          <div id="accounts-panel-slot"></div>
+          <div id="devices-panel-slot"></div>
+          <details id="add-drawer"></details>
+          <details id="import-drawer"></details>
+          <details id="m3u-sources-drawer"></details>
+          <details id="manage-channels-drawer"></details>
+          <details id="catalog-check-drawer"></details>
+          <details id="diagnostics-drawer"></details>
+        </div>
+      </div>
+    </div>
     <input id="search" />
     <div id="groups"></div>
     <p id="empty"></p>
     <p id="catalog-error"></p>
     <ul id="channels"></ul>
+    <div id="channels-more-wrap" hidden><button id="channels-more-btn"></button></div>
     <form id="agenda-filters"></form>
-    <select id="agenda-filter-sport"></select>
+    <div id="agenda-day-chips"></div>
+    <div id="agenda-sport-chips"></div>
+    <div id="agenda-competition-chips"></div>
+    <details id="agenda-dates-details"></details>
     <input id="agenda-filter-from" />
     <input id="agenda-filter-to" />
     <button id="agenda-filter-clear"></button>
@@ -166,12 +185,7 @@ function ensureMinimalChannelDom() {
     <button id="settings-close"></button>
     <details id="session-drawer"></details>
     <p id="session-note"></p>
-    <details id="add-drawer"></details>
-    <details id="import-drawer"></details>
-    <details id="m3u-sources-drawer"></details>
-    <details id="manage-channels-drawer"></details>
-    <details id="catalog-check-drawer"></details>
-    <details id="diagnostics-drawer"></details>
+    <div id="settings-admin-slot"></div>
     <form id="add"></form>
     <p id="add-error"></p>
     <input id="import-file" />
@@ -190,8 +204,6 @@ function ensureMinimalChannelDom() {
     <section class="manage-channels-section"></section>
     <button id="logout"></button>
     <div id="diagnostics-panel"></div>
-    <div id="accounts-panel-slot"></div>
-    <div id="devices-panel-slot"></div>
     <dialog id="channel-dialog"></dialog>
     <button id="channel-dialog-close"></button>
     <form id="edit-channel-form"></form>

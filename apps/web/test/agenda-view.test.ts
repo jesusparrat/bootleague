@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { currentMadridServiceDay, type AgendaEvent } from "@bootleague/domain";
+import {
+  canonicalCompetitionDisplay,
+  classifyAgendaSportGroup,
+  extractCompetitionOptions,
+  filterAgendaEventsForView,
+  formatHumanAgendaTime,
+  isValidIsoCalendarDay,
+  shiftIsoCalendarDay,
+} from "../src/agenda-view.ts";
+
+function makeEvent(partial: Partial<AgendaEvent> & Pick<AgendaEvent, "id" | "title" | "startsAt">): AgendaEvent {
+  return {
+    sport: "football",
+    competition: "LaLiga",
+    home: null,
+    away: null,
+    timeKnown: true,
+    durationEstMin: null,
+    broadcasters: [],
+    source: "manual",
+    confidence: "confirmed",
+    ...partial,
+  };
+}
+
+describe("agenda-view (día de servicio Madrid, grupos visuales, competiciones y horas humanas)", () => {
+  it("shiftIsoCalendarDay y validación de fechas cubren cambio de mes, año bisiesto y rechazo de inválidas", () => {
+    assert.equal(shiftIsoCalendarDay("2026-12-31", 1), "2027-01-01");
+    assert.equal(shiftIsoCalendarDay("2024-02-28", 1), "2024-02-29");
+    assert.equal(shiftIsoCalendarDay("2025-02-28", 1), "2025-03-01");
+    assert.equal(isValidIsoCalendarDay("2026-12-30"), true);
+    assert.equal(isValidIsoCalendarDay("2026-02-30"), false);
+    assert.equal(isValidIsoCalendarDay("2026-13-01"), false);
+    assert.equal(isValidIsoCalendarDay("not-a-date"), false);
+  });
+
+  it("clasifica visualmente Baloncesto (NBA/Euroliga/ACB) y Motor (F1/MotoGP) sin cambiar SPORTS", () => {
+    assert.equal(classifyAgendaSportGroup({ sport: "nba", competition: "NBA" }), "basketball");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "Euroliga · J20" }), "basketball");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "EuroLeague" }), "basketball");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "Liga Endesa" }), "basketball");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "ACB" }), "basketball");
+    assert.equal(classifyAgendaSportGroup({ sport: "f1", competition: "Fórmula 1" }), "motor");
+    assert.equal(classifyAgendaSportGroup({ sport: "motogp", competition: "MotoGP" }), "motor");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "Moto GP" }), "motor");
+    assert.equal(classifyAgendaSportGroup({ sport: "tennis", competition: "ATP 1000" }), "tennis");
+    assert.equal(classifyAgendaSportGroup({ sport: "nfl", competition: "NFL" }), "nfl");
+    assert.equal(classifyAgendaSportGroup({ sport: "other", competition: "Saltos de esquí" }), "other");
+  });
+
+  it("normaliza competiciones sin duplicados ni colisiones parciales, usando solo event.competition", () => {
+    assert.deepEqual(canonicalCompetitionDisplay("ACB"), { key: "liga-endesa", label: "Liga Endesa" });
+    assert.deepEqual(canonicalCompetitionDisplay("Liga Endesa · J14"), { key: "liga-endesa", label: "Liga Endesa" });
+    assert.deepEqual(canonicalCompetitionDisplay("EuroLeague"), { key: "euroliga", label: "Euroliga" });
+    assert.deepEqual(canonicalCompetitionDisplay("Euroliga · J20"), { key: "euroliga", label: "Euroliga" });
+    assert.deepEqual(canonicalCompetitionDisplay("Formula 1"), { key: "f1", label: "Fórmula 1" });
+    assert.deepEqual(canonicalCompetitionDisplay("Premier League · J18"), { key: "premier-league", label: "Premier League" });
+
+    const events = [
+      makeEvent({ id: "1", sport: "other", competition: "ACB", title: "Real Madrid - Barça", startsAt: "2026-12-30T19:00:00Z" }),
+      makeEvent({ id: "2", sport: "other", competition: "Liga Endesa · J14", title: "Unicaja - Valencia", startsAt: "2026-12-30T20:00:00Z" }),
+      makeEvent({ id: "3", sport: "other", competition: "EuroLeague", title: "Baskonia - Efes", startsAt: "2026-12-30T19:30:00Z" }),
+      makeEvent({ id: "4", sport: "nba", competition: "NBA", title: "Celtics - Lakers", startsAt: "2026-12-31T01:00:00Z" }),
+    ];
+    const comps = extractCompetitionOptions(events, "basketball");
+    assert.deepEqual(comps, [
+      { key: "liga-endesa", label: "Liga Endesa", count: 2 },
+      { key: "euroliga", label: "Euroliga", count: 1 },
+      { key: "nba", label: "NBA", count: 1 },
+    ]);
+  });
+
+  it("filtra Hoy / Mañana / Todos respetando frontera 07:59-08:00 Madrid y cambios de horario verano/invierno", () => {
+    // Invierno (CET, UTC+1): 2026-12-30 07:59 CET = 06:59Z -> día de servicio 2026-12-29
+    const beforeCutoff = Date.parse("2026-12-30T06:59:00.000Z");
+    const afterCutoff = Date.parse("2026-12-30T07:00:00.000Z");
+    assert.equal(currentMadridServiceDay(beforeCutoff), "2026-12-29");
+    assert.equal(currentMadridServiceDay(afterCutoff), "2026-12-30");
+
+    // Verano (CEST, UTC+2): 2026-07-15 07:59 CEST = 05:59Z -> 2026-07-14; 08:00 CEST = 06:00Z -> 2026-07-15
+    assert.equal(currentMadridServiceDay(Date.parse("2026-07-15T05:59:00.000Z")), "2026-07-14");
+    assert.equal(currentMadridServiceDay(Date.parse("2026-07-15T06:00:00.000Z")), "2026-07-15");
+
+    const nowMs = Date.parse("2026-12-30T15:00:00.000Z"); // 16:00 CET -> Hoy = 2026-12-30, Mañana = 2026-12-31
+    const events: AgendaEvent[] = [
+      makeEvent({ id: "today-eve", title: "Evento Hoy Noche", startsAt: "2026-12-30T19:30:00.000Z" }), // 20:30 CET
+      makeEvent({ id: "today-madrugada", sport: "nba", competition: "NBA", title: "NBA Madrugada", startsAt: "2026-12-31T01:00:00.000Z" }), // 02:00 CET -> servicio 30 dic
+      makeEvent({ id: "tomorrow-eve", sport: "f1", competition: "Fórmula 1", title: "GP Mañana", startsAt: "2026-12-31T14:00:00.000Z" }), // 15:00 CET -> servicio 31 dic
+      makeEvent({ id: "untimed-tomorrow", sport: "tennis", competition: "ATP", title: "Sin hora", startsAt: "2026-12-31", timeKnown: false }),
+    ];
+
+    const todayOnly = filterAgendaEventsForView(
+      events,
+      { day: "today", sportGroup: "", competition: "", from: "", to: "", showFinished: false },
+      nowMs,
+    );
+    assert.deepEqual(todayOnly.map((e) => e.id), ["today-eve", "today-madrugada"]);
+
+    const tomorrowOnly = filterAgendaEventsForView(
+      events,
+      { day: "tomorrow", sportGroup: "", competition: "", from: "", to: "", showFinished: false },
+      nowMs,
+    );
+    assert.deepEqual(tomorrowOnly.map((e) => e.id), ["tomorrow-eve", "untimed-tomorrow"]);
+
+    const allWithRange = filterAgendaEventsForView(
+      events,
+      { day: "all", sportGroup: "", competition: "", from: "2026-12-31", to: "2026-12-31", showFinished: false },
+      nowMs,
+    );
+    assert.deepEqual(allWithRange.map((e) => e.id), ["tomorrow-eve", "untimed-tomorrow"]);
+  });
+
+  it("formatea horas humanas HH:MM sin fecha ni (Madrid) y mantiene Hora por confirmar", () => {
+    assert.equal(formatHumanAgendaTime({ startsAt: "2026-12-30T19:30:00.000Z", timeKnown: true }), "20:30");
+    assert.equal(formatHumanAgendaTime({ startsAt: "2026-07-15T19:30:00.000Z", timeKnown: true }), "21:30");
+    assert.equal(formatHumanAgendaTime({ startsAt: "2026-12-30T23:00:00.000Z", timeKnown: true }), "00:00");
+    assert.equal(formatHumanAgendaTime({ startsAt: "2026-12-30", timeKnown: false }), "Hora por confirmar");
+  });
+});

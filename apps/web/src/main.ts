@@ -6,6 +6,7 @@ import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
 import "./devices-panel.css";
 import type { CapabilitiesResponse } from "@bootleague/domain";
+import { createAdminDock } from "./admin-dock.ts";
 import { createAppState, type DeskTab } from "./app-state.ts";
 import { activeSelection, channelSources, nextSourceForActive } from "./catalog-view.ts";
 import { initChannelEditor } from "./channel-editor.ts";
@@ -63,6 +64,8 @@ import {
   applyAdminChrome,
   applyAgendaAddWrap,
   agendaDeskTabVisible,
+  canManageCatalog,
+  deskTabsBarVisible,
   enterWithFailClosedRole,
 } from "./session-role.ts";
 import { applyStoredTheme, renderThemeSwatches, toggleStoredTheme } from "./theme.ts";
@@ -73,18 +76,34 @@ const state = createAppState();
 state.favoriteChannelIds = readFavoriteChannelIds();
 const initialViewState = parseUrlViewState(window.location.search);
 state.activeDeskTab = initialViewState.tab;
+state.channelCategory = initialViewState.category;
 state.section = initialViewState.section;
 state.group = initialViewState.group;
-state.agendaSport = initialViewState.sport;
+state.agendaDay = initialViewState.day;
+state.agendaSportGroup = initialViewState.sportGroup;
+state.agendaCompetition = initialViewState.competition;
+state.agendaFrom = initialViewState.from;
+state.agendaTo = initialViewState.to;
 state.agendaShowFinished = initialViewState.finished;
+
+const adminDock = createAdminDock({
+  adminTools: dom.adminTools,
+  panelSlot: dom.adminPanelSlot,
+  settingsSlot: dom.settingsAdminSlot,
+});
 
 function syncCurrentViewToUrl(mode: "push" | "replace" = "push") {
   syncUrlViewState(
     {
       tab: state.activeDeskTab,
+      category: state.channelCategory,
       section: state.section,
       group: state.group,
-      sport: state.agendaSport,
+      day: state.agendaDay,
+      sportGroup: state.agendaSportGroup,
+      competition: state.agendaCompetition,
+      from: state.agendaFrom,
+      to: state.agendaTo,
       finished: state.agendaShowFinished,
     },
     mode,
@@ -203,8 +222,8 @@ const agenda = initAgenda(state, {
     ui.renderStage();
     syncAgendaTab();
   },
-  onFilterChange() {
-    syncCurrentViewToUrl("push");
+  onFilterChange(mode?: "push" | "replace") {
+    syncCurrentViewToUrl(mode ?? "push");
   },
 });
 
@@ -256,8 +275,8 @@ const listActions = {
   onRemoveChannel(id: string) {
     void removeChannel(id);
   },
-  onFilterChange() {
-    syncCurrentViewToUrl("push");
+  onFilterChange(mode?: "push" | "replace") {
+    syncCurrentViewToUrl(mode ?? "push");
   },
   loadLogo(url: string, signal?: AbortSignal, options?: LogoLoadOptions) {
     return logoLoader ? logoLoader.load(url, signal, options) : Promise.resolve(null);
@@ -279,6 +298,9 @@ const stageActions = {
     if (!channel || !source) return;
     void playSource(state, ui, channel, source, { manual: true });
   },
+  isFullscreen() {
+    return fullscreen.isActive();
+  },
 };
 
 function continueWatching() {
@@ -295,21 +317,45 @@ function onPlayerState(playerState: PlayerState) {
 }
 
 function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
-  state.activeDeskTab = tab;
-  if (tab === "channels" && state.catalog.events.length === 0) agendaForced = false;
-  const isChannels = tab === "channels";
+  const safeTab: DeskTab = tab === "admin" && !canManageCatalog(state.sessionRole) ? "channels" : tab;
+  state.activeDeskTab = safeTab;
+  if (safeTab === "channels" && state.catalog.events.length === 0) agendaForced = false;
+  dom.app.dataset.deskTab = safeTab;
+
+  const isChannels = safeTab === "channels";
+  const isAgenda = safeTab === "agenda";
+  const isAdmin = safeTab === "admin";
+
   dom.tabChannels.setAttribute("aria-selected", isChannels ? "true" : "false");
-  dom.tabAgenda.setAttribute("aria-selected", isChannels ? "false" : "true");
+  dom.tabAgenda.setAttribute("aria-selected", isAgenda ? "true" : "false");
+  dom.tabAdmin.setAttribute("aria-selected", isAdmin ? "true" : "false");
+  dom.tabChannels.tabIndex = isChannels ? 0 : -1;
+  dom.tabAgenda.tabIndex = isAgenda ? 0 : -1;
+  dom.tabAdmin.tabIndex = isAdmin ? 0 : -1;
+
   dom.panelChannels.hidden = !isChannels;
-  dom.panelAgenda.hidden = isChannels;
+  dom.panelAgenda.hidden = !isAgenda;
+  dom.panelAdmin.hidden = !isAdmin;
+
   if (isChannels) {
     agenda.setVisible(false);
     ui.renderList();
-  } else {
+  } else if (isAgenda) {
     agenda.render();
     agenda.setVisible(true);
     void agenda.refresh();
+  } else {
+    agenda.setVisible(false);
+    dom.deskTitle.textContent = "Admin";
+    dom.channelCount.textContent = "";
+    if (!dom.settingsDialog.open) {
+      adminDock.mountInPanel();
+    }
+    void accountsPanel?.refresh();
+    void devicesPanel?.refresh();
+    void m3uSourcesPanel.refresh();
   }
+
   syncAgendaTab();
   if (opts.syncUrl !== false) {
     syncCurrentViewToUrl("push");
@@ -319,15 +365,28 @@ function setDeskTab(tab: DeskTab, opts: { syncUrl?: boolean } = {}) {
 window.addEventListener("popstate", () => {
   if (!catalogLoadedOnce) return;
   const next = parseUrlViewState(window.location.search);
-  const sportChanged = next.sport !== state.agendaSport;
+  state.channelCategory = next.category;
   state.section = next.section;
   state.group = next.group;
-  state.agendaSport = next.sport;
+  state.agendaDay = next.day;
+  state.agendaSportGroup = next.sportGroup;
+  state.agendaCompetition = next.competition;
+  state.agendaFrom = next.from;
+  state.agendaTo = next.to;
   state.agendaShowFinished = next.finished;
-  const targetTab: DeskTab = next.tab === "agenda" && state.catalog.events.length > 0 ? "agenda" : "channels";
+
+  let targetTab: DeskTab = next.tab;
+  let shouldReplaceUrl = false;
+  if (targetTab === "admin" && !canManageCatalog(state.sessionRole)) {
+    targetTab = "channels";
+    shouldReplaceUrl = true;
+  } else if (targetTab === "agenda" && state.catalog.events.length === 0) {
+    targetTab = "channels";
+  }
+
   setDeskTab(targetTab, { syncUrl: false });
-  if (targetTab === "agenda" && sportChanged) {
-    void agenda.refresh();
+  if (shouldReplaceUrl) {
+    syncCurrentViewToUrl("replace");
   }
 });
 
@@ -337,14 +396,19 @@ let agendaForced = false;
 function syncAgendaTab() {
   const hasEvents = state.catalog.events.length > 0;
   if (hasEvents) agendaForced = false;
-  const show = agendaDeskTabVisible({
+  const showAgenda = agendaDeskTabVisible({
     hasEvents,
     agendaForced,
     activeDeskTab: state.activeDeskTab,
   });
-  dom.deskTabs.hidden = !show;
-  dom.tabAgenda.hidden = !show;
-  applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, show);
+  const isAdmin = canManageCatalog(state.sessionRole);
+  dom.tabAgenda.hidden = !showAgenda;
+  dom.tabAdmin.hidden = !isAdmin;
+  dom.deskTabs.hidden = !deskTabsBarVisible({
+    agendaVisible: showAgenda,
+    role: state.sessionRole,
+  });
+  applyAgendaAddWrap(state.sessionRole, dom.agendaAddWrap, dom.agendaAddFirst, showAgenda);
 }
 
 const engineBadge = createEngineBadgeController();
@@ -357,6 +421,7 @@ dom.themeButton.addEventListener("click", toggleStoredTheme);
 
 dom.tabChannels.addEventListener("click", () => setDeskTab("channels"));
 dom.tabAgenda.addEventListener("click", () => setDeskTab("agenda"));
+dom.tabAdmin.addEventListener("click", () => setDeskTab("admin"));
 dom.agendaAddFirst.addEventListener("click", () => {
   agendaForced = true;
   setDeskTab("agenda");
@@ -379,13 +444,17 @@ function captureDialogReturnFocus(dialog: HTMLDialogElement) {
   }
 }
 
-function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
+function bindModalBackdropAndFocus(
+  dialog: HTMLDialogElement,
+  opts: { onBeforeRestoreFocus?: () => void } = {},
+) {
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog) {
       dialog.close();
     }
   });
   dialog.addEventListener("close", () => {
+    opts.onBeforeRestoreFocus?.();
     syncModalScrollLock();
     const prev = dialogReturnFocus.get(dialog);
     dialogReturnFocus.delete(dialog);
@@ -410,7 +479,11 @@ function bindModalBackdropAndFocus(dialog: HTMLDialogElement) {
   });
 }
 
-bindModalBackdropAndFocus(dom.settingsDialog);
+bindModalBackdropAndFocus(dom.settingsDialog, {
+  onBeforeRestoreFocus: () => {
+    adminDock.mountInPanel();
+  },
+});
 bindModalBackdropAndFocus(dom.linkTvDialog);
 bindModalBackdropAndFocus(dom.channelDialog);
 
@@ -546,6 +619,8 @@ function signOutWithMessage(message?: string) {
   agenda.setVisible(false);
   engineBadge.stop();
   disposeLogoLoader();
+  adminDock.mountInPanel();
+  adminDock.closeAllDrawers();
   destroyAccountsPanel();
   destroyDevicesPanel();
   m3uSourcesPanel.clear();
@@ -555,7 +630,16 @@ function signOutWithMessage(message?: string) {
   catalogLoadedOnce = false;
   agendaForced = false;
   state.catalogOpError = "";
+  state.channelCategory = "all";
+  state.expandedSecondaryDials = false;
+  state.agendaDay = "today";
+  state.agendaSportGroup = "";
+  state.agendaCompetition = "";
+  state.agendaFrom = "";
+  state.agendaTo = "";
   state.agendaShowFinished = false;
+  dom.app.dataset.playerLayout = "idle";
+  dom.app.dataset.deskTab = "channels";
   const currentApi = state.api;
   unsubscribePlayerSnapshot?.();
   unsubscribePlayerSnapshot = null;
@@ -1080,6 +1164,9 @@ async function enter(
   });
 
   const chromeTargets = {
+    adminTools: dom.adminTools,
+    adminTab: dom.tabAdmin,
+    adminPanel: dom.panelAdmin,
     addForm: dom.addDrawer,
     importSection: dom.importDrawer,
     m3uSourcesSection: dom.m3uSourcesDrawer,
@@ -1095,8 +1182,12 @@ async function enter(
       state.sessionRole = role;
     },
     applyChrome: (role) => {
-      applyAdminChrome(role, chromeTargets);
       const isAdmin = role === "admin";
+      if (!isAdmin) {
+        adminDock.mountInPanel();
+        adminDock.closeAllDrawers();
+      }
+      applyAdminChrome(role, chromeTargets);
       engineBadge.setRole(role);
       dom.settingsTitle.textContent = isAdmin ? "Ajustes y canales" : "Ajustes";
       dom.sessionNote.textContent = isAdmin && serverCapabilities.manualLogin
@@ -1161,9 +1252,12 @@ async function enter(
   dom.pairLandingNotice.hidden = true;
   dom.pairLandingNotice.classList.remove("is-dismissible");
   dom.pairLandingNotice.replaceChildren();
-  const initialTab: DeskTab = state.activeDeskTab === "agenda" && state.catalog.events.length === 0 && !agendaForced
-    ? "channels"
-    : state.activeDeskTab;
+  let initialTab: DeskTab = state.activeDeskTab;
+  if (initialTab === "admin" && !canManageCatalog(state.sessionRole)) {
+    initialTab = "channels";
+  } else if (initialTab === "agenda" && state.catalog.events.length === 0 && !agendaForced) {
+    initialTab = "channels";
+  }
   setDeskTab(initialTab, { syncUrl: false });
   syncCurrentViewToUrl("replace");
   ui.renderStage();
@@ -1196,6 +1290,11 @@ function showGate() {
 function openSettings() {
   dom.addError.textContent = "";
   dom.importResult.textContent = "";
+  if (state.sessionRole === "admin") {
+    adminDock.mountInSettings();
+  } else {
+    adminDock.mountInPanel();
+  }
   if (!dom.settingsDialog.open) {
     captureDialogReturnFocus(dom.settingsDialog);
     dom.settingsDialog.showModal();
@@ -1243,6 +1342,9 @@ function syncFullscreenButton() {
   dom.fullscreenButton.setAttribute("aria-pressed", active ? "true" : "false");
   dom.fullscreenExit.hidden = !active;
   playerControls.syncFullscreen(active);
+  if (catalogLoadedOnce) {
+    ui.renderStage();
+  }
 }
 
 async function removeChannel(id: string) {

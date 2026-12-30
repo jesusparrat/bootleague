@@ -1,3 +1,5 @@
+import type { DeskTab } from "./app-state.ts";
+
 export type SessionRole = "admin" | "lector";
 
 /** Solo admin gestiona catálogo, emparejamiento y edición. null u otro valor: ocultar administración. */
@@ -13,6 +15,9 @@ export function parseSessionRole(body: unknown): SessionRole | null {
 }
 
 export type AdminChromeTargets = {
+  adminTools?: HTMLElement;
+  adminTab?: HTMLElement;
+  adminPanel?: HTMLElement;
   addForm: HTMLElement;
   importSection: HTMLElement;
   manageSection: HTMLElement;
@@ -33,6 +38,9 @@ function setAdminContainerVisible(el: HTMLElement | undefined, show: boolean): v
 
 export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeTargets): void {
   const show = canManageCatalog(role);
+  if (targets.adminTools) targets.adminTools.hidden = !show;
+  if (targets.adminTab) targets.adminTab.hidden = !show;
+  if (!show && targets.adminPanel) targets.adminPanel.hidden = true;
   setAdminContainerVisible(targets.addForm, show);
   setAdminContainerVisible(targets.importSection, show);
   setAdminContainerVisible(targets.m3uSourcesSection, show);
@@ -47,9 +55,16 @@ export function applyAdminChrome(role: SessionRole | null, targets: AdminChromeT
 export function agendaDeskTabVisible(input: {
   hasEvents: boolean;
   agendaForced: boolean;
-  activeDeskTab: "channels" | "agenda";
+  activeDeskTab: DeskTab;
 }): boolean {
   return input.hasEvents || input.agendaForced || input.activeDeskTab === "agenda";
+}
+
+export function deskTabsBarVisible(input: {
+  agendaVisible: boolean;
+  role: SessionRole | null;
+}): boolean {
+  return input.agendaVisible || canManageCatalog(input.role);
 }
 
 /**
