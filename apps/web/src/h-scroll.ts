@@ -190,16 +190,49 @@ export function attachHorizontalScrollControls(
     event.stopPropagation();
   };
 
+  function scrollTargetHorizontally(target: HTMLElement): void {
+    const maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+    if (maxScroll <= 0) return;
+
+    const scrollerRect = typeof scroller.getBoundingClientRect === "function"
+      ? scroller.getBoundingClientRect()
+      : null;
+    const targetRect = typeof target.getBoundingClientRect === "function"
+      ? target.getBoundingClientRect()
+      : null;
+
+    let nextScrollLeft: number | null = null;
+    if (scrollerRect && targetRect && scrollerRect.width > 0 && targetRect.width > 0) {
+      if (targetRect.left < scrollerRect.left) {
+        nextScrollLeft = scroller.scrollLeft + (targetRect.left - scrollerRect.left);
+      } else if (targetRect.right > scrollerRect.right) {
+        nextScrollLeft = scroller.scrollLeft + (targetRect.right - scrollerRect.right);
+      }
+    } else {
+      const targetLeft = target.offsetLeft;
+      const targetRight = targetLeft + target.offsetWidth;
+      if (targetLeft < scroller.scrollLeft) {
+        nextScrollLeft = targetLeft;
+      } else if (targetRight > scroller.scrollLeft + scroller.clientWidth) {
+        nextScrollLeft = targetRight - scroller.clientWidth;
+      }
+    }
+
+    if (nextScrollLeft === null) return;
+    const clamped = Math.max(0, Math.min(maxScroll, nextScrollLeft));
+    if (Math.abs(clamped - scroller.scrollLeft) < 1) return;
+    const behavior: ScrollBehavior = prefersReducedMotion() ? "auto" : "smooth";
+    if (typeof scroller.scrollTo === "function") {
+      scroller.scrollTo({ left: clamped, behavior });
+    } else {
+      scroller.scrollLeft = clamped;
+    }
+  }
+
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof HTMLElement) || !scroller.contains(target)) return;
-    if (typeof target.scrollIntoView === "function") {
-      target.scrollIntoView({
-        inline: "nearest",
-        block: "nearest",
-        behavior: prefersReducedMotion() ? "auto" : "smooth",
-      });
-    }
+    scrollTargetHorizontally(target);
     update();
   };
 

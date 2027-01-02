@@ -67,6 +67,7 @@ export type AuthenticatedAppController = {
     opts?: { silentUnauthorized?: boolean; prefetchedCatalog?: Catalog },
   ) => Promise<EnterOutcome>;
   showGate: () => void;
+  destroy: () => void;
 };
 
 let controllerInstance: AuthenticatedAppController | null = null;
@@ -227,6 +228,9 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     },
   });
 
+  let stageStickyResizeObserver: ResizeObserver | null = null;
+  let stageStickyResizeBound = false;
+
   function syncStageStickyHeight() {
     const h = dom.app.dataset.playerLayout === "active" && state.activeDeskTab !== "admin"
       ? Math.ceil(dom.stage.getBoundingClientRect().height)
@@ -234,10 +238,27 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     document.documentElement.style.setProperty("--stage-sticky-height", `${h}px`);
   }
 
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(syncStageStickyHeight).observe(dom.stage);
+  function bindStageStickyObservers() {
+    if (!stageStickyResizeObserver && typeof ResizeObserver === "function") {
+      stageStickyResizeObserver = new ResizeObserver(syncStageStickyHeight);
+      stageStickyResizeObserver.observe(dom.stage);
+    }
+    if (!stageStickyResizeBound) {
+      window.addEventListener("resize", syncStageStickyHeight);
+      stageStickyResizeBound = true;
+    }
+    syncStageStickyHeight();
   }
-  window.addEventListener("resize", syncStageStickyHeight);
+
+  function disposeStageStickyObservers() {
+    stageStickyResizeObserver?.disconnect();
+    stageStickyResizeObserver = null;
+    if (stageStickyResizeBound) {
+      window.removeEventListener("resize", syncStageStickyHeight);
+      stageStickyResizeBound = false;
+    }
+    document.documentElement.style.setProperty("--stage-sticky-height", "0px");
+  }
 
   function scrollStageIntoViewIfNeeded() {
     if (typeof window.getComputedStyle === "function" && window.getComputedStyle(dom.stage).position === "sticky") {
@@ -702,6 +723,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
 
   function signOutWithMessage(message?: string, opts: { revokeDevice?: boolean } = {}) {
     void fullscreen.exit();
+    disposeStageStickyObservers();
     closeSettings();
     closeLinkTvDialog();
     channelEditor.close();
@@ -1201,6 +1223,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
 
     if (flow.status === "catalog-error") {
       const error = flow.error;
+      const copyRole = state.sessionRole ?? (host.getCapabilities().ingress === "admin" ? "admin" : null);
       if (shouldClearTokenOnCatalogError(error)) {
         disposeLogoLoader();
         destroyAccountsPanel();
@@ -1210,11 +1233,11 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
         currentAuthToken = null;
         clearToken();
         showGate();
-        host.onShowGate(!opts.silentUnauthorized ? catalogEnterErrorMessage(error) : undefined);
+        host.onShowGate(!opts.silentUnauthorized ? catalogEnterErrorMessage(error, copyRole) : undefined);
         return "unauthorized";
       }
       const isNetworkOrServer = isRecoverableCatalogError(error);
-      const message = catalogEnterErrorMessage(error);
+      const message = catalogEnterErrorMessage(error, copyRole);
       if (isNetworkOrServer) {
         showCatalogRetryNotice(token, message);
         return "network-error";
@@ -1246,6 +1269,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     } else if (initialTab === "agenda" && state.catalog.events.length === 0 && !agendaForced) {
       initialTab = "channels";
     }
+    bindStageStickyObservers();
     setDeskTab(initialTab, { syncUrl: false });
     syncCurrentViewToUrl("replace");
     ui.renderStage();
@@ -1257,6 +1281,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
 
   function showGate() {
     stopCatalogAutoRetry();
+    disposeStageStickyObservers();
     agenda.setVisible(false);
     engineBadge.stop();
     destroyAccountsPanel();
@@ -1268,6 +1293,18 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     dom.linkTvSection.hidden = true;
     dom.linkTvOpen.hidden = true;
     dom.signoutButton.hidden = true;
+  }
+
+  function destroy() {
+    showGate();
+    disposeLogoLoader();
+    unsubscribePlayerSnapshot?.();
+    unsubscribePlayerSnapshot = null;
+    void state.player?.destroy();
+    state.player = null;
+    if (controllerInstance?.destroy === destroy) {
+      controllerInstance = null;
+    }
   }
 
   function openSettings() {
@@ -1352,6 +1389,6 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     }
   }
 
-  controllerInstance = { enter, showGate };
+  controllerInstance = { enter, showGate, destroy };
   return controllerInstance;
 }

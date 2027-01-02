@@ -1722,7 +1722,7 @@ textarea {
 
 .signal-legend[open] {
   border-color: var(--line);
-  background: var(--glass-base);
+  background: var(--surface);
   padding: 6px 10px 10px;
 }
 
@@ -1803,7 +1803,7 @@ textarea {
   display: inline-block;
   width: 8px;
   height: 10px;
-  border-radius: 1px;
+  border-radius: var(--radius);
   flex: none;
   transform: translateY(1px);
   background: var(--line-strong);

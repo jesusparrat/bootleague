@@ -154,4 +154,39 @@ describe("attachHorizontalScrollControls", () => {
 
     ctrl.destroy();
   });
+
+  it("focusin desplaza solo en horizontal sin llamar a scrollIntoView (evita mover la página en TV)", () => {
+    const env = installDom();
+    restoreDom = env.restore;
+    const scroller = env.doc.querySelector("#groups") as unknown as HTMLElement;
+    const chip = env.doc.createElement("button") as unknown as HTMLElement;
+    chip.textContent = "Motor";
+    scroller.append(chip);
+
+    let scrollLeft = 0;
+    let scrollIntoViewCalls = 0;
+    Object.defineProperty(scroller, "scrollWidth", { get: () => 500, configurable: true });
+    Object.defineProperty(scroller, "clientWidth", { get: () => 200, configurable: true });
+    Object.defineProperty(scroller, "scrollLeft", {
+      get: () => scrollLeft,
+      set: (v: number) => { scrollLeft = Math.max(0, Math.min(300, v)); },
+      configurable: true,
+    });
+    (scroller as unknown as { scrollTo: (opts: { left?: number }) => void }).scrollTo = (opts) => {
+      if (typeof opts.left === "number") scrollLeft = Math.max(0, Math.min(300, opts.left));
+    };
+    Object.defineProperty(chip, "offsetLeft", { get: () => 260, configurable: true });
+    Object.defineProperty(chip, "offsetWidth", { get: () => 80, configurable: true });
+    (chip as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {
+      scrollIntoViewCalls += 1;
+    };
+
+    const ctrl = attachHorizontalScrollControls(scroller, "grupos");
+    chip.dispatchEvent(new env.win.Event("focusin", { bubbles: true }));
+
+    assert.equal(scrollIntoViewCalls, 0);
+    assert.equal(scrollLeft, 140);
+
+    ctrl.destroy();
+  });
 });
