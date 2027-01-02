@@ -1,6 +1,6 @@
 import { getIncidentPlaybackRound, recordIncident } from "./diagnostics.ts";
 
-export const MANIFEST_DEADLINE_MS = 35_000;
+export const MANIFEST_DEADLINE_MS = 18_000;
 
 export type ManifestWaitOptions = {
   deadlineMs?: number;
@@ -48,7 +48,7 @@ export async function waitForPlayableManifest(
 ): Promise<boolean> {
   const deadlineMs = options.deadlineMs ?? MANIFEST_DEADLINE_MS;
   const retryMs = options.retryMs ?? 1_000;
-  const maxAttempts = options.maxAttempts ?? 25;
+  const maxAttempts = options.maxAttempts ?? 15;
   const playbackRound = getIncidentPlaybackRound();
 
   const deadline = new AbortController();

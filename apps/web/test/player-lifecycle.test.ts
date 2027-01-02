@@ -509,4 +509,103 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
 
     await player.destroy();
   });
+
+  it("HLS.js corta el arranque tras startupTimeoutMs si no llega manifiesto ni primer fotograma", async () => {
+    class HangingHls {
+      static isSupported() {
+        return true;
+      }
+      static Events = {
+        MANIFEST_PARSED: "manifestParsed",
+        FRAG_BUFFERED: "fragBuffered",
+        ERROR: "error",
+      };
+      on() { /* noop */ }
+      loadSource() { /* nunca emite MANIFEST_PARSED */ }
+      attachMedia() { /* noop */ }
+      destroy() { /* noop */ }
+      startLoad() { /* noop */ }
+      recoverMediaError() { /* noop */ }
+    }
+
+    const video = new FakeVideo();
+    const failures: PlayerFailure[] = [];
+    const released: Array<[string, string]> = [];
+    const api = makeApi({
+      release: async (sessionId, playbackId) => {
+        released.push([sessionId, playbackId]);
+      },
+    });
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      api,
+      "tok",
+      () => undefined,
+      {
+        loadHls: async () => ({ default: HangingHls as never }),
+        startupTimeoutMs: 60,
+        onFatal: (failure) => failures.push(failure),
+      },
+    );
+
+    await player.play("a".repeat(40), "Canal colgado");
+    await new Promise((resolve) => setTimeout(resolve, 140));
+
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]?.kind, "stream");
+    assert.match(failures[0]?.message ?? "", /no ha respondido a tiempo/i);
+    assert.deepEqual(released, [["sess-1", "pb-1"]]);
+    await player.destroy();
+  });
+
+  it("HLS.js ante 503 de manifiesto en arranque escala de inmediato a onFatal para failover", async () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    let startLoadCalls = 0;
+    class FailingStartupHls {
+      static isSupported() {
+        return true;
+      }
+      static Events = {
+        MANIFEST_PARSED: "manifestParsed",
+        FRAG_BUFFERED: "fragBuffered",
+        ERROR: "error",
+      };
+      on(event: string, fn: (...args: unknown[]) => void) {
+        listeners.set(event, fn);
+      }
+      loadSource() { /* noop */ }
+      attachMedia() { /* noop */ }
+      destroy() { /* noop */ }
+      startLoad() { startLoadCalls += 1; }
+      recoverMediaError() { /* noop */ }
+    }
+
+    const video = new FakeVideo();
+    const failures: PlayerFailure[] = [];
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      makeApi(),
+      "tok",
+      () => undefined,
+      {
+        loadHls: async () => ({ default: FailingStartupHls as never }),
+        onFatal: (failure) => failures.push(failure),
+      },
+    );
+
+    await player.play("a".repeat(40), "Canal 503");
+    listeners.get("error")?.("error", {
+      type: "networkError",
+      details: "manifestLoadError",
+      fatal: true,
+      response: { code: 503 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    assert.equal(startLoadCalls, 0);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]?.kind, "stream");
+    assert.equal(failures[0]?.status, 503);
+    await player.destroy();
+  });
 });

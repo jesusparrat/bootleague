@@ -25,6 +25,21 @@ export function resetPlaybackRound(state: AppState, manual: boolean): void {
   state.healthReportedForAttempt = false;
 }
 
+export function formatSourceProgressLabel(state: AppState): string | null {
+  const selection = activeSelection(state);
+  if (!selection) return null;
+  const playable = selection.sources.filter(isPlayableSource);
+  const total = playable.length;
+  if (total <= 1) return null;
+  if (!state.manualSourcePick && state.attemptedSourceIds.size > 0) {
+    const attempt = Math.min(total, Math.max(1, state.attemptedSourceIds.size));
+    return `Fuente ${attempt} de ${total}`;
+  }
+  const idx = playable.findIndex((item) => item.id === selection.source.id);
+  const pos = idx >= 0 ? idx + 1 : 1;
+  return `Fuente ${pos} de ${total}`;
+}
+
 export function handlePlayerState(
   state: AppState,
   ui: Pick<PlaybackUi, "renderStage">,
@@ -49,8 +64,11 @@ export function handlePlayerState(
   }
 
   state.playerState = playerState;
-  if (
+  const hasRealPlayback =
     playerState.phase === "playing"
+    && playerState.hasPlayedCurrentGeneration;
+  if (
+    hasRealPlayback
     && !state.healthReportedForAttempt
     && state.activeSourceId
     && state.api
@@ -124,9 +142,14 @@ export async function playSource(
     ui.renderStage();
     return;
   }
+  const progressLabel = formatSourceProgressLabel(state);
   state.playerState = {
     phase: "connecting",
-    message: "El motor está buscando pares.",
+    message: progressLabel
+      ? (options.keepRound
+        ? `${progressLabel} · Probando otra fuente...`
+        : `${progressLabel} · Conectando señal...`)
+      : "Conectando señal...",
     telemetry: null,
     hasPlayedCurrentGeneration: false,
     rebufferStalled: false,
@@ -215,9 +238,12 @@ export async function handlePlaybackFailure(
   });
 
   if (!next) {
+    const playableCount = selection.sources.filter(isPlayableSource).length;
     state.playerState = {
       phase: "error",
-      message: failure?.message || "Ninguna fuente de este canal ha respondido.",
+      message: playableCount > 1
+        ? "Ninguna fuente de este canal ha respondido."
+        : (failure?.message || "Ninguna fuente de este canal ha respondido."),
       telemetry,
       hasPlayedCurrentGeneration: false,
       rebufferStalled: false,
@@ -228,9 +254,13 @@ export async function handlePlaybackFailure(
     return;
   }
 
+  const nextPlayableCount = selection.sources.filter(isPlayableSource).length;
+  const nextAttemptNumber = Math.min(nextPlayableCount, state.attemptedSourceIds.size + 1);
   state.playerState = {
     phase: "connecting",
-    message: "Cambiando a otra fuente del canal.",
+    message: nextPlayableCount > 1
+      ? `Fuente ${nextAttemptNumber} de ${nextPlayableCount} · Probando otra fuente...`
+      : "Cambiando a otra fuente del canal.",
     telemetry,
     hasPlayedCurrentGeneration: false,
     rebufferStalled: false,

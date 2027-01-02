@@ -124,6 +124,7 @@ export type CreateApiOptions = {
 
 const READ_TIMEOUT_MS = 12_000;
 const STAT_TIMEOUT_MS = 10_000;
+const OPEN_SESSION_TIMEOUT_MS = 18_000;
 const LONG_OP_TIMEOUT_MS = 45_000;
 const CATALOG_CHECK_TIMEOUT_MS = 120_000;
 
@@ -470,7 +471,7 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       send<SessionResponse>(
         "/v1/sessions",
         { method: "POST", body: JSON.stringify({ aceId }) },
-        { timeoutMs: LONG_OP_TIMEOUT_MS },
+        { timeoutMs: OPEN_SESSION_TIMEOUT_MS },
       ),
     listAccounts: () =>
       send<ListAccountsResponse>("/v1/accounts", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),

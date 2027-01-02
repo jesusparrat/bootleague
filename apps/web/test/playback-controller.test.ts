@@ -6,11 +6,14 @@ import { createAppState } from "../src/app-state.ts";
 import { clearIncidents, getIncidentPlaybackRound, setIncidentPlaybackRound } from "../src/diagnostics.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 import {
+  formatSourceProgressLabel,
+  handlePlaybackFailure,
   handlePlayerState,
   playSource,
   resetPlaybackRound,
   stopPlayback,
 } from "../src/playback-controller.ts";
+import { LAST_CHANNEL_KEY } from "../src/constants.ts";
 import type { Player } from "../src/player.ts";
 
 const CHANNEL: Channel = {
@@ -372,5 +375,104 @@ describe("reporte de salud en playback-controller", () => {
       rebufferAnnounced: false,
     });
     assert.equal(reports.length, 3);
+  });
+});
+
+describe("continuar viendo y failover automático en playback-controller", () => {
+  it("solo guarda Continuar viendo al llegar a playing con primer fotograma real, nunca al pulsar", async () => {
+    const stored = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => stored.get(k) ?? null,
+        setItem: (k: string, v: string) => { stored.set(k, v); },
+        removeItem: (k: string) => { stored.delete(k); },
+      },
+    });
+    try {
+      const src = makeSource("66666666-6666-4666-8666-666666666666", "a");
+      const state = createAppState();
+      state.catalog = { version: 1, channels: [CHANNEL], sources: [src], events: [] };
+      state.api = { reportSourceHealth: async () => null } as unknown as Api;
+      state.player = {
+        play: async () => undefined,
+        resume: async () => undefined,
+        stop: async () => undefined,
+        destroy: async () => undefined,
+        currentAce: () => null,
+      } as Player;
+      const ui = { renderList() {}, renderStage() {} };
+
+      // Al pulsar el canal solo entra en connecting: no debe guardarse.
+      await playSource(state, ui, CHANNEL, src);
+      assert.equal(stored.has(LAST_CHANNEL_KEY), false);
+
+      // Si llega playing SIN primer fotograma (hasPlayedCurrentGeneration=false): tampoco se guarda.
+      handlePlayerState(state, ui, {
+        phase: "playing",
+        message: "Señal en marcha.",
+        telemetry: null,
+        hasPlayedCurrentGeneration: false,
+        rebufferStalled: false,
+        rebufferAnnounced: false,
+      });
+      assert.equal(stored.has(LAST_CHANNEL_KEY), false);
+
+      // Solo cuando llega playing CON primer fotograma real se guarda en localStorage.
+      handlePlayerState(state, ui, {
+        phase: "playing",
+        message: "Señal en marcha.",
+        telemetry: null,
+        hasPlayedCurrentGeneration: true,
+        rebufferStalled: false,
+        rebufferAnnounced: false,
+      });
+      assert.deepEqual(JSON.parse(stored.get(LAST_CHANNEL_KEY) ?? "null"), {
+        channelId: CHANNEL.id,
+        sourceId: src.id,
+      });
+    } finally {
+      if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    }
+  });
+
+  it("cambia automáticamente a la siguiente fuente fiable mostrando Fuente N de M y muestra error claro si fallan todas", async () => {
+    const src1 = makeSource("77777771-7777-4777-8777-777777777771", "a");
+    const src2 = makeSource("77777772-7777-4777-8777-777777777772", "b");
+    const src3 = makeSource("77777773-7777-4777-8777-777777777773", "c");
+    src2.priority = 1;
+    src3.priority = 2;
+
+    const playedAces: string[] = [];
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [src1, src2, src3], events: [] };
+    state.api = { reportSourceHealth: async () => null } as unknown as Api;
+    state.player = {
+      play: async (aceId: string) => { playedAces.push(aceId); },
+      resume: async () => undefined,
+      stop: async () => undefined,
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, src1, { manual: false });
+    assert.equal(formatSourceProgressLabel(state), "Fuente 1 de 3");
+    assert.match(state.playerState.message, /Fuente 1 de 3/);
+
+    await handlePlaybackFailure(state, ui, { kind: "stream", message: "Timeout", telemetry: null });
+    assert.equal(state.activeSourceId, src2.id);
+    assert.equal(formatSourceProgressLabel(state), "Fuente 2 de 3");
+    assert.match(state.playerState.message, /Fuente 2 de 3/);
+
+    await handlePlaybackFailure(state, ui, { kind: "stream", message: "503", telemetry: null });
+    assert.equal(state.activeSourceId, src3.id);
+    assert.equal(formatSourceProgressLabel(state), "Fuente 3 de 3");
+
+    await handlePlaybackFailure(state, ui, { kind: "stream", message: "503", telemetry: null });
+    assert.equal(state.playerState.phase, "error");
+    assert.equal(state.playerState.message, "Ninguna fuente de este canal ha respondido.");
+    assert.deepEqual(playedAces, [src1.acestreamId, src2.acestreamId, src3.acestreamId]);
   });
 });

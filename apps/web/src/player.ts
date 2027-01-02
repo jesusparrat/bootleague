@@ -39,6 +39,17 @@ export type PlayerPhase =
 
 export const REBUFFER_STALL_MS = 4500;
 export const REBUFFER_ANNOUNCE_MS = 1500;
+export const HLS_STARTUP_TIMEOUT_MS = 18_000;
+const HLS_STARTUP_TICK_MS = 1_000;
+
+const STARTUP_FATAL_HLS_DETAILS = new Set([
+  "manifestLoadError",
+  "manifestLoadTimeOut",
+  "manifestParsingError",
+  "levelLoadError",
+  "levelLoadTimeOut",
+  "levelEmptyError",
+]);
 
 export type PlayerState = {
   phase: PlayerPhase;
@@ -70,6 +81,7 @@ export type PlayerCallbacks = {
   onManualPause?: () => void;
   onSourceSwitch?: () => void;
   loadHls?: () => Promise<{ default: typeof HlsJs }>;
+  startupTimeoutMs?: number;
 };
 
 export type PlayerCapabilities = {
@@ -144,6 +156,7 @@ export function createPlayer(
   callbacks: PlayerCallbacks = {},
 ): Player {
   const loadHls = callbacks.loadHls ?? (() => import("hls.js"));
+  const startupTimeoutMs = callbacks.startupTimeoutMs ?? HLS_STARTUP_TIMEOUT_MS;
   const instanceOwner = Symbol("bootleague-player");
   let hls: HlsJs | null = null;
   let current: { aceId: string; playbackId: string; sessionId: string; manifestUrl: string } | null = null;
@@ -176,6 +189,8 @@ export function createPlayer(
   let nativeReloadUsed = false;
   let nativeStartupTimer: number | null = null;
   let nativeStartupAt = 0;
+  let hlsStartupTimer: number | null = null;
+  let hlsStartupAt = 0;
   let rebufferEpisode = 0;
   let rebufferEpisodeActive = false;
   let rebufferStallTimer: number | null = null;
@@ -321,6 +336,41 @@ export function createPlayer(
       window.clearInterval(nativeStartupTimer);
       nativeStartupTimer = null;
     }
+  }
+
+  function stopHlsStartupTimer() {
+    if (hlsStartupTimer !== null) {
+      window.clearInterval(hlsStartupTimer);
+      hlsStartupTimer = null;
+    }
+  }
+
+  function startHlsStartupTimer(mine: number) {
+    stopHlsStartupTimer();
+    if (startupTimeoutMs <= 0) return;
+    hlsStartupAt = Date.now();
+    const tickMs = Math.min(HLS_STARTUP_TICK_MS, Math.max(25, Math.floor(startupTimeoutMs / 2)));
+    hlsStartupTimer = window.setInterval(() => {
+      if (mine !== generation || !current || hasPlayedCurrentGeneration || phase === "ready") {
+        stopHlsStartupTimer();
+        return;
+      }
+      if (document.hidden) {
+        hlsStartupAt = Date.now();
+        return;
+      }
+      if (Date.now() - hlsStartupAt < startupTimeoutMs) return;
+      stopHlsStartupTimer();
+      recordIncident({
+        source: "hls",
+        detail: "Tiempo de arranque agotado sin primer fotograma.",
+      });
+      void invokeFatal(
+        mine,
+        "La fuente no ha respondido a tiempo.",
+        "stream",
+      );
+    }, tickMs);
   }
 
   /** Gracia de arranque P2P: solo hasta el primer `playing`. Pausada con la app oculta. */
@@ -481,6 +531,7 @@ export function createPlayer(
       nativeWatchdog = resetNativeWatchdog(nativeWatchdog, video.currentTime, Date.now());
     }
     nativeStartupAt = Date.now();
+    hlsStartupAt = Date.now();
     const sessionId = current?.sessionId;
     if (sessionId) {
       scheduleStatPoll(sessionId, generation);
@@ -496,6 +547,7 @@ export function createPlayer(
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();
+    stopHlsStartupTimer();
     clearRebufferTimers();
     rebufferEpisode += 1;
     preheatAbort?.abort();
@@ -523,16 +575,47 @@ export function createPlayer(
     return !switchingSource && Boolean(current) && activeVideoGeneration === generation;
   }
 
-  const onPlaying = () => {
-    if (!isVideoEventActive()) return;
+  function hasFirstVideoFrame(): boolean {
+    return typeof video.readyState !== "number" || video.readyState >= 2;
+  }
+
+  function confirmFirstFramePlayback(): void {
+    if (!isVideoEventActive() || video.paused || video.ended) return;
+    if (!hasFirstVideoFrame()) return;
     const wasFirstPlay = !hasPlayedCurrentGeneration;
     hasPlayedCurrentGeneration = true;
+    stopHlsStartupTimer();
     markHlsPlaying(hlsRecovery, Date.now());
     if (phase !== "playing" || wasFirstPlay) {
       emit({ phase: "playing", message: "Señal en marcha." });
     }
     if (nativeMode && current && nativeWatchdogGeneration !== generation) {
       startNativeWatchdog(generation);
+    }
+  }
+
+  const onPlaying = () => {
+    if (!isVideoEventActive()) return;
+    if (!hasFirstVideoFrame()) return;
+    const wasFirstPlay = !hasPlayedCurrentGeneration;
+    hasPlayedCurrentGeneration = true;
+    stopHlsStartupTimer();
+    markHlsPlaying(hlsRecovery, Date.now());
+    if (phase !== "playing" || wasFirstPlay) {
+      emit({ phase: "playing", message: "Señal en marcha." });
+    }
+    if (nativeMode && current && nativeWatchdogGeneration !== generation) {
+      startNativeWatchdog(generation);
+    }
+  };
+
+  const onLoadedData = () => {
+    confirmFirstFramePlayback();
+  };
+
+  const onTimeUpdate = () => {
+    if (!hasPlayedCurrentGeneration) {
+      confirmFirstFramePlayback();
     }
   };
 
@@ -621,12 +704,15 @@ export function createPlayer(
       nativeWatchdog = resetNativeWatchdog(nativeWatchdog, video.currentTime, Date.now());
     }
     nativeStartupAt = Date.now();
+    hlsStartupAt = Date.now();
   };
 
   ensureInlineVideoAttributes(video);
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onPageHide);
   video.addEventListener("playing", onPlaying);
+  video.addEventListener("loadeddata", onLoadedData);
+  video.addEventListener("timeupdate", onTimeUpdate);
   video.addEventListener("pause", onPause);
   video.addEventListener("waiting", onWaiting);
   video.addEventListener("stalled", onStalled);
@@ -645,6 +731,7 @@ export function createPlayer(
     stopStatPolling();
     stopNetworkRetry();
     stopNativeWatchdog();
+    stopHlsStartupTimer();
     preheatAbort?.abort();
     preheatAbort = null;
     nativeMode = false;
@@ -748,6 +835,8 @@ export function createPlayer(
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       video.removeEventListener("playing", onPlaying);
+      video.removeEventListener("loadeddata", onLoadedData);
+      video.removeEventListener("timeupdate", onTimeUpdate);
       video.removeEventListener("pause", onPause);
       video.removeEventListener("waiting", onWaiting);
       video.removeEventListener("stalled", onStalled);
@@ -850,12 +939,13 @@ export function createPlayer(
 
             const player = new Hls({
               enableWorker: true,
-              manifestLoadingTimeOut: 20_000,
-              manifestLoadingMaxRetry: 12,
+              manifestLoadingTimeOut: 8_000,
+              manifestLoadingMaxRetry: 4,
               manifestLoadingRetryDelay: 1_000,
               manifestLoadingMaxRetryTimeout: 2_000,
-              levelLoadingMaxRetry: 6,
-              fragLoadingMaxRetry: 6,
+              levelLoadingTimeOut: 8_000,
+              levelLoadingMaxRetry: 3,
+              fragLoadingMaxRetry: 4,
               xhrSetup(xhr) {
                 xhr.withCredentials = true;
                 if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
@@ -873,9 +963,12 @@ export function createPlayer(
               video.play().then(() => {
                 if (mine !== generation) return;
                 markHlsPlaying(hlsRecovery, Date.now());
-                emit({ phase: "playing", message: "Señal en marcha." });
+                if (hasFirstVideoFrame() && hasPlayedCurrentGeneration) {
+                  emit({ phase: "playing", message: "Señal en marcha." });
+                }
               }).catch(() => {
                 if (mine !== generation) return;
+                stopHlsStartupTimer();
                 emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
               });
             });
@@ -933,6 +1026,21 @@ export function createPlayer(
                 );
                 return;
               }
+              const isStartupUpstreamFailure =
+                !hasPlayedCurrentGeneration
+                && (
+                  (typeof status === "number" && status >= 500)
+                  || (details.details !== undefined && STARTUP_FATAL_HLS_DETAILS.has(details.details))
+                );
+              if (isStartupUpstreamFailure) {
+                void invokeFatal(
+                  mine,
+                  "La fuente no ha entregado vídeo a tiempo.",
+                  "stream",
+                  status,
+                );
+                return;
+              }
               const decision = decideHlsFatalError(data, hlsRecovery, Date.now(), bufferAheadSec());
               if (decision.action === "micro-cut") {
                 stopNetworkRetry();
@@ -964,6 +1072,7 @@ export function createPlayer(
             });
 
             activeVideoGeneration = mine;
+            startHlsStartupTimer(mine);
             player.loadSource(session.manifestUrl);
             player.attachMedia(video);
             setMediaMetadata(title, mediaHandlers, instanceOwner);
@@ -1041,9 +1150,12 @@ export function createPlayer(
         try {
           await video.play();
           if (mine !== generation) return;
-          emit({ phase: "playing", message: "Señal en marcha." });
+          if (hasFirstVideoFrame() && hasPlayedCurrentGeneration) {
+            emit({ phase: "playing", message: "Señal en marcha." });
+          }
         } catch {
           if (mine !== generation) return;
+          stopNativeStartup();
           emit({ phase: "ready", message: "Señal lista. Pulsa para reproducir." });
         }
       } catch (error) {
