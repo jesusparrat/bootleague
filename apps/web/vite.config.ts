@@ -12,8 +12,18 @@ export default defineConfig({
   },
   build: {
     outDir: "dist",
-    sourcemap: true,
+    sourcemap: false,
     target: "es2022",
     assetsInlineLimit: 0,
+    rollupOptions: {
+      output: {
+        chunkFileNames(chunkInfo) {
+          if (!chunkInfo.isEntry) {
+            return "assets/app/[name]-[hash].js";
+          }
+          return "assets/[name]-[hash].js";
+        },
+      },
+    },
   },
 });

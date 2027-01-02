@@ -42,7 +42,7 @@ describe("smoke-live helpers", () => {
         "--limit",
         "2",
         "--channels",
-        "DAZN,F1",
+        "Arena,F1",
         "--min-ok",
         "2",
         "--timeout-ms",
@@ -53,7 +53,7 @@ describe("smoke-live helpers", () => {
       assert.equal(args.baseUrl, "https://ejemplo.test");
       assert.equal(args.token, "secreto");
       assert.equal(args.limit, 2);
-      assert.deepEqual(args.channels, ["DAZN", "F1"]);
+      assert.deepEqual(args.channels, ["Arena", "F1"]);
       assert.equal(args.minOk, 2);
       assert.equal(args.timeoutMs, 5000);
       assert.equal(args.attempts, 3);
@@ -155,7 +155,7 @@ describe("smoke-live helpers", () => {
     const catalog = {
       channels: [
         { id: "c1", name: "Otros" },
-        { id: "c2", name: "DAZN Liga" },
+        { id: "c2", name: "Arena Liga" },
         { id: "c3", name: "F1 TV" },
       ],
       sources: [
@@ -164,9 +164,9 @@ describe("smoke-live helpers", () => {
         { id: "s3", channelId: "c3", acestreamId: ace, label: "C", priority: 0 },
       ],
     };
-    const picked = pickTargets(catalog, { limit: 2, channelFilters: ["dazn"] });
+    const picked = pickTargets(catalog, { limit: 2, channelFilters: ["arena"] });
     assert.equal(picked.length, 2);
-    assert.equal(picked[0].channel.name, "DAZN Liga");
+    assert.equal(picked[0].channel.name, "Arena Liga");
   });
 
   it("firstSegmentUrl resuelve rutas relativas", () => {

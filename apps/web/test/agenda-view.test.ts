@@ -15,7 +15,7 @@ import {
 function makeEvent(partial: Partial<AgendaEvent> & Pick<AgendaEvent, "id" | "title" | "startsAt">): AgendaEvent {
   return {
     sport: "football",
-    competition: "LaLiga",
+    competition: "Liga Nacional",
     home: null,
     away: null,
     timeKnown: true,
@@ -123,16 +123,16 @@ describe("agenda-view (día de servicio Madrid, grupos visuales, competiciones y
   });
 
   it("formatCompactChannelLabel abrevia nombres largos preservando siempre el número final de canal", () => {
-    assert.equal(formatCompactChannelLabel("DAZN 1"), "DAZN 1");
+    assert.equal(formatCompactChannelLabel("Red Alfa 1"), "Red Alfa 1");
     assert.equal(formatCompactChannelLabel("NBA TV"), "NBA TV");
-    assert.equal(formatCompactChannelLabel("Eurosport 4K"), "Eurosport 4K");
-    assert.equal(formatCompactChannelLabel("DAZN Baloncesto"), "DAZN Bal.");
-    assert.equal(formatCompactChannelLabel("DAZN Baloncesto 2"), "DAZN Bal. 2");
-    assert.equal(formatCompactChannelLabel("M+ Liga De Campeones 2"), "M+ Camp. 2");
-    assert.equal(formatCompactChannelLabel("M+ Liga De Campeones 3"), "M+ Camp. 3");
-    assert.equal(formatCompactChannelLabel("M+ Deportes 3"), "M+ Deportes 3");
-    assert.equal(formatCompactChannelLabel("M+ Deportes 10"), "M+ Dep. 10");
-    assert.equal(formatCompactChannelLabel("LaLiga TV Hypermotion 10"), "Hyper. 10");
+    assert.equal(formatCompactChannelLabel("Canal Sur 4K"), "Canal Sur 4K");
+    assert.equal(formatCompactChannelLabel("Alfa Baloncesto"), "Alfa Bal.");
+    assert.equal(formatCompactChannelLabel("Alfa Baloncesto 2"), "Alfa Bal. 2");
+    assert.equal(formatCompactChannelLabel("Red Liga De Campeones 2"), "Red Camp. 2");
+    assert.equal(formatCompactChannelLabel("Red Liga De Campeones 3"), "Red Camp. 3");
+    assert.equal(formatCompactChannelLabel("A+ Deportes 3"), "A+ Deportes 3");
+    assert.equal(formatCompactChannelLabel("Red Deportes 10"), "Red Dep. 10");
+    assert.equal(formatCompactChannelLabel("Canal Deporte 10"), "Canal Depo… 10");
     const longGeneric = formatCompactChannelLabel("Canal Deportivo Super Largo 7");
     assert.equal(longGeneric.endsWith(" 7"), true);
     assert.ok(longGeneric.length <= 14);

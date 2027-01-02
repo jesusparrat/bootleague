@@ -55,19 +55,13 @@ Además, `GatewayUrl.kt` **solo acepta `http://` en loopback local** (`localhost
 
 ### Emparejamiento rápido (Device Flow)
 
-1. Si la compilación incluye `BOOTLEAGUE_DEFAULT_SERVER_URL`, la tele arranca lista con ese servidor y solo tienes que pulsar **Obtener código para vincular** (sin escribir con el mando). También puedes pulsar **Cambiar servidor** para elegir del historial de URLs o escribir otra dirección.
+1. En el primer arranque, introduce la URL HTTPS de tu servidor (el APK no lleva ningún dominio horneado) o elige una dirección del historial si ya conectaste antes, y pulsa **Obtener código para vincular**.
 2. En tu móvil abre BootLeague > **Ajustes** > **Vincular TV** e introduce el código de 8 caracteres (`XXXX-XXXX`).
 3. La tele recibe y guarda su token de lector automáticamente.
 
 Para administración en red privada también existe el modo **Clave manual**, con **Probar conexión** (`GET /v1/catalog`) antes de **Guardar y continuar**.
 
-### Servidor por defecto en build (`BOOTLEAGUE_DEFAULT_SERVER_URL`)
-
-El workflow `.github/workflows/android-tv.yml` acepta la Repository Variable opcional `BOOTLEAGUE_DEFAULT_SERVER_URL` e inyecta su valor en `BuildConfig.DEFAULT_SERVER_URL`.
-
-- **Dato público:** esta URL queda incrustada en texto plano dentro del APK. Nunca incluyas tokens, credenciales (`user:pass@`) ni rutas privadas.
-- **Validación estricta en compilación y ejecución:** `app/build.gradle.kts` valida `BOOTLEAGUE_DEFAULT_SERVER_URL` **antes** de llamar a `buildConfigField()` y falla la compilación si contiene `userinfo` (`usuario:clave@`), query, fragmento, esquema no HTTP(S) o HTTP fuera de loopback, impidiendo que se empaqueten credenciales en `BuildConfig` ni en el APK. En ejecución, `DefaultServerConfig.sanitize()` vuelve a validar el valor.
-- **Sin autoconexión:** aunque haya servidor por defecto, la app nunca abre conexiones ni inicia el flujo de vinculación automáticamente al arrancar; siempre requiere acción explícita del usuario.
+Los dispositivos ya configurados conservan su URL y token cifrado en preferencias locales tras cualquier actualización OTA. El comprobador OTA consulta directamente `latest.json` en GitHub Releases por HTTPS, sin depender de ningún dominio horneado en el APK.
 
 ## Uso con mando
 

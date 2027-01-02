@@ -7,12 +7,12 @@ Guía rápida para operar y recuperar BootLeague en el servidor doméstico (Wind
 ## 1. Reinicio del equipo Windows y comprobación de contenedores
 
 1. Abre **Docker Desktop** (espera a que el icono muestre estado en ejecución).
-2. Comprueba contenedores, salud interna y borde público:
+2. Comprueba contenedores, salud interna y borde público (`/health` y `/health/ready` en `127.0.0.1:8080` exigen sesión con `Authorization: Bearer`; el healthcheck interno de Docker ya usa `BOOTLEAGUE_TOKEN` dentro del contenedor):
    ```powershell
    Set-Location "<REPO>"
    docker compose --env-file .env --env-file "<OPS>\.env.public" `
      -f compose.yaml -f compose.engine.yaml -f deploy/public/compose.option-a.yaml -f compose.gluetun.example.yaml ps
-   curl.exe -sS http://127.0.0.1:8080/health/ready
+   curl.exe -sS -H "Authorization: Bearer <BOOTLEAGUE_TOKEN>" http://127.0.0.1:8080/health/ready
    curl.exe -sS https://<TU_DOMINIO>:8443/health/live
    ```
 3. Si algún contenedor no levantó tras el reinicio:
@@ -98,5 +98,6 @@ Todos los backups se cifran con **AES-256-GCM + Scrypt** con passphrase interact
 
 ## 6. Comprobación final de salud y reproducción de prueba
 
-1. Verifica `/health/ready` en local (`127.0.0.1:8080`) y `/health/live` en el dominio público (`https://<TU_DOMINIO>:8443/health/live`).
-2. Abre la PWA desde un móvil en 4G/5G (sin Tailscale) o la app Android TV `v0.3.5+`, inicia un canal del catálogo durante 30 segundos y confirma en el panel privado que la sesión abre y se cierra limpiamente al salir.
+1. Verifica `/health/ready` en local (`127.0.0.1:8080` con cabecera `Authorization: Bearer`) y `/health/live` en el dominio público (`https://<TU_DOMINIO>:8443/health/live`).
+2. Comprueba que `https://<TU_DOMINIO>:8443/robots.txt` devuelve `Disallow: /` y que la portada sin sesión no expone información interna.
+3. Abre la PWA desde un móvil en 4G/5G (sin Tailscale) o la app Android TV, inicia un canal del catálogo durante 30 segundos y confirma en el panel privado que la sesión abre y se cierra limpiamente al salir. Al cerrar sesión desde Ajustes, el dispositivo queda revocado en el servidor.

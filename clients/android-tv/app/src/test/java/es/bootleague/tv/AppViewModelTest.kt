@@ -282,19 +282,19 @@ class AppViewModelTest {
     }
 
     @Test
-    fun channelsForHome_respetaOrdenPorMarcaYFavoritosEnChipDedicado() {
+    fun channelsForHome_respetaOrdenYFavoritosEnChipDedicado() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
-        val chDazn2 = es.bootleague.tv.domain.Channel(id = "dazn2", name = "DAZN 2", group = "DAZN")
-        val chVamos = es.bootleague.tv.domain.Channel(id = "vamos", name = "M+ #Vamos", group = "DEPORTES")
-        val chDazn1 = es.bootleague.tv.domain.Channel(id = "dazn1", name = "DAZN 1", group = "DAZN")
-        val chMdep3 = es.bootleague.tv.domain.Channel(id = "mdep3", name = "M+ Deportes 3", group = "DEPORTES")
+        val chArena2 = es.bootleague.tv.domain.Channel(id = "arena2", name = "Arena 2", group = "DEPORTES", order = 2)
+        val chTenis = es.bootleague.tv.domain.Channel(id = "tenis", name = "Pista Tenis", group = "TENIS")
+        val chArena1 = es.bootleague.tv.domain.Channel(id = "arena1", name = "Arena 1", group = "DEPORTES", order = 1)
+        val chMulti3 = es.bootleague.tv.domain.Channel(id = "multi3", name = "Eurosport 3", group = "EUROSPORT")
         val chLa1 = es.bootleague.tv.domain.Channel(id = "la1", name = "La 1", group = "TDT", section = "tdt")
         val sources = listOf(
-            es.bootleague.tv.domain.Source(id = "s-d2", channelId = "dazn2", acestreamId = "sintetico-d2"),
-            es.bootleague.tv.domain.Source(id = "s-v", channelId = "vamos", acestreamId = "sintetico-v"),
-            es.bootleague.tv.domain.Source(id = "s-d1", channelId = "dazn1", acestreamId = "sintetico-d1"),
-            es.bootleague.tv.domain.Source(id = "s-m3", channelId = "mdep3", acestreamId = "sintetico-m3"),
+            es.bootleague.tv.domain.Source(id = "s-a2", channelId = "arena2", acestreamId = "sintetico-a2"),
+            es.bootleague.tv.domain.Source(id = "s-t", channelId = "tenis", acestreamId = "sintetico-t"),
+            es.bootleague.tv.domain.Source(id = "s-a1", channelId = "arena1", acestreamId = "sintetico-a1"),
+            es.bootleague.tv.domain.Source(id = "s-m3", channelId = "multi3", acestreamId = "sintetico-m3"),
             es.bootleague.tv.domain.Source(
                 id = "s-la1",
                 channelId = "la1",
@@ -305,28 +305,34 @@ class AppViewModelTest {
         )
         vm.setCatalogForTesting(
             es.bootleague.tv.domain.Catalog(
-                channels = listOf(chDazn2, chVamos, chDazn1, chMdep3, chLa1),
+                channels = listOf(chArena2, chTenis, chArena1, chMulti3, chLa1),
                 sources = sources,
             ),
         )
 
-        // En Multideporte: M+ #Vamos -> DAZN 1 -> DAZN 2 (M+ Deportes 3 queda plegado)
+        // En Multideporte: Arena 1 (order 1) -> Arena 2 (order 2) -> Pista Tenis; Eurosport 3 queda plegado en Eurosport
         vm.selectChannelCategory(
             es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Multisport),
         )
-        assertEquals(listOf("vamos", "dazn1", "dazn2"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("arena1", "arena2", "tenis"), vm.channelsForHome().map { it.channel.id })
+        vm.selectChannelCategory(
+            es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Eurosport),
+        )
         assertEquals(1, vm.channelListView().hiddenSecondaryCount)
+        vm.selectChannelCategory(
+            es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Multisport),
+        )
 
-        // Marcar DAZN 1 como favorito NO rompe el orden consecutivo en Multideporte
-        vm.toggleFavoriteChannel("dazn1")
-        assertEquals(listOf("vamos", "dazn1", "dazn2"), vm.channelsForHome().map { it.channel.id })
+        // Marcar Arena 1 como favorito NO rompe el orden consecutivo en Multideporte
+        vm.toggleFavoriteChannel("arena1")
+        assertEquals(listOf("arena1", "arena2", "tenis"), vm.channelsForHome().map { it.channel.id })
 
         // Favoritos vive en su chip dedicado
         vm.selectChannelCategory(es.bootleague.tv.domain.ChannelCategoryFilter.Favorites)
-        assertEquals(listOf("dazn1"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("arena1"), vm.channelsForHome().map { it.channel.id })
 
         // Al quitar el último favorito vuelve limpiamente a Todos (incluyendo TDT HLS directo)
-        vm.toggleFavoriteChannel("dazn1")
+        vm.toggleFavoriteChannel("arena1")
         assertEquals(es.bootleague.tv.domain.ChannelCategoryFilter.All, vm.home.value.selectedChannelCategory)
         assertTrue(vm.channelsForHome().any { it.channel.id == "la1" })
 
@@ -462,5 +468,99 @@ class AppViewModelTest {
             Dispatchers.resetMain()
             Dispatchers.setMain(UnconfinedTestDispatcher())
         }
+    }
+
+    @Test
+    fun unlinkDevice_llamaLogoutConBearerAntesDeBorrarPrefs() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"version":1,"channels":[],"sources":[],"events":[]}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"events":[]}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        server.enqueue(MockResponse().setBody("""{"ok":true}""").setHeader("Content-Type", "application/json"))
+        server.start()
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            val gatewayUrl = server.url("/").toString().trimEnd('/')
+            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+            vm.updateGatewayUrl(gatewayUrl)
+            vm.updateToken("token-lector-tv")
+            vm.saveConnection()
+            withTimeout(5_000) {
+                while (!vm.hasSavedConnection()) {
+                    delay(10)
+                }
+            }
+
+            val catalogRequest = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(catalogRequest != null)
+            assertEquals("GET", catalogRequest!!.method)
+            assertEquals("/v1/catalog", catalogRequest.path)
+
+            val eventsRequest = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(eventsRequest != null)
+            assertEquals("GET", eventsRequest!!.method)
+            assertEquals("/v1/events", eventsRequest.path)
+
+            vm.unlinkDevice()
+            assertFalse(vm.hasSavedConnection())
+            assertEquals(AppScreen.Settings, vm.screen.value)
+
+            val recorded = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(recorded != null)
+            assertEquals("POST", recorded!!.method)
+            assertEquals("/v1/auth/logout", recorded.path)
+            assertEquals("Bearer token-lector-tv", recorded.getHeader("Authorization"))
+        } finally {
+            vmClear(appContext())
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unlinkDevice_falloDeRedNoImpideElBorradoLocal() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        val gatewayUrl = server.url("/").toString().trimEnd('/')
+        server.shutdown()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+        vm.updateGatewayUrl(gatewayUrl)
+        vm.updateToken("token-lector-tv")
+        vm.saveConnection()
+        withTimeout(5_000) {
+            while (!vm.hasSavedConnection()) {
+                delay(10)
+            }
+        }
+
+        vm.unlinkDevice()
+        assertFalse(vm.hasSavedConnection())
+        assertEquals(AppScreen.Settings, vm.screen.value)
+        assertEquals("", vm.connection.value.token)
+        vmClear(app)
+    }
+
+    private fun appContext(): Application = ApplicationProvider.getApplicationContext()
+
+    private fun vmClear(app: Application) {
+        app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
     }
 }

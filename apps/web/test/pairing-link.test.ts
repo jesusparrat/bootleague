@@ -14,8 +14,8 @@ import {
 
 describe("enlace ?pair= y auto-vinculación", () => {
   it("arma un enlace con el código y nunca con un token", () => {
-    const url = pairingShareUrl("https://msi-jesus.tailba89b3.ts.net", "123456");
-    assert.equal(url, "https://msi-jesus.tailba89b3.ts.net/?pair=123456");
+    const url = pairingShareUrl("https://tv.example.ts.net", "123456");
+    assert.equal(url, "https://tv.example.ts.net/?pair=123456");
     assert.equal(url.includes("token"), false);
   });
 

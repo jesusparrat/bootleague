@@ -11,6 +11,7 @@ import es.bootleague.tv.ConnectionAuthMode
 import es.bootleague.tv.prefs.ConnectionPreferences
 import es.bootleague.tv.prefs.TestTokenCipherRule
 import es.bootleague.tv.update.MainDispatcherRule
+import es.bootleague.tv.update.OtaUpdateRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -147,15 +148,13 @@ class DefaultServerConfigTest {
             error("no debería ejecutarse automáticamente")
         }
         try {
-            // El campo BuildConfig.DEFAULT_SERVER_URL existe y siempre produce un valor seguro (vacío o HTTPS/loopback).
-            val sanitizedBuildDefault = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
+            // El APK no debe llevar ningún dominio por defecto horneado en BuildConfig.
             assertTrue(
-                sanitizedBuildDefault.isEmpty() ||
-                    sanitizedBuildDefault.startsWith("https://") ||
-                    sanitizedBuildDefault.startsWith("http://127.0.0.1") ||
-                    sanitizedBuildDefault.startsWith("http://localhost") ||
-                    sanitizedBuildDefault.startsWith("http://[::1]"),
+                "BuildConfig no debe declarar DEFAULT_SERVER_URL",
+                BuildConfig::class.java.declaredFields.none { it.name == "DEFAULT_SERVER_URL" },
             )
+            assertEquals("", vm.connection.value.defaultServerUrl)
+            assertEquals("", vm.connection.value.gatewayUrl)
 
             vm.configureDefaultServerForTesting("https://familia.example.com:8443/")
             scheduler.runCurrent()
@@ -177,6 +176,31 @@ class DefaultServerConfigTest {
         } finally {
             vm.viewModelScope.cancel()
             scheduler.runCurrent()
+        }
+    }
+
+    @Test
+    fun dispositivoInstaladoConservaUrlGuardadaTrasActualizacionSinDominioYOtaUsaGithub() {
+        val prefs = ConnectionPreferences(app)
+        assertTrue(prefs.save("https://casa.ejemplo.test:8443", "token-instalado"))
+
+        val vm = AppViewModel(app)
+        try {
+            assertEquals(AppScreen.Home, vm.screen.value)
+            assertTrue(vm.hasSavedConnection())
+            assertEquals("", vm.connection.value.defaultServerUrl)
+            assertEquals("https://casa.ejemplo.test:8443", vm.connection.value.gatewayUrl)
+            assertEquals("token-instalado", vm.connection.value.token)
+            assertTrue(vm.connection.value.serverHistory.contains("https://casa.ejemplo.test:8443"))
+
+            // El OTA comprueba GitHub Releases directamente y nunca depende de un dominio horneado.
+            assertEquals(
+                "https://github.com/jesusparrat/bootleague/releases/latest/download/latest.json",
+                OtaUpdateRepository.LATEST_JSON_URL,
+            )
+        } finally {
+            vm.clearForTesting()
+            vm.viewModelScope.cancel()
         }
     }
 }

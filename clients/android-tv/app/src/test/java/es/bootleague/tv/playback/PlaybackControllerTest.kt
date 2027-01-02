@@ -893,7 +893,7 @@ class PlaybackControllerTest {
             cleanupDispatcher = dispatcher,
         )
 
-        val ch = testChannel("a", "DAZN LaLiga")
+        val ch = testChannel("a", "Red Arena Liga")
         val s1 = aceSource("s1", "a", "ace-1", priority = 1)
         val s2 = aceSource("s2", "a", "ace-2", priority = 2)
 

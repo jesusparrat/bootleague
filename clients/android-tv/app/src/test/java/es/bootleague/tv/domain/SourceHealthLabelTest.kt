@@ -129,9 +129,9 @@ class SourceHealthLabelTest {
 
     @Test
     fun channelInitialsHandlesMultiWordAndSingleWordNames() {
-        assertEquals("D1", ChannelLogoCache.channelInitials("DAZN 1"))
-        assertEquals("ML", ChannelLogoCache.channelInitials("Movistar LaLiga"))
-        assertEquals("TE", ChannelLogoCache.channelInitials("Teledeporte"))
+        assertEquals("A1", ChannelLogoCache.channelInitials("Arena 1"))
+        assertEquals("RN", ChannelLogoCache.channelInitials("Red Norte"))
+        assertEquals("CA", ChannelLogoCache.channelInitials("Canal"))
         assertEquals("?", ChannelLogoCache.channelInitials("   "))
     }
 

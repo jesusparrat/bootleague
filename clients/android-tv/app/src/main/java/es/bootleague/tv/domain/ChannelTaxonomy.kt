@@ -105,9 +105,8 @@ object ChannelTaxonomy {
     val CHANNEL_CATEGORY_ORDER: List<ChannelCategory> = ChannelCategory.entries
 
     /**
-     * Whitelist positiva estricta de los 7 canales TDT del inventario real.
-     * Incluye solo variantes de escritura y espaciado de esos 7 nombres.
-     * Nunca incluye marcas de suscripción (M+, Movistar+, DAZN, Eurosport, Sky, ESPN...).
+     * Lista positiva de canales TDT gratuitos en abierto y sus variantes de escritura.
+     * Excluye canales de suscripción de pago.
      */
     val TDT_ALLOWLIST: Set<String> = linkedSetOf(
         "la 1",
@@ -123,7 +122,7 @@ object ChannelTaxonomy {
 
     /**
      * Tabla explícita de familias normalizadas para plegar canales secundarios (modo fail-open).
-     * DAZN 1 y DAZN 2 son siempre principales; 4K por sí solo nunca marca secundario.
+     * 4K por sí solo nunca marca un canal como secundario.
      */
     val SECONDARY_DIAL_RULES: List<SecondaryDialRule> = listOf(
         SecondaryDialRule(
@@ -346,7 +345,7 @@ object ChannelTaxonomy {
                 ChannelCategory.Basketball
             }
 
-            // 3. TDT: whitelist positiva estricta (7 canales del inventario) sin marcas premium
+            // 3. TDT: lista positiva de canales TDT gratuitos sin marcas premium
             !isPremium && TDT_ALLOWLIST.contains(nameFolded) -> ChannelCategory.Tdt
 
             // 4. Eurosport dedicado (1, 2, 4K, 3)

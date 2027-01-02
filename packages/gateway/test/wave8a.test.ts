@@ -19,7 +19,7 @@ function makeEvent(id: string, startsAt: string): AgendaEvent {
     startsAt,
     timeKnown: true,
     durationEstMin: 110,
-    broadcasters: ["DAZN LaLiga"],
+    broadcasters: ["Red Arena Liga"],
     source: "manual",
     confidence: "confirmed",
   };

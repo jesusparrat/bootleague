@@ -5,11 +5,9 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import es.bootleague.tv.AppScreen
 import es.bootleague.tv.AppViewModel
-import es.bootleague.tv.BuildConfig
 import es.bootleague.tv.ConnectionAuthMode
 import es.bootleague.tv.HomeFocusResolver
 import es.bootleague.tv.HomeFocusTarget
-import es.bootleague.tv.connection.DefaultServerConfig
 import es.bootleague.tv.domain.AgendaEvent
 import es.bootleague.tv.domain.Channel
 import es.bootleague.tv.domain.MadridServiceDay
@@ -132,7 +130,7 @@ class Wave9UiBehaviorTest {
         assertEquals("", connPrefs.readGatewayUrl())
         assertNull(connPrefs.readToken())
         assertEquals(AppScreen.Settings, vm.screen.value)
-        assertEquals(DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL), vm.connection.value.gatewayUrl)
+        assertEquals("", vm.connection.value.gatewayUrl)
         assertEquals("", vm.connection.value.token)
         assertEquals(ConnectionAuthMode.DeviceFlow, vm.connection.value.authMode)
         assertNull(vm.clientOrNull())
@@ -204,8 +202,8 @@ class Wave9UiBehaviorTest {
 
     @Test
     fun agendaListModelBuildsSlotSubheadersAndCountsAllHeadersInFlatIndex() {
-        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
-        val c2 = Channel(id = "ch2", name = "M+ Liga", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena Liga", group = "Deportes")
+        val c2 = Channel(id = "ch2", name = "Red Norte Liga", group = "Deportes")
         // 2026-12-26 en Europe/Madrid (UTC+1):
         // 16:00Z = 17:00 CET -> Tarde
         // 20:00Z = 21:00 CET -> Noche
@@ -213,7 +211,7 @@ class Wave9UiBehaviorTest {
         val eTarde = AgendaEvent(
             id = "ev_tarde",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido Tarde",
             startsAt = "2026-12-26T16:00:00Z",
             timeKnown = true,
@@ -222,7 +220,7 @@ class Wave9UiBehaviorTest {
         val eNoche = AgendaEvent(
             id = "ev_noche",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido Noche",
             startsAt = "2026-12-26T20:00:00Z",
             timeKnown = true,
@@ -309,11 +307,11 @@ class Wave9UiBehaviorTest {
 
     @Test
     fun agendaTabFocusesFirstActionableEventWhenEnteringFromChannelCardAndIgnoresClockTick() {
-        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena Liga", group = "Deportes")
         val eSinCanal = AgendaEvent(
             id = "ev_sin_canal",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido sin canal",
             startsAt = "2026-12-26T16:00:00Z",
             timeKnown = true,
@@ -322,7 +320,7 @@ class Wave9UiBehaviorTest {
         val eConCanal = AgendaEvent(
             id = "ev_con_canal",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido con canal",
             startsAt = "2026-12-26T20:00:00Z",
             timeKnown = true,
@@ -435,11 +433,11 @@ class Wave9UiBehaviorTest {
 
     @Test
     fun agendaTabRetriesInitialFocusWhenActionableRowArrivesLaterWithoutStealingOnClockTick() {
-        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena Liga", group = "Deportes")
         val eSinCanal = AgendaEvent(
             id = "ev_sin_canal",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido sin canal",
             startsAt = "2026-12-26T16:00:00Z",
             timeKnown = true,
@@ -448,7 +446,7 @@ class Wave9UiBehaviorTest {
         val eConCanal = AgendaEvent(
             id = "ev_con_canal",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido con canal",
             startsAt = "2026-12-26T20:00:00Z",
             timeKnown = true,

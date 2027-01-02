@@ -45,10 +45,10 @@ describe("sortChannelsForDisplay y order opcional", () => {
 
   it("sin favoritos ni order preserva el orden original del catálogo antes que A-Z ciego", () => {
     const channels = [
-      ch("c-1", "Movistar LaLiga"),
-      ch("c-2", "DAZN F1"),
-      ch("c-3", "La 1"),
-      ch("c-4", "Antena 3"),
+      ch("c-1", "Red Norte Liga"),
+      ch("c-2", "Circuito Motor F1"),
+      ch("c-3", "Canal Uno"),
+      ch("c-4", "Canal Tres"),
     ];
 
     const sorted = sortChannelsForDisplay(channels);

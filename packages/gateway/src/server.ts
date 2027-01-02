@@ -93,7 +93,7 @@ import {
   isMutatingMethod,
 } from "./publicIngress.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
-import { serveStatic } from "./static.ts";
+import { isAuthenticatedAssetPath, serveStatic } from "./static.ts";
 import { normalizeRateLimitIpKey, resolveClientIp } from "./trustedProxy.ts";
 
 const TOKEN_IN_QUERY = "La clave no se acepta en la query. Usa la cabecera Authorization: Bearer.";
@@ -444,6 +444,55 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     );
   }
 
+  function authorizeAuthenticatedAsset(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ingress: IngressKind,
+  ): boolean {
+    const authHeader = headerOne(req.headers.authorization) ?? undefined;
+    const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+    const hasAuthHeader = Boolean(authHeader?.trim());
+
+    if (hasAuthHeader) {
+      const authResult = authStore.resolveBearer(authHeader, config.token);
+      if (!authResult.ok) {
+        sendJson(res, 401, { error: "No autorizado." });
+        return false;
+      }
+      if (
+        ingress === "public" &&
+        (authResult.ctx.isMaster || authResult.ctx.role !== "lector" || !authResult.ctx.accountId)
+      ) {
+        sendJson(res, 401, { error: "No autorizado." });
+        return false;
+      }
+      authStore.touchLastSeen(authResult.ctx.deviceId, config.clock.now());
+      return true;
+    }
+
+    const cookieResolved = resolveSessionCookie(req, res, cookieHeader, ingress);
+    if (cookieResolved) return true;
+
+    if (sessionCookies.hasCookie(cookieHeader)) {
+      appendSetCookie(res, clearSessionSetCookie(secureCookieFor(req, ingress)));
+    }
+    sendJson(res, 401, { error: "No autorizado." });
+    return false;
+  }
+
+  async function serveAuthenticatedAsset(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+    ingress: IngressKind,
+  ): Promise<void> {
+    if (!authorizeAuthenticatedAsset(req, res, ingress)) return;
+    const served = await serveStatic(config.webRoot!, pathname, res, {
+      cacheControl: "private, no-store",
+    });
+    if (!served) sendJson(res, 404, { error: "No existe." });
+  }
+
   function resolveSessionCookie(
     req: IncomingMessage,
     res: ServerResponse,
@@ -559,13 +608,49 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     });
   }
 
-  function handleLogout(
+  async function handleLogout(
     req: IncomingMessage,
     res: ServerResponse,
     ingress: IngressKind,
     hasBearer: boolean,
-  ): void {
-    if (!hasBearer && !requireCsrf(req, res, ingress)) return;
+  ): Promise<void> {
+    const authHeader = headerOne(req.headers.authorization) ?? undefined;
+    const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+    let targetDeviceId: string | null = null;
+
+    if (hasBearer) {
+      const authResult = authStore.resolveBearer(authHeader, config.token);
+      if (authResult.ok && !authResult.ctx.isMaster) {
+        if (ingress === "admin" || (authResult.ctx.role === "lector" && Boolean(authResult.ctx.accountId))) {
+          targetDeviceId = authResult.ctx.deviceId;
+        }
+      }
+    } else {
+      if (!requireCsrf(req, res, ingress)) return;
+      if (cookieHeader) {
+        const cookieResolved = resolveSessionCookie(req, res, cookieHeader, ingress, {
+          deferSideEffects: true,
+        });
+        if (cookieResolved && !cookieResolved.ctx.isMaster) {
+          targetDeviceId = cookieResolved.ctx.deviceId;
+        }
+      }
+    }
+
+    if (targetDeviceId) {
+      const revoked = authStore.revokeDevice(
+        targetDeviceId,
+        new Date(config.clock.now()).toISOString(),
+        { allowLastAdmin: true },
+      );
+      if (revoked.ok) {
+        abortStreamsForDevice(targetDeviceId);
+        await sessions.releaseDevice(targetDeviceId);
+        publicApiLimiter.deleteKey(targetDeviceId);
+        publicHlsLimiter.deleteKey(targetDeviceId);
+      }
+    }
+
     const secure = secureCookieFor(req, ingress);
     appendSetCookie(res, clearSessionSetCookie(secure));
     appendSetCookie(res, clearHlsSetCookie(secure));
@@ -907,6 +992,32 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
     if (req.method === "GET" && (url.pathname === "/health/ready" || url.pathname === "/health")) {
+      const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+      const authHeader = headerOne(req.headers.authorization) ?? undefined;
+      const hasAuthHeader = Boolean(authHeader?.trim());
+      let authorized = false;
+
+      if (hasAuthHeader) {
+        const authResult = authStore.resolveBearer(authHeader, config.token);
+        if (authResult.ok) {
+          authorized = true;
+          authStore.touchLastSeen(authResult.ctx.deviceId, config.clock.now());
+        }
+      } else {
+        const cookieResolved = resolveSessionCookie(req, res, cookieHeader, "admin");
+        if (cookieResolved) {
+          authorized = true;
+        }
+      }
+
+      if (!authorized) {
+        if (!hasAuthHeader && sessionCookies.hasCookie(cookieHeader)) {
+          appendSetCookie(res, clearSessionSetCookie(secureCookieFor(req, "admin")));
+        }
+        sendJson(res, 401, { error: "No autorizado." });
+        return;
+      }
+
       const engineState = await engineStatus();
       const body = {
         status: engineState.ok ? "ok" : "degraded",
@@ -941,7 +1052,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
 
     if (req.method === "POST" && url.pathname === "/v1/auth/logout") {
       const hasBearer = Boolean(headerOne(req.headers.authorization)?.trim());
-      handleLogout(req, res, "admin", hasBearer);
+      await handleLogout(req, res, "admin", hasBearer);
       return;
     }
 
@@ -1022,10 +1133,21 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       const served = await serveStatic(config.webRoot, url.pathname, res);
       if (served) return;
     }
+    if (req.method === "GET" && url.pathname === "/robots.txt") {
+      const body = "User-agent: *\nDisallow: /\n";
+      res.writeHead(200, {
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": Buffer.byteLength(body),
+        "cache-control": "public, max-age=86400",
+      });
+      res.end(body);
+      return;
+    }
     sendJson(res, 404, { error: "No existe." });
   }
 
   async function handlePublic(req: IncomingMessage, res: ServerResponse, url: URL) {
+    res.setHeader("x-robots-tag", "noindex, nofollow");
     if (hasUnsafeRawPath(req.url, url.pathname)) {
       sendJson(res, 404, { error: "No existe." });
       return;
@@ -1043,6 +1165,16 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sendJson(res, 200, { status: "live" });
       return;
     }
+    if (route.kind === "robots") {
+      const body = "User-agent: *\nDisallow: /\n";
+      res.writeHead(200, {
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": Buffer.byteLength(body),
+        "cache-control": "public, max-age=86400",
+      });
+      res.end(body);
+      return;
+    }
     if (route.kind === "capabilities") {
       sendJson(res, 200, capabilitiesFor("public"));
       return;
@@ -1053,7 +1185,7 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
     }
     if (route.kind === "auth_logout") {
       const hasBearer = Boolean(headerOne(req.headers.authorization)?.trim());
-      handleLogout(req, res, "public", hasBearer);
+      await handleLogout(req, res, "public", hasBearer);
       return;
     }
     if (route.kind === "device_flow_start") {
@@ -1065,6 +1197,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
     if (route.kind === "static") {
+      if (isAuthenticatedAssetPath(url.pathname)) {
+        await serveAuthenticatedAsset(req, res, url.pathname, "public");
+        return;
+      }
       const served = await serveStatic(config.webRoot!, url.pathname, res);
       if (!served) sendJson(res, 404, { error: "No existe." });
       return;

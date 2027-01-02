@@ -1,5 +1,4 @@
 import { LAST_DARK_PALETTE_KEY, PALETTE_KEY, THEME_KEY } from "./constants.ts";
-import { dom } from "./dom.ts";
 
 export type Theme = "light" | "dark";
 
@@ -186,9 +185,17 @@ export function resolvedPalette(): PaletteId {
 export function syncThemeButton(): void {
   const current = resolvedTheme();
   const palette = paletteById(resolvedPalette());
-  dom.themeButton.textContent = themeLabel(current);
-  if (dom.themeColor) {
-    dom.themeColor.content = palette.mode === current ? palette.bg : themeColor(current);
+  const themeButton = typeof document.querySelector === "function"
+    ? document.querySelector<HTMLButtonElement>("#theme")
+    : null;
+  if (themeButton) {
+    themeButton.textContent = themeLabel(current);
+  }
+  const themeColorMeta = typeof document.querySelector === "function"
+    ? document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    : null;
+  if (themeColorMeta) {
+    themeColorMeta.content = palette.mode === current ? palette.bg : themeColor(current);
   }
 }
 

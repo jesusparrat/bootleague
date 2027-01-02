@@ -35,9 +35,13 @@ describe("auth y cors", () => {
       const ok = await fetch(`${stack.base}/v1/stats`, { headers: headers() });
       assert.equal(ok.status, 200);
       assert.equal(logs.some((line) => line.includes(TOKEN)), false);
-      const ready = await fetch(`${stack.base}/health/ready`);
+      const unauthReady = await fetch(`${stack.base}/health/ready`);
+      assert.equal(unauthReady.status, 401);
+      const unauthHealth = await fetch(`${stack.base}/health`);
+      assert.equal(unauthHealth.status, 401);
+      const ready = await fetch(`${stack.base}/health/ready`, { headers: headers() });
       assert.equal(ready.status, 200);
-      const live = await (await fetch(`${stack.base}/health`)).json() as { engine: { version: string } };
+      const live = await (await fetch(`${stack.base}/health`, { headers: headers() })).json() as { engine: { version: string } };
       assert.equal(live.engine.version, "mock-1");
     } finally {
       console.log = original;
@@ -48,14 +52,14 @@ describe("auth y cors", () => {
   it("el origen permitido se refleja con credenciales y el resto no, nunca con asterisco", async () => {
     const stack = await startStack({ origins: "https://salon.casa" });
     try {
-      const allowed = await fetch(`${stack.base}/health`, { headers: { origin: "https://salon.casa" } });
+      const allowed = await fetch(`${stack.base}/health/live`, { headers: { origin: "https://salon.casa" } });
       assert.equal(allowed.headers.get("access-control-allow-origin"), "https://salon.casa");
       assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
       assert.equal(
         allowed.headers.get("access-control-expose-headers"),
         "X-BootLeague-Upstream-Reason",
       );
-      const denied = await fetch(`${stack.base}/health`, { headers: { origin: "https://otro.example" } });
+      const denied = await fetch(`${stack.base}/health/live`, { headers: { origin: "https://otro.example" } });
       assert.equal(denied.headers.get("access-control-allow-origin"), null);
       assert.equal(denied.headers.get("access-control-allow-credentials"), null);
       const preflight = await fetch(`${stack.base}/v1/stats`, { method: "OPTIONS", headers: { origin: "https://otro.example" } });
@@ -79,7 +83,7 @@ describe("auth y cors", () => {
     assert.equal(ok.token, "clave-real-de-casa-123456");
   });
 
-  it("/health y /health/ready no exponen stats ni aceId sin autenticación", async () => {
+  it("/health y /health/ready exigen sesión en admin y nunca exponen stats ni aceId", async () => {
     const stack = await startStack();
     try {
       const id = ace("f");
@@ -87,7 +91,9 @@ describe("auth y cors", () => {
       assert.equal(opened.response.status, 201);
 
       for (const route of ["/health", "/health/ready"]) {
-        const response = await fetch(`${stack.base}${route}`);
+        const unauth = await fetch(`${stack.base}${route}`);
+        assert.equal(unauth.status, 401);
+        const response = await fetch(`${stack.base}${route}`, { headers: headers() });
         assert.equal(response.status, 200);
         const text = await response.text();
         assert.equal(text.includes(id), false);

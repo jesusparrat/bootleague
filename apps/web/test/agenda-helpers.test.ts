@@ -27,7 +27,7 @@ describe("helpers de agenda y salud", () => {
   });
 
   it("parsea listas CSV y JSON de importación de agenda", () => {
-    assert.deepEqual(parseCsvList("DAZN, Movistar , , "), ["DAZN", "Movistar"]);
+    assert.deepEqual(parseCsvList("Red Alfa, Red Beta , , "), ["Red Alfa", "Red Beta"]);
     assert.equal(sportLabel("f1"), "Fórmula 1");
 
     const fromArray = parseAgendaImportPayload(

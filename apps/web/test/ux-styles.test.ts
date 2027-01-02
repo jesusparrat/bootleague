@@ -3,21 +3,32 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 
+import { APP_SHELL_FULL_HTML } from "../src/app-shell.ts";
+
 describe("invariantes UX 8B-2", () => {
   const webRoot = resolve(import.meta.dirname, "..");
   const indexHtml = readFileSync(resolve(webRoot, "index.html"), "utf8");
+  const fullHtml = `${indexHtml}\n${APP_SHELL_FULL_HTML}`;
   const stylesCss = readFileSync(resolve(webRoot, "src/styles.css"), "utf8");
   const mainTs = readFileSync(resolve(webRoot, "src/main.ts"), "utf8");
+  const authAppTs = readFileSync(resolve(webRoot, "src/authenticated-app.ts"), "utf8");
+  const combinedAppTs = `${mainTs}\n${authAppTs}`;
+
+  it("portada anónima neutra: index.html sin sesión no menciona Fútbol, Canales, Agenda ni Admin", () => {
+    assert.match(indexHtml, /BootLeague/);
+    assert.match(indexHtml, /name="robots" content="noindex, nofollow"/);
+    assert.doesNotMatch(indexHtml, /\b(?:f[uú]tbol|canales|agenda|admin|m3u)\b/i);
+  });
 
   it("activa viewport-fit=cover, reserva #devices-panel-slot y mantiene un único botón #fullscreen", () => {
     assert.match(indexHtml, /viewport-fit=cover/);
-    assert.match(indexHtml, /id="devices-panel-slot"/);
-    const fullscreenMatches = indexHtml.match(/id="fullscreen"/g) ?? [];
+    assert.match(fullHtml, /id="devices-panel-slot"/);
+    const fullscreenMatches = fullHtml.match(/id="fullscreen"/g) ?? [];
     assert.equal(fullscreenMatches.length, 1);
   });
 
   it("elimina la carga de Doto sin uso en main.ts", () => {
-    assert.doesNotMatch(mainTs, /@fontsource-variable\/doto/);
+    assert.doesNotMatch(combinedAppTs, /@fontsource-variable\/doto/);
   });
 
   it("aplica sticky en .stage solo en móvil portrait <= 640px con dvh y nunca en ventanas medias de PC", () => {
@@ -115,20 +126,20 @@ describe("invariantes UX 8B-2", () => {
       "catalog-check-drawer",
       "diagnostics-drawer",
     ]) {
-      const matches = indexHtml.match(new RegExp(`id="${id}"`, "g")) ?? [];
-      assert.equal(matches.length, 1, `Debe existir exactamente un #${id} en index.html`);
+      const matches = fullHtml.match(new RegExp(`id="${id}"`, "g")) ?? [];
+      assert.equal(matches.length, 1, `Debe existir exactamente un #${id} en el shell montado`);
     }
 
-    assert.doesNotMatch(indexHtml, /id="agenda-show-finished"/);
-    assert.doesNotMatch(indexHtml, /id="agenda-filter-clear"/);
+    assert.doesNotMatch(fullHtml, /id="agenda-show-finished"/);
+    assert.doesNotMatch(fullHtml, /id="agenda-filter-clear"/);
 
-    const adminToolsPos = indexHtml.indexOf('id="admin-tools"');
-    const accountsPos = indexHtml.indexOf('id="accounts-panel-slot"');
-    const devicesPos = indexHtml.indexOf('id="devices-panel-slot"');
-    const addPos = indexHtml.indexOf('id="add-drawer"');
-    const linkTvPos = indexHtml.indexOf('id="link-tv-section"');
-    const sessionPos = indexHtml.indexOf('id="session-drawer"');
-    const settingsAdminSlotPos = indexHtml.indexOf('id="settings-admin-slot"');
+    const adminToolsPos = fullHtml.indexOf('id="admin-tools"');
+    const accountsPos = fullHtml.indexOf('id="accounts-panel-slot"');
+    const devicesPos = fullHtml.indexOf('id="devices-panel-slot"');
+    const addPos = fullHtml.indexOf('id="add-drawer"');
+    const linkTvPos = fullHtml.indexOf('id="link-tv-section"');
+    const sessionPos = fullHtml.indexOf('id="session-drawer"');
+    const settingsAdminSlotPos = fullHtml.indexOf('id="settings-admin-slot"');
     assert.ok(adminToolsPos > 0 && adminToolsPos < accountsPos);
     assert.ok(accountsPos < devicesPos);
     assert.ok(devicesPos < addPos);
@@ -139,10 +150,10 @@ describe("invariantes UX 8B-2", () => {
   it("copy público agnóstico, sin jerga 'diales' en UI y vigencia de sesión compatible con TTL", () => {
     const renderChannelsTs = readFileSync(resolve(webRoot, "src/render-channels.ts"), "utf8");
     assert.doesNotMatch(renderChannelsTs, /Mostrar más diales|Ocultar más diales/i);
-    assert.doesNotMatch(indexHtml, /hasta que cierres sesión/i);
-    assert.doesNotMatch(mainTs, /hasta que cierres sesión/i);
-    assert.match(indexHtml, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
-    assert.match(mainTs, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
+    assert.doesNotMatch(fullHtml, /hasta que cierres sesión/i);
+    assert.doesNotMatch(combinedAppTs, /hasta que cierres sesión/i);
+    assert.match(fullHtml, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
+    assert.match(combinedAppTs, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
     assert.match(indexHtml, /Para entrar desde este dispositivo necesitas un enlace de invitación/);
     assert.doesNotMatch(indexHtml, /Para entrar desde este móvil/);
   });
