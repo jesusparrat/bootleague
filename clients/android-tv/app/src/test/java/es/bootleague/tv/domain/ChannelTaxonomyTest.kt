@@ -239,7 +239,7 @@ class ChannelTaxonomyTest {
             category = ChannelCategoryFilter.Category(ChannelCategory.Multisport),
         )
         assertEquals(
-            listOf("tennis", "deporte1", "deporte2", "golf"),
+            listOf("deporte1", "deporte2", "golf", "tennis"),
             multiView.visibleRows.map { it.channel.id },
         )
         assertEquals(
@@ -254,7 +254,7 @@ class ChannelTaxonomyTest {
             category = ChannelCategoryFilter.Category(ChannelCategory.Multisport),
             subcategory = "tennis-golf",
         )
-        assertEquals(listOf("tennis", "golf"), tennisGolfOnly.visibleRows.map { it.channel.id })
+        assertEquals(listOf("golf", "tennis"), tennisGolfOnly.visibleRows.map { it.channel.id })
 
         // Cero duplicados en Todos aunque NBA TV pertenezca a Baloncesto y USA
         val allView = ChannelTaxonomy.buildChannelListView(
