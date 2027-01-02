@@ -103,9 +103,9 @@ class EventMatchingTest {
         val accentEvent = event("e2", sport = "football", broadcasters = listOf("Fútbol Int"))
         assertEquals(listOf("ch-sport-only"), prepared.match(accentEvent).map { it.id })
 
-        // Respaldo por deporte cuando ninguna emisora coincide
+        // Respaldo por deporte cuando ninguna emisora coincide (ordenado por nombre normalizado)
         val fallbackEvent = event("e3", sport = "nba", broadcasters = listOf("Emisora Desconocida"))
-        assertEquals(listOf("ch-norte-deportes", "ch-nba"), prepared.match(fallbackEvent).map { it.id })
+        assertEquals(listOf("ch-nba", "ch-norte-deportes"), prepared.match(fallbackEvent).map { it.id })
     }
 
     @Test
