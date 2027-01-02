@@ -125,6 +125,23 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     onUnauthorized(message: string) {
       signOutWithMessage(message);
     },
+    async confirmSession() {
+      if (!state.api) return "unknown" as const;
+      try {
+        await state.api.me();
+        return "valid" as const;
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          return "invalid" as const;
+        }
+        return "unknown" as const;
+      }
+    },
+    async recoverPlaybackAuth() {
+      const pair = activeSelection(state);
+      if (!pair || !state.api) return;
+      await playSource(state, ui, pair.channel, pair.source, { manual: state.manualSourcePick });
+    },
   };
 
   let logoLoader: LogoLoader | null = null;
@@ -656,7 +673,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
 
   let catalogLoadedOnce = false;
 
-  function signOutWithMessage(message?: string) {
+  function signOutWithMessage(message?: string, opts: { revokeDevice?: boolean } = {}) {
     void fullscreen.exit();
     closeSettings();
     closeLinkTvDialog();
@@ -691,8 +708,12 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     const currentApi = state.api;
     unsubscribePlayerSnapshot?.();
     unsubscribePlayerSnapshot = null;
+    const revokeDevice = opts.revokeDevice === true;
     void (currentApi
-      ? Promise.allSettled([currentApi.clearHlsAuth(), currentApi.logout()])
+      ? Promise.allSettled([
+        currentApi.clearHlsAuth(),
+        ...(revokeDevice ? [currentApi.logout()] : []),
+      ])
       : Promise.resolve())
       .then(() => state.player?.destroy())
       .then(() => {
@@ -722,7 +743,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
   }
 
   function signOut() {
-    signOutWithMessage();
+    signOutWithMessage(undefined, { revokeDevice: true });
   }
 
   dom.logoutButton.addEventListener("click", signOut);
@@ -1134,6 +1155,19 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
         return me;
       },
     });
+
+    if (flow.status === "unauthorized") {
+      disposeLogoLoader();
+      destroyAccountsPanel();
+      destroyDevicesPanel();
+      state.currentDeviceId = null;
+      state.currentAccountId = null;
+      currentAuthToken = null;
+      clearToken();
+      showGate();
+      host.onShowGate(!opts.silentUnauthorized ? "Tu sesión ha caducado o ha sido revocada." : undefined);
+      return "unauthorized";
+    }
 
     if (flow.status === "catalog-error") {
       const error = flow.error;

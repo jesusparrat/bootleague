@@ -43,12 +43,14 @@ import type {
 
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES, parseCapabilities } from "./capabilities.ts";
 import {
+  BOOT_RETRY_DELAYS_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   fetchWithTimeout,
+  isRecoverableLoadStatus,
   isTimeoutError,
-  isTransientStatus,
   READ_RETRY_DELAYS_MS,
   retryTransient,
+  retryWaitMs,
   type FetchLike,
 } from "./net-retry.ts";
 
@@ -122,26 +124,76 @@ const STAT_TIMEOUT_MS = 10_000;
 const LONG_OP_TIMEOUT_MS = 45_000;
 const CATALOG_CHECK_TIMEOUT_MS = 120_000;
 
+export type FetchCapabilitiesOptions = {
+  retryDelaysMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
+  maxAttempts?: number;
+};
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export async function fetchCapabilities(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
+  options: FetchCapabilitiesOptions = {},
 ): Promise<CapabilitiesResponse> {
-  try {
-    const response = await fetchWithTimeout(
-      fetchImpl,
-      "/v1/capabilities",
-      {
-        method: "GET",
-        cache: "no-store",
-        credentials: "same-origin",
-      },
-      DEFAULT_REQUEST_TIMEOUT_MS,
-    );
-    if (!response.ok) return DEFAULT_FAIL_CLOSED_CAPABILITIES;
-    const text = await response.text();
-    return parseCapabilities(text ? (JSON.parse(text) as unknown) : null);
-  } catch {
-    return DEFAULT_FAIL_CLOSED_CAPABILITIES;
+  const delays = options.retryDelaysMs ?? BOOT_RETRY_DELAYS_MS;
+  const sleep = options.sleep ?? defaultSleep;
+  const maxAttempts = options.maxAttempts ?? delays.length + 1;
+  let attempt = 0;
+  let lastError: unknown;
+  while (attempt < maxAttempts) {
+    attempt += 1;
+    try {
+      const response = await fetchWithTimeout(
+        fetchImpl,
+        "/v1/capabilities",
+        {
+          method: "GET",
+          cache: "no-store",
+          credentials: "same-origin",
+        },
+        DEFAULT_REQUEST_TIMEOUT_MS,
+      );
+      if (response.ok) {
+        const text = await response.text();
+        try {
+          return parseCapabilities(text ? (JSON.parse(text) as unknown) : null);
+        } catch {
+          return DEFAULT_FAIL_CLOSED_CAPABILITIES;
+        }
+      }
+      const retryAfterSec = parseRetryAfterSec(response.headers.get("retry-after"));
+      lastError = new ApiError(
+        "No se han podido leer las capacidades del servidor.",
+        response.status,
+        undefined,
+        undefined,
+        retryAfterSec,
+      );
+      if (!isRecoverableLoadStatus(response.status) || attempt >= maxAttempts) {
+        throw lastError;
+      }
+      await sleep(retryWaitMs(delays[attempt - 1] ?? delays[delays.length - 1] ?? 0, retryAfterSec));
+    } catch (error) {
+      if (error instanceof ApiError && error.status !== 0 && !isRecoverableLoadStatus(error.status)) {
+        throw error;
+      }
+      lastError = error;
+      if (attempt >= maxAttempts) {
+        if (error instanceof ApiError) throw error;
+        throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
+      }
+      if (error instanceof ApiError && error.status !== 0) {
+        continue;
+      }
+      const retryAfterSec = error instanceof ApiError ? error.retryAfterSec : undefined;
+      await sleep(retryWaitMs(delays[attempt - 1] ?? delays[delays.length - 1] ?? 0, retryAfterSec));
+    }
   }
+  if (lastError instanceof ApiError) throw lastError;
+  throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
 }
 
 export function inviteErrorMessage(status: number, code?: string, fallback?: string): string {
@@ -249,6 +301,7 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
         response.status,
         typeof data.code === "string" ? data.code : undefined,
         response.headers.get("x-bootleague-upstream-reason") ?? undefined,
+        parseRetryAfterSec(response.headers.get("retry-after")),
       );
     }
     return data as T;
@@ -265,7 +318,7 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       shouldRetry: (error) => {
         if (init?.signal?.aborted) return false;
         if (!(error instanceof ApiError)) return false;
-        return error.status === 0 || isTransientStatus(error.status);
+        return isRecoverableLoadStatus(error.status);
       },
     });
   }

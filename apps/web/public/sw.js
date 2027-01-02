@@ -48,7 +48,11 @@ async function networkThenCache(request) {
 async function authenticatedAsset(request) {
   const cache = await caches.open(SHELL);
   try {
-    const response = await fetch(request);
+    let response = await fetch(request);
+    if (!response.ok && (response.status === 401 || response.status === 408 || response.status === 429 || response.status >= 500)) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      response = await fetch(request);
+    }
     if (response.ok) await cache.put(request, response.clone());
     else if (response.status === 401 || response.status === 404) await cache.delete(request);
     return response;

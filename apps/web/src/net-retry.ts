@@ -1,10 +1,30 @@
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 export const READ_RETRY_DELAYS_MS = [600, 1_400] as const;
+export const BOOT_RETRY_DELAYS_MS = [400, 800, 1_600, 3_200, 5_000] as const;
+export const MAX_RETRY_WAIT_MS = 15_000;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function isTransientStatus(status: number): boolean {
   return status === 502 || status === 503 || status === 504;
+}
+
+/** Fallos de carga que no invalidan la sesión: timeout, cuota, proxy caído o red. */
+export function isRecoverableLoadStatus(status: number): boolean {
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+export function retryWaitMs(baseDelayMs: number, retryAfterSec?: number): number {
+  const fromHeader = typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec > 0
+    ? Math.ceil(retryAfterSec * 1000)
+    : 0;
+  return Math.min(MAX_RETRY_WAIT_MS, Math.max(baseDelayMs, fromHeader));
+}
+
+export function readRetryAfterSec(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const value = (error as { retryAfterSec?: unknown }).retryAfterSec;
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 export function isTimeoutError(error: unknown): boolean {
@@ -83,7 +103,7 @@ export async function retryTransient<T>(
       if (attempt >= delays.length || !opts.shouldRetry(error)) {
         throw error;
       }
-      const waitMs = delays[attempt];
+      const waitMs = retryWaitMs(delays[attempt] ?? 0, readRetryAfterSec(error));
       attempt += 1;
       await sleep(waitMs);
     }

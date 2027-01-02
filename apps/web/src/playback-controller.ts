@@ -7,10 +7,14 @@ import { pickFailoverSource } from "./failover.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE, isPlayableSource } from "./playable-source.ts";
 import type { PlayerFailure, PlayerState } from "./player.ts";
 
+export type SessionProbeResult = "valid" | "invalid" | "unknown";
+
 export type PlaybackUi = {
   renderList(): void;
   renderStage(): void;
   onUnauthorized?(message: string): void;
+  confirmSession?: () => Promise<SessionProbeResult>;
+  recoverPlaybackAuth?: () => Promise<void>;
 };
 
 export function resetPlaybackRound(state: AppState, manual: boolean): void {
@@ -155,9 +159,26 @@ export async function handlePlaybackFailure(
       rebufferAnnounced: false,
     };
     state.failoverInFlight = false;
-    if (kind === "auth" && ui.onUnauthorized) {
-      ui.onUnauthorized(message);
-      return;
+    if (kind === "auth") {
+      if (ui.confirmSession) {
+        const session = await ui.confirmSession();
+        if (session === "valid") {
+          if (ui.recoverPlaybackAuth) {
+            await ui.recoverPlaybackAuth();
+            return;
+          }
+          ui.renderStage();
+          return;
+        }
+        if (session === "unknown") {
+          ui.renderStage();
+          return;
+        }
+      }
+      if (ui.onUnauthorized) {
+        ui.onUnauthorized(message);
+        return;
+      }
     }
     ui.renderStage();
     return;

@@ -119,6 +119,8 @@ describe("session-role", () => {
       applyChrome: (r) => applyAdminChrome(r, targets),
       loadCatalog: async () => undefined,
       loadMe: async () => { throw new Error("network error"); },
+      retryDelaysMs: [1],
+      sleep: async () => undefined,
     });
     assert.equal(res2.status, "ok");
     if (res2.status === "ok") {

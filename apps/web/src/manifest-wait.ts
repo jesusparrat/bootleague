@@ -89,11 +89,19 @@ export async function waitForPlayableManifest(
         if (response.status === 200) {
           const text = await response.text();
           if (hasPlayableSegment(text)) return true;
+        } else if (response.status === 401 || response.status === 403) {
+          const error = new Error("No autorizado.") as Error & { status: number };
+          error.status = response.status;
+          throw error;
         } else if (response.status !== 503 && response.status !== 504) {
           return fail();
         }
-      } catch {
+      } catch (error) {
         if (inner.aborted) return fail();
+        if (error && typeof error === "object" && "status" in error) {
+          const status = (error as { status?: unknown }).status;
+          if (status === 401 || status === 403) throw error;
+        }
       }
       await sleep(retryMs, inner);
     }

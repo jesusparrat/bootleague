@@ -6,7 +6,7 @@ import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
 import "./devices-panel.css";
 import type { CapabilitiesResponse, Catalog } from "@bootleague/domain";
-import { createApi, fetchCapabilities, redeemInviteToken } from "./api.ts";
+import { ApiError, createApi, fetchCapabilities, redeemInviteToken } from "./api.ts";
 import type { AuthenticatedAppController } from "./authenticated-app.ts";
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES } from "./capabilities.ts";
 import {
@@ -22,7 +22,11 @@ import {
   takeInviteTokenFromLocation,
   type PendingInvite,
 } from "./invite-link.ts";
-import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
+import {
+  BOOT_RETRY_DELAYS_MS,
+  clearBootLeagueCachesAndReload,
+  retryWaitMs,
+} from "./net-retry.ts";
 import { suggestDeviceName } from "./pairing-dialog-flow.ts";
 import { type EnterOutcome } from "./pairing-link.ts";
 import { clearToken, loadToken, saveToken } from "./session.ts";
@@ -218,8 +222,7 @@ async function enter(
   opts: { silentUnauthorized?: boolean } = {},
 ): Promise<EnterOutcome> {
   stopGateAutoRetry();
-  gateDom.boot.hidden = false;
-  gateDom.gatePanel.hidden = true;
+  showConnecting();
   gateDom.gateError.textContent = "";
 
   let prefetchedCatalog: Catalog | undefined;
@@ -241,12 +244,22 @@ async function enter(
       showGate(!opts.silentUnauthorized ? message : undefined);
       return "unauthorized";
     }
-    const mod = await import("./authenticated-app.ts");
-    authenticatedApp = mod.createAuthenticatedApp({
-      getCapabilities: () => serverCapabilities,
-      onShowGate: showGate,
-      syncMastHeight,
-    });
+    try {
+      const mod = await loadAuthenticatedAppChunk(token);
+      authenticatedApp = mod.createAuthenticatedApp({
+        getCapabilities: () => serverCapabilities,
+        onShowGate: showGate,
+        syncMastHeight,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        clearToken();
+        showGate(!opts.silentUnauthorized ? "Tu sesión ha caducado o ha sido revocada." : undefined);
+        return "unauthorized";
+      }
+      showGateRetryNotice(token, "No se ha podido cargar la aplicación. Reintenta en unos segundos.");
+      return "network-error";
+    }
   }
 
   return authenticatedApp.enter(token, { ...opts, prefetchedCatalog });
@@ -343,8 +356,58 @@ const pendingInviteAtLoad = takeInviteTokenFromLocation(window.location, window.
 
 void bootApp();
 
+function showConnecting() {
+  gateDom.boot.hidden = false;
+  gateDom.gatePanel.hidden = true;
+  const label = gateDom.boot.querySelector(".sr-only");
+  if (label) label.textContent = "Conectando con el servidor...";
+}
+
+async function loadCapabilitiesUntilReady() {
+  showConnecting();
+  let round = 0;
+  for (;;) {
+    try {
+      return await fetchCapabilities();
+    } catch {
+      const delay = BOOT_RETRY_DELAYS_MS[Math.min(round, BOOT_RETRY_DELAYS_MS.length - 1)] ?? 5_000;
+      round += 1;
+      showConnecting();
+      await new Promise((resolve) => setTimeout(resolve, retryWaitMs(delay)));
+    }
+  }
+}
+
+async function probeSession(token: string | null): Promise<"valid" | "invalid" | "unknown"> {
+  try {
+    await createApi(token).me();
+    return "valid";
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return "invalid";
+    return "unknown";
+  }
+}
+
+async function loadAuthenticatedAppChunk(token: string | null) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= BOOT_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await import("./authenticated-app.ts");
+    } catch (error) {
+      lastError = error;
+      const session = await probeSession(token);
+      if (session === "invalid") {
+        throw new ApiError("Tu sesión ha caducado o ha sido revocada.", 401);
+      }
+      if (attempt >= BOOT_RETRY_DELAYS_MS.length) break;
+      await new Promise((resolve) => setTimeout(resolve, retryWaitMs(BOOT_RETRY_DELAYS_MS[attempt] ?? 5_000)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("No se ha podido cargar la aplicación.");
+}
+
 async function bootApp() {
-  serverCapabilities = await fetchCapabilities();
+  serverCapabilities = await loadCapabilitiesUntilReady();
   if (pendingInviteAtLoad) {
     pendingInvite = pendingInviteAtLoad;
     showGate();

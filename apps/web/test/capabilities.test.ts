@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { fetchCapabilities } from "../src/api.ts";
+import { ApiError, fetchCapabilities } from "../src/api.ts";
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES, parseCapabilities } from "../src/capabilities.ts";
 
 describe("GET /v1/capabilities y fail-closed en PWA", () => {
@@ -108,12 +108,23 @@ describe("GET /v1/capabilities y fail-closed en PWA", () => {
     assert.equal(okCaps.manualLogin, true);
     assert.equal(okCaps.legacyPairing, false);
 
-    const on500 = await fetchCapabilities(async () => new Response("error", { status: 500 }));
-    assert.deepEqual(on500, DEFAULT_FAIL_CLOSED_CAPABILITIES);
+    await assert.rejects(
+      () => fetchCapabilities(async () => new Response("error", { status: 500 }), {
+        retryDelaysMs: [1],
+        sleep: async () => undefined,
+        maxAttempts: 2,
+      }),
+      (error: unknown) => error instanceof ApiError && error.status === 500,
+    );
 
-    const onNetwork = await fetchCapabilities(async () => {
-      throw new Error("offline");
-    });
-    assert.deepEqual(onNetwork, DEFAULT_FAIL_CLOSED_CAPABILITIES);
+    await assert.rejects(
+      () => fetchCapabilities(async () => {
+        throw new Error("offline");
+      }, {
+        retryDelaysMs: [1],
+        sleep: async () => undefined,
+        maxAttempts: 2,
+      }),
+    );
   });
 });
