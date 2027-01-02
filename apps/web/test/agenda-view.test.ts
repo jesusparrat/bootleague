@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { currentMadridServiceDay, type AgendaEvent } from "@bootleague/domain";
+import { currentMadridServiceDay, type AgendaEvent, type Channel } from "@bootleague/domain";
 import {
   canonicalCompetitionDisplay,
   classifyAgendaSportGroup,
+  countTodayEventsByChannel,
   extractCompetitionOptions,
   filterAgendaEventsForView,
   formatCompactChannelLabel,
   formatHumanAgendaTime,
   isValidIsoCalendarDay,
+  matchesAgendaSearch,
   shiftIsoCalendarDay,
 } from "../src/agenda-view.ts";
 
@@ -136,5 +138,106 @@ describe("agenda-view (día de servicio Madrid, grupos visuales, competiciones y
     const longGeneric = formatCompactChannelLabel("Canal Deportivo Super Largo 7");
     assert.equal(longGeneric.endsWith(" 7"), true);
     assert.ok(longGeneric.length <= 14);
+  });
+
+  it("busca en Agenda por equipo, competición, emisora o canal del catálogo y cuenta eventos de hoy por canal", () => {
+    const nowMs = Date.parse("2026-12-30T15:00:00.000Z");
+    const channels: Channel[] = [
+      {
+        id: "ch-basket-1",
+        name: "Red Baloncesto",
+        aliases: ["Red Basket"],
+        group: "Baloncesto",
+        broadcaster: "Red Baloncesto",
+        sports: ["nba"],
+      },
+      {
+        id: "ch-basket-2",
+        name: "Red Baloncesto 2",
+        aliases: [],
+        group: "Baloncesto",
+        broadcaster: "Red Baloncesto 2",
+        sports: ["nba"],
+      },
+      {
+        id: "ch-liga",
+        name: "Estadio Liga",
+        aliases: ["Liga Canal"],
+        group: "Fútbol",
+        broadcaster: "Estadio Liga",
+        sports: ["football"],
+      },
+    ];
+    const events: AgendaEvent[] = [
+      makeEvent({
+        id: "ev-1",
+        sport: "football",
+        competition: "LaLiga",
+        title: "Atlético Norte - Deportivo Sur",
+        startsAt: "2026-12-30T19:00:00.000Z",
+        broadcasters: ["Liga Canal"],
+      }),
+      makeEvent({
+        id: "ev-2",
+        sport: "other",
+        competition: "ACB",
+        title: "Club Málaga - Club Valencia",
+        startsAt: "2026-12-30T20:00:00.000Z",
+        broadcasters: ["Red Baloncesto"],
+      }),
+      makeEvent({
+        id: "ev-3",
+        sport: "nba",
+        competition: "NBA",
+        title: "Boston - Miami",
+        startsAt: "2026-12-30T21:00:00.000Z",
+        broadcasters: ["Red Baloncesto 2"],
+      }),
+      makeEvent({
+        id: "ev-tomorrow",
+        sport: "football",
+        competition: "LaLiga",
+        title: "Evento Mañana",
+        startsAt: "2026-12-31T19:00:00.000Z",
+        broadcasters: ["Liga Canal"],
+      }),
+    ];
+
+    // Búsqueda por equipo (sin tildes / insensible a mayúsculas)
+    assert.equal(matchesAgendaSearch(events[0]!, "atletico", channels), true);
+    assert.equal(matchesAgendaSearch(events[1]!, "atletico", channels), false);
+
+    // Búsqueda por competición canónica ("Liga Endesa" aunque el evento ponga "ACB")
+    const byComp = filterAgendaEventsForView(
+      events,
+      { day: "today", sportGroup: "", competition: "", from: "", to: "", showFinished: false, query: "Liga Endesa" },
+      nowMs,
+      channels,
+    );
+    assert.deepEqual(byComp.map((e) => e.id), ["ev-2"]);
+
+    // Búsqueda por nombre del canal emisor (aunque broadcaster sea un alias)
+    const byChannelName = filterAgendaEventsForView(
+      events,
+      { day: "today", sportGroup: "", competition: "", from: "", to: "", showFinished: false, query: "Estadio Liga" },
+      nowMs,
+      channels,
+    );
+    assert.deepEqual(byChannelName.map((e) => e.id), ["ev-1"]);
+
+    // Filtro exacto por channelId separa "Red Baloncesto" de "Red Baloncesto 2"
+    const exactChannel = filterAgendaEventsForView(
+      events,
+      { day: "today", sportGroup: "", competition: "", from: "", to: "", showFinished: false, channelId: "ch-basket-1" },
+      nowMs,
+      channels,
+    );
+    assert.deepEqual(exactChannel.map((e) => e.id), ["ev-2"]);
+
+    // countTodayEventsByChannel solo cuenta eventos de hoy
+    const counts = countTodayEventsByChannel(events, channels, nowMs);
+    assert.equal(counts.get("ch-liga"), 1);
+    assert.equal(counts.get("ch-basket-1"), 1);
+    assert.equal(counts.get("ch-basket-2"), 1);
   });
 });

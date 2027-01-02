@@ -7,6 +7,10 @@ import { pickFailoverSource } from "./failover.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE, isPlayableSource } from "./playable-source.ts";
 import type { PlayerFailure, PlayerState } from "./player.ts";
 
+export const MAX_AUTO_FAILOVER_SOURCES = 3;
+export const AUTO_FAILOVER_BUDGET_MESSAGE =
+  "Se han probado 3 fuentes sin respuesta. Pulsa Reintentar o Cambiar fuente.";
+
 export type SessionProbeResult = "valid" | "invalid" | "unknown";
 
 export type PlaybackUi = {
@@ -23,6 +27,21 @@ export function resetPlaybackRound(state: AppState, manual: boolean): void {
   state.failedSourceIds = new Set();
   state.failoverInFlight = false;
   state.healthReportedForAttempt = false;
+}
+
+export function formatSourceProgressLabel(state: AppState): string | null {
+  const selection = activeSelection(state);
+  if (!selection) return null;
+  const playable = selection.sources.filter(isPlayableSource);
+  const total = playable.length;
+  if (total <= 1) return null;
+  if (!state.manualSourcePick && state.attemptedSourceIds.size > 0) {
+    const attempt = Math.min(total, Math.max(1, state.attemptedSourceIds.size));
+    return `Fuente ${attempt} de ${total}`;
+  }
+  const idx = playable.findIndex((item) => item.id === selection.source.id);
+  const pos = idx >= 0 ? idx + 1 : 1;
+  return `Fuente ${pos} de ${total}`;
 }
 
 export function handlePlayerState(
@@ -49,8 +68,11 @@ export function handlePlayerState(
   }
 
   state.playerState = playerState;
-  if (
+  const hasRealPlayback =
     playerState.phase === "playing"
+    && playerState.hasPlayedCurrentGeneration;
+  if (
+    hasRealPlayback
     && !state.healthReportedForAttempt
     && state.activeSourceId
     && state.api
@@ -124,9 +146,14 @@ export async function playSource(
     ui.renderStage();
     return;
   }
+  const progressLabel = formatSourceProgressLabel(state);
   state.playerState = {
     phase: "connecting",
-    message: "El motor está buscando pares.",
+    message: progressLabel
+      ? (options.keepRound
+        ? `${progressLabel} · Probando otra fuente...`
+        : `${progressLabel} · Conectando señal...`)
+      : "Conectando señal...",
     telemetry: null,
     hasPlayedCurrentGeneration: false,
     rebufferStalled: false,
@@ -188,8 +215,12 @@ export async function handlePlaybackFailure(
 
   const selection = activeSelection(state);
   const failedSourceId = selection?.source.id ?? state.activeSourceId;
-  if (failedSourceId && state.api) {
-    void state.api.reportSourceHealth(failedSourceId, false);
+  if (failedSourceId) {
+    // Un timeout de arranque (sin respuesta a tiempo) no penaliza la salud de la fuente;
+    // solo se registra salud negativa ante errores reales del motor o del stream.
+    if (state.api && kind !== "timeout") {
+      void state.api.reportSourceHealth(failedSourceId, false);
+    }
     state.failedSourceIds.add(failedSourceId);
   }
 
@@ -214,10 +245,10 @@ export async function handlePlaybackFailure(
     manualSourcePick: state.manualSourcePick,
   });
 
-  if (!next) {
+  if (next && state.attemptedSourceIds.size >= MAX_AUTO_FAILOVER_SOURCES) {
     state.playerState = {
       phase: "error",
-      message: failure?.message || "Ninguna fuente de este canal ha respondido.",
+      message: AUTO_FAILOVER_BUDGET_MESSAGE,
       telemetry,
       hasPlayedCurrentGeneration: false,
       rebufferStalled: false,
@@ -228,9 +259,30 @@ export async function handlePlaybackFailure(
     return;
   }
 
+  if (!next) {
+    const playableCount = selection.sources.filter(isPlayableSource).length;
+    state.playerState = {
+      phase: "error",
+      message: playableCount > 1
+        ? "Ninguna fuente de este canal ha respondido."
+        : (failure?.message || "Ninguna fuente de este canal ha respondido."),
+      telemetry,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    };
+    state.failoverInFlight = false;
+    ui.renderStage();
+    return;
+  }
+
+  const nextPlayableCount = selection.sources.filter(isPlayableSource).length;
+  const nextAttemptNumber = Math.min(nextPlayableCount, state.attemptedSourceIds.size + 1);
   state.playerState = {
     phase: "connecting",
-    message: "Cambiando a otra fuente del canal.",
+    message: nextPlayableCount > 1
+      ? `Fuente ${nextAttemptNumber} de ${nextPlayableCount} · Probando otra fuente...`
+      : "Cambiando a otra fuente del canal.",
     telemetry,
     hasPlayedCurrentGeneration: false,
     rebufferStalled: false,

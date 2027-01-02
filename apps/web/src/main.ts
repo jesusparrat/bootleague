@@ -10,6 +10,7 @@ import { ApiError, createApi, loadCapabilitiesUntilReady, redeemInviteToken } fr
 import type { AuthenticatedAppController } from "./authenticated-app.ts";
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES } from "./capabilities.ts";
 import {
+  capabilitiesBootErrorMessage,
   catalogEnterErrorMessage,
   isRecoverableCatalogError,
   shouldClearTokenOnCatalogError,
@@ -232,12 +233,13 @@ async function enter(
       const probeApi = createApi(token);
       prefetchedCatalog = await probeApi.catalog();
     } catch (error) {
+      const copyRole = serverCapabilities.ingress === "admin" ? "admin" : null;
       if (shouldClearTokenOnCatalogError(error)) {
         clearToken();
-        showGate(!opts.silentUnauthorized ? catalogEnterErrorMessage(error) : undefined);
+        showGate(!opts.silentUnauthorized ? catalogEnterErrorMessage(error, copyRole) : undefined);
         return "unauthorized";
       }
-      const message = catalogEnterErrorMessage(error);
+      const message = catalogEnterErrorMessage(error, copyRole);
       if (isRecoverableCatalogError(error)) {
         showGateRetryNotice(token, message);
         return "network-error";
@@ -366,21 +368,6 @@ function showConnecting() {
   if (label) label.textContent = "Conectando con el servidor...";
 }
 
-function capabilitiesBootErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 429) return "El servidor está ocupado. Espera un momento y reintenta.";
-    if (error.status === 408) return "El servidor ha tardado demasiado en responder. Reintenta en unos segundos.";
-    if (error.status === 0 || error.code === "network" || error.code === "timeout") {
-      return "Sin conexión con el servidor. Si estás fuera de casa, comprueba que Tailscale esté activo y desactiva Retransmisión privada de iCloud en Safari.";
-    }
-    if (error.status >= 500) {
-      return `El servidor no ha podido responder (HTTP ${error.status}). Reintenta en unos segundos.`;
-    }
-    return "No se han podido leer las capacidades del servidor. Reintenta en unos segundos.";
-  }
-  return "No se ha podido contactar con el servidor. Reintenta en unos segundos.";
-}
-
 function showCapabilitiesRetryNotice(message: string) {
   stopGateAutoRetry();
   gateDom.pairLandingNotice.hidden = false;
@@ -489,7 +476,8 @@ async function bootApp() {
       onConnecting: showConnecting,
     });
   } catch (error) {
-    showCapabilitiesRetryNotice(capabilitiesBootErrorMessage(error));
+    const bootRole = serverCapabilities.ingress === "admin" || loadToken() ? "admin" : null;
+    showCapabilitiesRetryNotice(capabilitiesBootErrorMessage(error, bootRole));
     return;
   }
   if (pendingInviteAtLoad) {

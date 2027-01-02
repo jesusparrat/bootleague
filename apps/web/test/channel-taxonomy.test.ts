@@ -322,4 +322,71 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
     assert.ok(usaView.visibleRows.some((r) => r.channel.id === "nbatv"));
     assert.ok(usaView.visibleRows.some((r) => r.channel.id === "usa1"));
   });
+
+  it("mantiene la numeración estable de cada canal al filtrar por categoría, favoritos o buscar", () => {
+    const entries = [
+      makeFixtureChannel("liga1", "Estadio Liga", "LIGA", { order: 1 }),
+      makeFixtureChannel("f1", "Circuito F1", "MOTOR", { order: 2 }),
+      makeFixtureChannel("arena1", "Arena Deportes", "DEPORTES", { order: 3 }),
+      makeFixtureChannel("tdt1", "La 1", "TDT", { order: 4 }),
+      makeFixtureChannel("multi3", "Eurosport 3", "EUROSPORT", { order: 5 }),
+    ];
+    const channels = entries.map((e) => e.channel);
+    const sources = entries.map((e) => e.source);
+
+    const allExpanded = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["tdt1"]),
+      category: "all",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: true,
+    });
+    const numbersById = new Map(allExpanded.visibleRows.map((r) => [r.channel.id, r.channelNumber]));
+    assert.deepEqual(
+      allExpanded.visibleRows.map((r) => r.channelNumber),
+      [1, 2, 3, 4, 5],
+    );
+
+    const tdtOnly = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["tdt1"]),
+      category: "tdt",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.equal(tdtOnly.visibleRows.length, 1);
+    assert.equal(tdtOnly.visibleRows[0]?.channelNumber, numbersById.get("tdt1"));
+    assert.notEqual(tdtOnly.visibleRows[0]?.channelNumber, 1);
+
+    const searched = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["tdt1"]),
+      category: "all",
+      query: "Eurosport 3",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.equal(searched.visibleRows.length, 1);
+    assert.equal(searched.visibleRows[0]?.channelNumber, numbersById.get("multi3"));
+
+    const favOnly = buildChannelListView({
+      channels,
+      sourcesForChannel: (id) => sources.filter((s) => s.channelId === id),
+      pickPrimarySource: (list) => list[0],
+      favoriteChannelIds: new Set(["tdt1"]),
+      category: "favorites",
+      query: "",
+      activeChannelId: null,
+      expandedSecondary: false,
+    });
+    assert.equal(favOnly.visibleRows[0]?.channelNumber, numbersById.get("tdt1"));
+  });
 });

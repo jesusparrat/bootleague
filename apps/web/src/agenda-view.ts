@@ -2,7 +2,9 @@ import {
   currentMadridServiceDay,
   filterVisibleAgendaEvents,
   madridServiceDayInfo,
+  matchChannelsForEvent,
   type AgendaEvent,
+  type Channel,
   type Sport,
 } from "@bootleague/domain";
 
@@ -237,6 +239,8 @@ export type AgendaViewFilters = {
   from: string;
   to: string;
   showFinished: boolean;
+  query?: string;
+  channelId?: string | null;
 };
 
 function matchesDayAndDateRange(
@@ -278,12 +282,62 @@ export function filterAgendaEventsForDayAndDates(
   );
 }
 
+export function matchesAgendaSearch(
+  event: AgendaEvent,
+  query: string,
+  channels: readonly Channel[] = [],
+): boolean {
+  const foldedQuery = foldText(query);
+  if (!foldedQuery) return true;
+  const tokens = foldedQuery.split(" ").filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const matchedChannels = channels.length > 0 ? matchChannelsForEvent(event, channels) : [];
+  const parts: string[] = [
+    event.title,
+    event.competition,
+    canonicalCompetitionDisplay(event.competition).label,
+    ...event.broadcasters,
+  ];
+  for (const ch of matchedChannels) {
+    parts.push(ch.name);
+    if (ch.broadcaster) parts.push(ch.broadcaster);
+    if (ch.aliases) parts.push(...ch.aliases);
+  }
+  const haystack = foldText(parts.join(" "));
+  return tokens.every((token) => haystack.includes(token));
+}
+
+export function countTodayEventsByChannel(
+  events: readonly AgendaEvent[],
+  channels: readonly Channel[],
+  nowMs: number = Date.now(),
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (events.length === 0 || channels.length === 0) return counts;
+  const todayEvents = filterAgendaEventsForDayAndDates(
+    events,
+    { day: "today", from: "", to: "", showFinished: false },
+    nowMs,
+  );
+  for (const event of todayEvents) {
+    const matched = matchChannelsForEvent(event, channels);
+    for (const ch of matched) {
+      counts.set(ch.id, (counts.get(ch.id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
 export function filterAgendaEventsForView(
   events: readonly AgendaEvent[],
   filters: AgendaViewFilters,
   nowMs: number,
+  channels: readonly Channel[] = [],
 ): AgendaEvent[] {
   const scoped = filterAgendaEventsForDayAndDates(events, filters, nowMs);
+  const query = (filters.query ?? "").trim();
+  const channelId = filters.channelId ?? null;
   return scoped.filter((event) => {
     if (filters.sportGroup && classifyAgendaSportGroup(event) !== filters.sportGroup) {
       return false;
@@ -291,6 +345,12 @@ export function filterAgendaEventsForView(
     if (filters.competition) {
       const compKey = normalizeCompetitionKey(event.competition);
       if (compKey !== filters.competition) return false;
+    }
+    if (channelId) {
+      const matched = matchChannelsForEvent(event, channels);
+      if (!matched.some((ch) => ch.id === channelId)) return false;
+    } else if (query) {
+      if (!matchesAgendaSearch(event, query, channels)) return false;
     }
     return true;
   });

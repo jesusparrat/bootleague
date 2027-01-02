@@ -46,4 +46,11 @@ describe("diagnosis-copy", () => {
     assert.match(line, /\(.*\)/);
     assert.doesNotMatch(line, /secreto123/);
   });
+
+  it("usa copy llano para lectores sin jerga de contenedor, clave ni Tailscale", () => {
+    for (const cause of ["no_peers", "engine_error", "gateway_session_or_auth", "player_error", "unknown"] as const) {
+      const msg = stageDiagnosisMessage(incident(cause, "detalle tecnico"), "", "lector");
+      assert.doesNotMatch(msg, /contenedor|clave|tailscale|icloud|detalle tecnico/i);
+    }
+  });
 });

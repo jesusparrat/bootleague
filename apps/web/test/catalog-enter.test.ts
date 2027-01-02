@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ApiError } from "../src/api.ts";
 import {
+  capabilitiesBootErrorMessage,
   catalogEnterErrorMessage,
   isRecoverableCatalogError,
   shouldClearTokenOnCatalogError,
@@ -29,19 +30,38 @@ describe("enter() ante fallo de catálogo", () => {
     assert.equal(isRecoverableCatalogError(new ApiError("x", 400)), false);
   });
 
-  it("diferencia clave inválida, timeout, fallo de red, respuesta inesperada y 5xx", () => {
+  it("para invitados y por defecto omite Tailscale e iCloud, mientras para admin conserva la pista de Tailscale", () => {
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 401)), "La clave no vale.");
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 403)), "La clave no vale.");
+
+    for (const role of [undefined, null, "lector"] as const) {
+      const timeoutMsg = catalogEnterErrorMessage(new ApiError("x", 0, "timeout"), role);
+      const networkMsg = catalogEnterErrorMessage(new ApiError("x", 0, "network"), role);
+      const typeErrorMsg = catalogEnterErrorMessage(new TypeError("Load failed"), role);
+      const bootNetMsg = capabilitiesBootErrorMessage(new ApiError("x", 0, "network"), role);
+      assert.match(timeoutMsg, /tarda demasiado.*conexión.*reintenta/i);
+      assert.match(networkMsg, /Sin conexión.*Comprueba tu conexión.*reintenta/i);
+      assert.match(typeErrorMsg, /Sin conexión.*Comprueba tu conexión.*reintenta/i);
+      assert.match(bootNetMsg, /Sin conexión.*Comprueba tu conexión.*reintenta/i);
+      for (const msg of [timeoutMsg, networkMsg, typeErrorMsg, bootNetMsg]) {
+        assert.doesNotMatch(msg, /tailscale|icloud|retransmisión privada/i);
+      }
+    }
+
     assert.match(
-      catalogEnterErrorMessage(new ApiError("x", 0, "timeout")),
+      catalogEnterErrorMessage(new ApiError("x", 0, "timeout"), "admin"),
       /tarda demasiado.*Tailscale/i,
     );
     assert.match(
-      catalogEnterErrorMessage(new ApiError("x", 0, "network")),
+      catalogEnterErrorMessage(new ApiError("x", 0, "network"), "admin"),
       /Tailscale.*Retransmisión privada/i,
     );
     assert.match(
-      catalogEnterErrorMessage(new TypeError("Load failed")),
+      catalogEnterErrorMessage(new TypeError("Load failed"), "admin"),
+      /Tailscale.*Retransmisión privada/i,
+    );
+    assert.match(
+      capabilitiesBootErrorMessage(new ApiError("x", 0, "network"), "admin"),
       /Tailscale.*Retransmisión privada/i,
     );
     assert.match(

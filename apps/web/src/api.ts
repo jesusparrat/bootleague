@@ -120,10 +120,14 @@ export type CreateApiOptions = {
   fetch?: FetchLike;
   retryDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
+  openTimeoutMs?: number;
+  openHardAbortGraceMs?: number;
 };
 
 const READ_TIMEOUT_MS = 12_000;
 const STAT_TIMEOUT_MS = 10_000;
+export const OPEN_SESSION_TIMEOUT_MS = 26_000;
+const OPEN_SESSION_HARD_ABORT_GRACE_MS = 15_000;
 const LONG_OP_TIMEOUT_MS = 45_000;
 const CATALOG_CHECK_TIMEOUT_MS = 120_000;
 
@@ -377,6 +381,13 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
     });
   }
 
+  function releaseSession(sessionId: string, playbackId: string) {
+    return send<{ ok: boolean }>(`/v1/sessions/${sessionId}/viewers/${playbackId}`, {
+      method: "DELETE",
+      keepalive: true,
+    });
+  }
+
   return {
     me: () => send<MeResponse>("/v1/me", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
     meOnce: () => sendOnce<MeResponse>("/v1/me", undefined, READ_TIMEOUT_MS),
@@ -466,12 +477,41 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       ),
     removeEvent: (eventId: string) =>
       send<DeleteEventResponse>(`/v1/events/${eventId}`, { method: "DELETE" }),
-    open: (aceId: string) =>
-      send<SessionResponse>(
+    open: (aceId: string): Promise<SessionResponse> => {
+      const timeoutMs = options.openTimeoutMs ?? OPEN_SESSION_TIMEOUT_MS;
+      const graceMs = options.openHardAbortGraceMs ?? OPEN_SESSION_HARD_ABORT_GRACE_MS;
+      const hardTimeoutMs = timeoutMs > 0 ? timeoutMs + Math.max(0, graceMs) : 0;
+      const request = sendOnce<SessionResponse>(
         "/v1/sessions",
         { method: "POST", body: JSON.stringify({ aceId }) },
-        { timeoutMs: LONG_OP_TIMEOUT_MS },
-      ),
+        hardTimeoutMs,
+      );
+      if (timeoutMs <= 0) {
+        return request;
+      }
+      let timedOut = false;
+      return new Promise<SessionResponse>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          timedOut = true;
+          reject(new ApiError("El servidor ha tardado demasiado en responder.", 0, "timeout"));
+        }, timeoutMs);
+        request.then(
+          (session) => {
+            clearTimeout(timer);
+            if (timedOut) {
+              void releaseSession(session.sessionId, session.playbackId).catch(() => undefined);
+              return;
+            }
+            resolve(session);
+          },
+          (error: unknown) => {
+            clearTimeout(timer);
+            if (timedOut) return;
+            reject(error);
+          },
+        );
+      });
+    },
     listAccounts: () =>
       send<ListAccountsResponse>("/v1/accounts", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
     createAccount: (name: string) =>
@@ -548,11 +588,7 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
       send<{ ok: boolean }>("/v1/hls/auth", { method: "DELETE" }),
     sessionStat: (sessionId: string) =>
       send<SessionStatResult>(`/v1/sessions/${sessionId}/stat`, undefined, { timeoutMs: STAT_TIMEOUT_MS }),
-    release: (sessionId: string, playbackId: string) =>
-      send<{ ok: boolean }>(`/v1/sessions/${sessionId}/viewers/${playbackId}`, {
-        method: "DELETE",
-        keepalive: true,
-      }),
+    release: (sessionId: string, playbackId: string) => releaseSession(sessionId, playbackId),
     reportSourceHealth: async (sourceId: string, ok: boolean): Promise<ReportSourceHealthResponse | null> => {
       try {
         const headers = new Headers();
