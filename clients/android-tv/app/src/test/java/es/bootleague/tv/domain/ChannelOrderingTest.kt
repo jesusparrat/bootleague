@@ -50,10 +50,10 @@ class ChannelOrderingTest {
     @Test
     fun sinFavoritosNiOrderPreservaOrdenDelCatalogoAntesQueAZCiego() {
         val channels = listOf(
-            ch("c-1", "Movistar LaLiga"),
-            ch("c-2", "DAZN F1"),
-            ch("c-3", "La 1"),
-            ch("c-4", "Antena 3"),
+            ch("c-1", "Red Norte Liga"),
+            ch("c-2", "Circuito Motor F1"),
+            ch("c-3", "Canal Uno"),
+            ch("c-4", "Canal Tres"),
         )
 
         val sorted = ChannelOrdering.sortChannelsForDisplay(channels)

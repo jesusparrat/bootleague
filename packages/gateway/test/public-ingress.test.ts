@@ -87,6 +87,7 @@ async function startDualStack(opts: {
     webRootDir = path.join(dir, "public");
     await mkdir(webRootDir, { recursive: true });
     await writeFile(path.join(webRootDir, "index.html"), "<!doctype html><html><body>BootLeague PWA</body></html>");
+    await writeFile(path.join(webRootDir, "bundle.js.map"), "{\"version\":3,\"sources\":[]}");
   }
   const authStore = createAuthStore({ dbPath: authDbPath, clock });
   const config = loadConfig({
@@ -313,8 +314,12 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
         }
       }
 
-      // En el listener privado /health y /v1/devices siguen funcionando
-      const adminHealth = await fetch(`${stack.adminBase}/health`);
+      // En el listener privado /health exige sesión y funciona con Bearer, igual que /v1/devices
+      const adminHealthUnauth = await fetch(`${stack.adminBase}/health`);
+      assert.equal(adminHealthUnauth.status, 401);
+      const adminHealth = await fetch(`${stack.adminBase}/health`, {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      });
       assert.equal(adminHealth.status, 200);
       const adminDevices = await fetch(`${stack.adminBase}/v1/devices`, {
         headers: { authorization: `Bearer ${TOKEN}` },
@@ -472,10 +477,19 @@ describe("separación de ingreso público y administrativo (PR #92)", () => {
         assert.equal(res.status, 404, `la ruta malformada ${bad} debe devolver 404`);
       }
 
-      // Estático PWA funciona, pero rutas /v1/* o /health/* nunca caen a serveStatic
+      // Estático PWA funciona, emite X-Robots-Tag y robots.txt, bloquea *.map y rutas /v1/* o /health/* nunca caen a serveStatic
       const rootRes = await fetch(`${stack.publicBase}/`);
       assert.equal(rootRes.status, 200);
+      assert.equal(rootRes.headers.get("x-robots-tag"), "noindex, nofollow");
       assert.match(await rootRes.text(), /BootLeague PWA/);
+
+      const robotsRes = await fetch(`${stack.publicBase}/robots.txt`);
+      assert.equal(robotsRes.status, 200);
+      assert.equal(robotsRes.headers.get("x-robots-tag"), "noindex, nofollow");
+      assert.match(await robotsRes.text(), /Disallow:\s*\//);
+
+      assert.equal((await fetch(`${stack.publicBase}/bundle.js.map`)).status, 404);
+      assert.equal((await fetch(`${stack.adminBase}/bundle.js.map`)).status, 404);
       assert.equal((await fetch(`${stack.publicBase}/health/ready`)).status, 404);
       assert.equal((await fetch(`${stack.publicBase}/v1/devices`)).status, 404);
 

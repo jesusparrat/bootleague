@@ -185,7 +185,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _palette = MutableStateFlow(uiPrefs.readPalette())
     val palette: StateFlow<BootLeaguePalette> = _palette.asStateFlow()
 
-    private var defaultServerUrl: String = DefaultServerConfig.sanitize(BuildConfig.DEFAULT_SERVER_URL)
+    private var defaultServerUrl: String = ""
 
     private val invalidSavedUrlAtBoot: String? = run {
         val saved = readSavedCredentials() ?: return@run null

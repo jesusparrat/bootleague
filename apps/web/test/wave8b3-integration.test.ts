@@ -4,6 +4,8 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { Window } from "happy-dom";
 
+import { APP_SHELL_FULL_HTML } from "../src/app-shell.ts";
+
 const webRoot = path.resolve(import.meta.dirname, "..");
 
 function setupDom(): () => void {
@@ -130,22 +132,25 @@ describe("wave 8b3: integración PWA y cierre P2", () => {
     assert.equal(fallbacks.length, 1);
   });
 
-  it("main.ts, index.html y package.json cumplen los cables de wave 8b3 y P2", () => {
+  it("main.ts, authenticated-app.ts, index.html y package.json cumplen los cables de wave 8b3 y P2", () => {
     const mainTs = readFileSync(path.join(webRoot, "src/main.ts"), "utf8");
+    const authAppTs = readFileSync(path.join(webRoot, "src/authenticated-app.ts"), "utf8");
+    const combinedTs = `${mainTs}\n${authAppTs}`;
     const indexHtml = readFileSync(path.join(webRoot, "index.html"), "utf8");
+    const fullHtml = `${indexHtml}\n${APP_SHELL_FULL_HTML}`;
     const pkgJson = JSON.parse(readFileSync(path.join(webRoot, "package.json"), "utf8")) as {
       dependencies?: Record<string, string>;
     };
 
     assert.match(mainTs, /import "\.\/devices-panel\.css";/);
-    assert.match(mainTs, /createDevicesPanel\(/);
-    assert.match(mainTs, /createLogoLoader\(/);
-    assert.match(mainTs, /suggestDeviceName\(/);
-    assert.match(mainTs, /querySelector<HTMLElement>\("\.pc-btn-label"\)/);
+    assert.match(combinedTs, /createDevicesPanel\(/);
+    assert.match(combinedTs, /createLogoLoader\(/);
+    assert.match(combinedTs, /suggestDeviceName\(/);
+    assert.match(combinedTs, /querySelector<HTMLElement>\("\.pc-btn-label"\)/);
 
-    assert.match(indexHtml, /id="devices-panel-slot"/);
+    assert.match(fullHtml, /id="devices-panel-slot"/);
     assert.match(indexHtml, /id="invite-redeem-name"/);
-    assert.doesNotMatch(indexHtml, /id="pair-redeem-form"/);
+    assert.doesNotMatch(fullHtml, /id="pair-redeem-form"/);
     assert.equal(pkgJson.dependencies?.["@fontsource-variable/doto"], undefined);
   });
 });

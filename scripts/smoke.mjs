@@ -7,7 +7,9 @@ const aceId = "0123456789abcdef0123456789abcdef01234567";
 async function waitReady() {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     try {
-      const response = await fetch(`${base}/health/ready`);
+      const response = await fetch(`${base}/health/ready`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
       if (response.ok) return;
     } catch {
       // el gateway todavía arranca
@@ -19,10 +21,21 @@ async function waitReady() {
 
 await waitReady();
 
+const unauthReady = await fetch(`${base}/health/ready`);
+if (unauthReady.status !== 401) throw new Error(`/health/ready sin sesión debía ser 401 y fue ${unauthReady.status}`);
+
+const robots = await fetch(`${base}/robots.txt`);
+if (!robots.ok || !(await robots.text()).includes("Disallow: /")) {
+  throw new Error("robots.txt debe devolver Disallow: /");
+}
+
 const page = await fetch(base);
 if (!page.ok) throw new Error(`la pwa no responde: ${page.status}`);
 const html = await page.text();
 if (!html.includes("BootLeague")) throw new Error("la pwa no es la esperada");
+if (/\b(?:f[uú]tbol|canales|agenda|admin|m3u)\b/i.test(html)) {
+  throw new Error("la portada anónima contiene texto restringido");
+}
 
 const query = await fetch(`${base}/v1/stats?token=${encodeURIComponent(token)}`, {
   headers: { authorization: `Bearer ${token}` },

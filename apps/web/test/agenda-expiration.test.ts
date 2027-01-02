@@ -195,9 +195,9 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     state.sessionRole = "lector";
 
     const channels = [
-      { id: "c1", name: "Canal Uno", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
-      { id: "c2", name: "Canal Dos", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
-      { id: "c3", name: "Canal Tres", aliases: [], group: "Deportes", broadcaster: "DAZN", sports: ["football" as const] },
+      { id: "c1", name: "Canal Uno", aliases: [], group: "Deportes", broadcaster: "Red Arena", sports: ["football" as const] },
+      { id: "c2", name: "Canal Dos", aliases: [], group: "Deportes", broadcaster: "Red Arena", sports: ["football" as const] },
+      { id: "c3", name: "Canal Tres", aliases: [], group: "Deportes", broadcaster: "Red Arena", sports: ["football" as const] },
     ];
     const sources = channels.map((ch) => ({
       id: `src-${ch.id}`,
@@ -210,11 +210,11 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     }));
     const expiringEvent: AgendaEvent = {
       ...makeEvent("11111111-1111-4111-8111-111111111111", "Partido 13:00", "2026-11-10T12:00:00.000Z", true),
-      broadcasters: ["DAZN"],
+      broadcasters: ["Red Arena"],
     };
     const survivingEvent: AgendaEvent = {
       ...makeEvent("22222222-2222-4222-8222-222222222222", "Partido 16:00", "2026-11-10T15:00:00.000Z", true),
-      broadcasters: ["DAZN"],
+      broadcasters: ["Red Arena"],
     };
 
     state.catalog = { version: 1, channels, sources, events: [expiringEvent, survivingEvent] };
@@ -369,8 +369,8 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
     state.catalog = {
       version: 1,
       channels: [
-        { id: "c1", name: "DAZN 1", aliases: [], group: "DAZN", broadcaster: "DAZN", sports: ["football"] },
-        { id: "c2", name: "DAZN 2", aliases: [], group: "DAZN", broadcaster: "DAZN", sports: ["football"] },
+        { id: "c1", name: "Red Alfa 1", aliases: [], group: "Deportes", broadcaster: "Red Alfa", sports: ["football"] },
+        { id: "c2", name: "Red Alfa 2", aliases: [], group: "Deportes", broadcaster: "Red Alfa", sports: ["football"] },
       ],
       sources: [
         { id: "s1", channelId: "c1", acestreamId: "1111111111111111111111111111111111111111", kind: "acestream", label: "HD", quality: "HD", health: { ok: 0, fail: 0, lastOkAt: null, lastFailAt: null, avgConnectMs: null } },
@@ -379,8 +379,8 @@ describe("Agenda: caducidad 150 min, toggle Ver terminados y refresco local cada
       events: [],
     };
     state.agendaEvents = [
-      { ...makeEvent("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "Evento 1", "2026-11-10T18:00:00.000Z", true), broadcasters: ["DAZN 1", "DAZN 2"] },
-      { ...makeEvent("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Evento 2", "2026-11-10T19:00:00.000Z", true), broadcasters: ["DAZN 1", "DAZN 2"] },
+      { ...makeEvent("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "Evento 1", "2026-11-10T18:00:00.000Z", true), broadcasters: ["Red Alfa 1", "Red Alfa 2"] },
+      { ...makeEvent("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "Evento 2", "2026-11-10T19:00:00.000Z", true), broadcasters: ["Red Alfa 1", "Red Alfa 2"] },
     ];
 
     const agenda = initAgenda(

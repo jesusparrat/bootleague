@@ -47,8 +47,8 @@ class AgendaParityTest {
     private fun event(
         id: String,
         sport: String = "football",
-        competition: String = "LaLiga",
-        title: String = "Partido $id",
+        competition: String = "Liga Nacional",
+        title: String = "Evento $id",
         startsAt: String = "2026-12-30T20:00:00Z",
         timeKnown: Boolean = true,
         broadcasters: List<String> = emptyList(),
@@ -68,7 +68,7 @@ class AgendaParityTest {
     fun agendaDaySportGroupAndCompetitionFiltersPreserveAcrossTabsAndResetWhenDayLacksSport() {
         val now = Instant.parse("2026-12-30T15:00:00Z")
         val events = listOf(
-            event("e1", sport = "football", competition = "LaLiga · J12", startsAt = "2026-12-30T19:00:00Z"),
+            event("e1", sport = "football", competition = "Copa del Rey · J12", startsAt = "2026-12-30T19:00:00Z"),
             event("e2", sport = "football", competition = "Champions League", startsAt = "2026-12-30T20:00:00Z"),
             event("e3", sport = "other", competition = "Euroliga · J20", startsAt = "2026-12-30T19:30:00Z"),
             event("e4", sport = "f1", competition = "Fórmula 1", startsAt = "2026-12-31T14:00:00Z"),
@@ -78,17 +78,17 @@ class AgendaParityTest {
         vm.setCatalogForTesting(Catalog(version = 1, events = events))
         vm.selectHomeTab(HomeTab.Agenda)
         vm.selectAgendaSportGroup(AgendaSportGroup.Football)
-        vm.toggleAgendaCompetition("laliga")
+        vm.toggleAgendaCompetition("copa-del-rey")
 
         assertEquals(AgendaDayFilter.Today, vm.home.value.selectedAgendaDay)
         assertEquals(AgendaSportGroup.Football, vm.home.value.selectedAgendaSportGroup)
-        assertEquals("laliga", vm.home.value.selectedAgendaCompetition)
+        assertEquals("copa-del-rey", vm.home.value.selectedAgendaCompetition)
 
         val filteredView = vm.agendaViewForHome(now)
         assertEquals(listOf("e1"), filteredView.visibleEvents.map { it.id })
 
         // Toggle del mismo sub-chip de competición lo desactiva
-        vm.toggleAgendaCompetition("laliga")
+        vm.toggleAgendaCompetition("copa-del-rey")
         assertEquals("", vm.home.value.selectedAgendaCompetition)
 
         // Salir a Canales y volver a Agenda conserva el grupo deportivo
@@ -107,13 +107,13 @@ class AgendaParityTest {
 
     @Test
     fun enrichedRowFormatsSportGroupCompetitionAndEliminatesEmisorasDuplicationWhenMatched() {
-        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
-        val c2 = Channel(id = "ch2", name = "M+ LaLiga", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena Liga", group = "Deportes")
+        val c2 = Channel(id = "ch2", name = "Red Norte Liga", group = "Deportes")
         val tentative = event(
             id = "e_prov",
             sport = "football",
-            competition = "LaLiga",
-            broadcasters = listOf("DAZN", "Movistar"),
+            competition = "Liga Nacional",
+            broadcasters = listOf("Red Arena", "Red Norte"),
             confidence = "tentative",
         )
         val nba = event(
@@ -126,23 +126,23 @@ class AgendaParityTest {
 
         assertTrue(AgendaListModel.isProvisional(tentative))
         assertFalse(AgendaListModel.isProvisional(nba))
-        assertEquals("Fútbol · LaLiga", AgendaListModel.formatSportCompetition(tentative))
+        assertEquals("Fútbol · Liga Nacional", AgendaListModel.formatSportCompetition(tentative))
         assertEquals("Baloncesto · NBA", AgendaListModel.formatSportCompetition(nba))
 
         // Cuando ya hay canales coincidentes NO duplica "Emisoras:"
         assertEquals(
-            "DAZN LaLiga · M+ LaLiga",
+            "Red Arena Liga · Red Norte Liga",
             AgendaListModel.formatSecondaryMeta(tentative, listOf(c1, c2)),
         )
         assertFalse(AgendaListModel.formatSecondaryMeta(tentative, listOf(c1, c2)).contains("Emisoras:"))
 
         // Cuando NO hay canales coincidentes sí informa de las emisoras del evento
         assertEquals(
-            "Sin canal asignado · Emisoras: DAZN, Movistar",
+            "Sin canal asignado · Emisoras: Red Arena, Red Norte",
             AgendaListModel.formatSecondaryMeta(tentative, emptyList()),
         )
         assertEquals(
-            "DAZN LaLiga",
+            "Red Arena Liga",
             AgendaListModel.formatSecondaryMeta(nba, listOf(c1)),
         )
 
@@ -153,8 +153,8 @@ class AgendaParityTest {
 
     @Test
     fun channelPickerStateMachineOpensForMultipleMatchesRestoresFocusOnDismissAndReconciles() {
-        val c1 = Channel(id = "ch1", name = "DAZN 1", group = "Deportes")
-        val c2 = Channel(id = "ch2", name = "DAZN 2", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena 1", group = "Deportes")
+        val c2 = Channel(id = "ch2", name = "Red Arena 2", group = "Deportes")
         val evMulti = event(id = "ev_multi", startsAt = "2026-12-26T16:00:00Z")
         val evSingle = event(id = "ev_single", startsAt = "2026-12-26T20:00:00Z")
 

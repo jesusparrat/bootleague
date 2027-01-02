@@ -97,7 +97,7 @@ const SAMPLE_EVENT: AgendaEvent = {
   startsAt: FUTURE_STARTS_AT,
   timeKnown: true,
   durationEstMin: null,
-  broadcasters: ["Movistar"],
+  broadcasters: ["Red Norte"],
   source: "manual",
   confidence: "confirmed",
 };

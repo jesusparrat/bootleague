@@ -15,7 +15,6 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
-  ".map": "application/json",
 };
 
 export async function serveStatic(root: string, urlPath: string, res: ServerResponse): Promise<boolean> {
@@ -38,6 +37,7 @@ export async function serveStatic(root: string, urlPath: string, res: ServerResp
   }
   if (!info.isFile()) return false;
   const ext = path.extname(file);
+  if (ext.toLowerCase() === ".map") return false;
   const cache = file.endsWith(`${path.sep}index.html`)
     || file.endsWith(`${path.sep}sw.js`)
     || file.endsWith(`${path.sep}manifest.webmanifest`)

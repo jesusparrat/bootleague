@@ -62,7 +62,7 @@ function restoreDom() {
 function makeEvent(partial: Partial<AgendaEvent> & Pick<AgendaEvent, "id" | "title" | "startsAt">): AgendaEvent {
   return {
     sport: "football",
-    competition: "LaLiga",
+    competition: "Liga Nacional",
     home: null,
     away: null,
     timeKnown: true,
@@ -108,7 +108,7 @@ describe("Web Agenda: paridad de cabeceras relativas (Hoy/Mañana/Ayer) y franja
         id: "ev-tarde",
         title: "Partido Tarde",
         startsAt: "2026-12-26T15:00:00.000Z", // 16:00 CET -> Hoy Tarde
-        broadcasters: ["DAZN"],
+        broadcasters: ["Red Arena"],
         confidence: "tentative",
       }),
       makeEvent({

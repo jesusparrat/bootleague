@@ -82,8 +82,8 @@ function buildSampleState(role: "lector" | "admin") {
   const state = createAppState();
   state.sessionRole = role;
   const added = addChannel(state.catalog, {
-    name: "DAZN 1",
-    group: "DAZN",
+    name: "Red Alfa 1",
+    group: "Deportes",
     acestreamId: "a".repeat(40),
     quality: "FHD",
   });
@@ -92,13 +92,13 @@ function buildSampleState(role: "lector" | "admin") {
     ...catalog,
     sources: catalog.sources.map((s) => ({
       ...s,
-      label: "Icastresana New Loop",
+      label: "Proveedor Interno Demo",
       origin: "m3u-privado",
     })),
   };
   const added2 = addChannel(catalog, {
-    name: "DAZN 1",
-    group: "DAZN",
+    name: "Red Alfa 1",
+    group: "Deportes",
     acestreamId: "b".repeat(40),
     quality: "HD",
   });
@@ -145,7 +145,7 @@ describe("renderStage: separación de jerga técnica entre lector y admin", () =
     assert.ok(chipsText.includes("Fuente 1 · Principal"));
     assert.ok(chipsText.includes("Fuente 2"));
     assert.ok(chipsText.includes("Alternativa"));
-    assert.equal(chipsText.includes("Icastresana New Loop"), false);
+    assert.equal(chipsText.includes("Proveedor Interno Demo"), false);
     assert.equal(chipsText.includes("Backup Raw Provider"), false);
     assert.equal(chipsText.includes("m3u-privado"), false);
     assert.equal(chipsText.includes("Fallback"), false);
@@ -164,7 +164,7 @@ describe("renderStage: separación de jerga técnica entre lector y admin", () =
     assert.match(sourcesSummary.textContent, /^Fuente 1 de 2 \(/);
 
     const chipsText = collectText(sourcesContainer);
-    assert.ok(chipsText.includes("Icastresana New Loop"));
+    assert.ok(chipsText.includes("Proveedor Interno Demo"));
     assert.ok(chipsText.includes("Backup Raw Provider"));
     assert.ok(chipsText.includes("m3u-privado"));
     assert.ok(chipsText.includes("Alternativa"));

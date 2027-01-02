@@ -137,9 +137,9 @@ class MiniPlayerBehaviorTest {
     fun miniPlayerVisibilityMatchesPlaybackPhaseTransitions() {
         val channel = Channel(
             id = "ch-1",
-            name = "DAZN LaLiga",
+            name = "Red Arena Liga",
             group = "Deportes",
-            logoUrl = "/logos/dazn.png",
+            logoUrl = "/logos/arena.png",
         )
         val source = Source(
             id = "s-1",
@@ -165,10 +165,10 @@ class MiniPlayerBehaviorTest {
         )
         val connectingModel = HomeMiniPlayerMapper.fromPlaybackState(connecting)
         assertNotNull(connectingModel)
-        assertEquals("En reproducción: DAZN LaLiga", connectingModel!!.title)
+        assertEquals("En reproducción: Red Arena Liga", connectingModel!!.title)
         assertEquals(MiniPlayerStatus.Buffering, connectingModel.status)
         assertEquals("Conectando señal", connectingModel.statusLabel)
-        assertEquals("/logos/dazn.png", connectingModel.logoUrl)
+        assertEquals("/logos/arena.png", connectingModel.logoUrl)
         assertEquals("Principal", connectingModel.sourceLabel)
 
         // Playing -> visible en directo
@@ -180,7 +180,7 @@ class MiniPlayerBehaviorTest {
         )
         val playingModel = HomeMiniPlayerMapper.fromPlaybackState(playing)
         assertNotNull(playingModel)
-        assertEquals("En reproducción: DAZN LaLiga", playingModel!!.title)
+        assertEquals("En reproducción: Red Arena Liga", playingModel!!.title)
         assertEquals(MiniPlayerStatus.Live, playingModel.status)
         assertEquals("En directo", playingModel.statusLabel)
 
@@ -192,7 +192,7 @@ class MiniPlayerBehaviorTest {
         )
         val bufferingModel = HomeMiniPlayerMapper.fromPlaybackState(buffering)
         assertNotNull(bufferingModel)
-        assertEquals("En reproducción: DAZN LaLiga", bufferingModel!!.title)
+        assertEquals("En reproducción: Red Arena Liga", bufferingModel!!.title)
         assertEquals(MiniPlayerStatus.Buffering, bufferingModel.status)
         assertEquals("Cargando señal", bufferingModel.statusLabel)
 
@@ -204,7 +204,7 @@ class MiniPlayerBehaviorTest {
         )
         val pausedModel = HomeMiniPlayerMapper.fromPlaybackState(paused)
         assertNotNull(pausedModel)
-        assertEquals("En pausa: DAZN LaLiga", pausedModel!!.title)
+        assertEquals("En pausa: Red Arena Liga", pausedModel!!.title)
         assertEquals(MiniPlayerStatus.Paused, pausedModel.status)
         assertEquals("En pausa", pausedModel.statusLabel)
 
@@ -233,7 +233,7 @@ class MiniPlayerBehaviorTest {
             cleanupDispatcher = dispatcher,
         )
 
-        val ch = Channel(id = "ch-1", name = "Movistar LaLiga", group = "Deportes", logoUrl = "/logos/m.png")
+        val ch = Channel(id = "ch-1", name = "Red Norte Liga", group = "Deportes", logoUrl = "/logos/rn.png")
         val src = Source(id = "s-1", channelId = "ch-1", acestreamId = "ace-1", quality = "1080p")
 
         val vm = AppViewModel(app)
@@ -257,7 +257,7 @@ class MiniPlayerBehaviorTest {
         assertTrue(gateway.released.isEmpty())
         val chip = HomeMiniPlayerMapper.fromPlaybackState(controller.uiState.value)
         assertNotNull(chip)
-        assertEquals("En reproducción: Movistar LaLiga", chip!!.title)
+        assertEquals("En reproducción: Red Norte Liga", chip!!.title)
 
         // Buffering en segundo plano mientras el usuario está en Home mantiene el chip visible
         engine.emitBuffering()
@@ -363,11 +363,11 @@ class MiniPlayerBehaviorTest {
                 hadFocus = true,
             ),
         )
-        val c1 = Channel(id = "ch1", name = "DAZN LaLiga", group = "Deportes")
+        val c1 = Channel(id = "ch1", name = "Red Arena Liga", group = "Deportes")
         val ev = AgendaEvent(
             id = "ev1",
             sport = "football",
-            competition = "LaLiga",
+            competition = "Liga Nacional",
             title = "Partido 1",
             startsAt = "2026-12-26T20:00:00Z",
             timeKnown = true,

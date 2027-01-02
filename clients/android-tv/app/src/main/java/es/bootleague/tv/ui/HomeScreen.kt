@@ -806,7 +806,7 @@ private fun AgendaTab(
                 color = palette.ink,
             )
             Text(
-                text = "Cuando se añadan partidos al servidor aparecerán aquí en hora de Madrid.",
+                text = "Cuando se añadan eventos al servidor aparecerán aquí en hora de Madrid.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
             )
@@ -1015,7 +1015,7 @@ private fun AgendaTab(
                     }
                     val emptySubtitle = when (selectedDay) {
                         AgendaDayFilter.Today -> "Prueba en Mañana para ver la programación siguiente."
-                        AgendaDayFilter.Tomorrow -> "Prueba en Hoy para consultar los partidos en curso o próximos."
+                        AgendaDayFilter.Tomorrow -> "Prueba en Hoy para consultar los eventos en curso o próximos."
                         AgendaDayFilter.All -> "Elige otro deporte para ver más eventos."
                     }
                     Text(

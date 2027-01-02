@@ -53,9 +53,8 @@ export type ChannelSubcategoryOption = {
 };
 
 /**
- * Whitelist positiva estricta de los 7 canales TDT del inventario real inspeccionado.
- * Incluye únicamente variantes de escritura y espaciado de esos mismos 7 nombres.
- * Nunca incluye marcas de suscripción (M+, Movistar+, DAZN, Eurosport, Sky, ESPN...).
+ * Lista positiva de canales TDT gratuitos en abierto y sus variantes de escritura.
+ * Excluye canales de suscripción de pago.
  */
 export const TDT_ALLOWLIST: ReadonlySet<string> = new Set([
   "la 1",
@@ -95,11 +94,16 @@ export type SecondaryDialRule = {
 };
 
 /**
- * Tabla explícita de familias normalizadas para plegar diales secundarios.
+ * Tabla explícita de familias normalizadas para plegar canales secundarios.
  * Modo fail-open: ningún canal desconocido ni sufijo numérico genérico se pliega.
- * DAZN 1 y DAZN 2 son siempre principales; 4K por sí solo nunca marca secundario.
+ * 4K por sí solo nunca marca un canal como secundario.
  */
 export const SECONDARY_DIAL_RULES: readonly SecondaryDialRule[] = [
+  {
+    familyKey: "multicanal",
+    pattern: /^multicanal\s+(\d+)$/,
+    minSecondaryNumber: 3,
+  },
   {
     familyKey: "laliga-hypermotion",
     pattern: /^(?:laliga|la liga)\s+(?:tv\s+)?hypermotion\s+(?:m\s*)?(\d+)$/,
@@ -355,7 +359,7 @@ export function classifyChannel(channel: Channel): ChannelClassification {
       extraCategories.add("usa");
     }
   } else if (
-    // 3. TDT: whitelist positiva estricta (7 canales del inventario) y exclusión de marcas de suscripción
+    // 3. TDT: lista positiva de canales TDT gratuitos y exclusión de marcas de suscripción
     !isPremium && TDT_ALLOWLIST.has(nameFolded)
   ) {
     category = "tdt";

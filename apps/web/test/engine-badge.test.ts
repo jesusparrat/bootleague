@@ -62,8 +62,9 @@ describe("createEngineBadgeController (polling de /health solo para admin)", () 
     ctrl.stop();
   });
 
-  it("consulta /health cuando el rol confirmado es admin y se detiene al pasar a lector o cerrar sesión", async () => {
+  it("consulta /health con cabecera Authorization cuando el rol confirmado es admin y se detiene al pasar a lector o cerrar sesión", async () => {
     const urls: string[] = [];
+    const authHeaders: Array<string | null> = [];
     const doc = createEventHub();
     const win = createEventHub();
     const target = { textContent: "Comprobando el motor" };
@@ -73,8 +74,11 @@ describe("createEngineBadgeController (polling de /health solo para admin)", () 
       doc,
       win,
       pollIntervalMs: 30,
-      fetch: async (input) => {
+      getAuthHeader: () => "Bearer token-admin-demo",
+      fetch: async (input, init) => {
         urls.push(String(input));
+        const headers = new Headers(init?.headers);
+        authHeaders.push(headers.get("authorization"));
         return new Response(JSON.stringify({ engine: { ok: true, version: "3.2.11" } }), { status: 200 });
       },
     });
@@ -84,6 +88,7 @@ describe("createEngineBadgeController (polling de /health solo para admin)", () 
     await new Promise((r) => setTimeout(r, 50));
     assert.ok(urls.length >= 1);
     assert.equal(urls[0], "/health");
+    assert.equal(authHeaders[0], "Bearer token-admin-demo");
     assert.equal(target.textContent, "Motor en línea, 3.2.11");
 
     // Al degradar a lector se detiene inmediatamente y deja de consultar /health.

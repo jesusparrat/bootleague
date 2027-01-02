@@ -14,6 +14,7 @@ export type EngineBadgeController = {
 export type EngineBadgeControllerOptions = {
   target?: { textContent: string | null };
   fetch?: FetchLike;
+  getAuthHeader?: () => string | null;
   pollIntervalMs?: number;
   timeoutMs?: number;
   doc?: Pick<Document, "hidden" | "addEventListener" | "removeEventListener">;
@@ -44,10 +45,13 @@ export function createEngineBadgeController(
     if (!active || inFlight || gen !== generation) return;
     inFlight = true;
     try {
+      const authHeader = opts.getAuthHeader?.();
       const response = await fetchWithTimeout(
         fetchImpl,
         "/health",
-        { credentials: "same-origin" },
+        authHeader
+          ? { credentials: "same-origin", headers: { authorization: authHeader } }
+          : { credentials: "same-origin" },
         timeoutMs,
       );
       if (!active || gen !== generation) return;

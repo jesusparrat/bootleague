@@ -282,19 +282,19 @@ class AppViewModelTest {
     }
 
     @Test
-    fun channelsForHome_respetaOrdenPorMarcaYFavoritosEnChipDedicado() {
+    fun channelsForHome_respetaOrdenYFavoritosEnChipDedicado() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
-        val chDazn2 = es.bootleague.tv.domain.Channel(id = "dazn2", name = "DAZN 2", group = "DAZN")
-        val chVamos = es.bootleague.tv.domain.Channel(id = "vamos", name = "M+ #Vamos", group = "DEPORTES")
-        val chDazn1 = es.bootleague.tv.domain.Channel(id = "dazn1", name = "DAZN 1", group = "DAZN")
-        val chMdep3 = es.bootleague.tv.domain.Channel(id = "mdep3", name = "M+ Deportes 3", group = "DEPORTES")
+        val chArena2 = es.bootleague.tv.domain.Channel(id = "arena2", name = "Multicanal 2", group = "DEPORTES", order = 2)
+        val chTenis = es.bootleague.tv.domain.Channel(id = "tenis", name = "Tennis Channel", group = "TENIS")
+        val chArena1 = es.bootleague.tv.domain.Channel(id = "arena1", name = "Multicanal 1", group = "DEPORTES", order = 1)
+        val chMulti3 = es.bootleague.tv.domain.Channel(id = "multi3", name = "Multicanal 3", group = "DEPORTES")
         val chLa1 = es.bootleague.tv.domain.Channel(id = "la1", name = "La 1", group = "TDT", section = "tdt")
         val sources = listOf(
-            es.bootleague.tv.domain.Source(id = "s-d2", channelId = "dazn2", acestreamId = "sintetico-d2"),
-            es.bootleague.tv.domain.Source(id = "s-v", channelId = "vamos", acestreamId = "sintetico-v"),
-            es.bootleague.tv.domain.Source(id = "s-d1", channelId = "dazn1", acestreamId = "sintetico-d1"),
-            es.bootleague.tv.domain.Source(id = "s-m3", channelId = "mdep3", acestreamId = "sintetico-m3"),
+            es.bootleague.tv.domain.Source(id = "s-a2", channelId = "arena2", acestreamId = "sintetico-a2"),
+            es.bootleague.tv.domain.Source(id = "s-t", channelId = "tenis", acestreamId = "sintetico-t"),
+            es.bootleague.tv.domain.Source(id = "s-a1", channelId = "arena1", acestreamId = "sintetico-a1"),
+            es.bootleague.tv.domain.Source(id = "s-m3", channelId = "multi3", acestreamId = "sintetico-m3"),
             es.bootleague.tv.domain.Source(
                 id = "s-la1",
                 channelId = "la1",
@@ -305,28 +305,28 @@ class AppViewModelTest {
         )
         vm.setCatalogForTesting(
             es.bootleague.tv.domain.Catalog(
-                channels = listOf(chDazn2, chVamos, chDazn1, chMdep3, chLa1),
+                channels = listOf(chArena2, chTenis, chArena1, chMulti3, chLa1),
                 sources = sources,
             ),
         )
 
-        // En Multideporte: M+ #Vamos -> DAZN 1 -> DAZN 2 (M+ Deportes 3 queda plegado)
+        // En Multideporte: Tennis Channel (rank 45) -> Multicanal 1 (order 1) -> Multicanal 2 (order 2); Multicanal 3 queda plegado
         vm.selectChannelCategory(
             es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Multisport),
         )
-        assertEquals(listOf("vamos", "dazn1", "dazn2"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("tenis", "arena1", "arena2"), vm.channelsForHome().map { it.channel.id })
         assertEquals(1, vm.channelListView().hiddenSecondaryCount)
 
-        // Marcar DAZN 1 como favorito NO rompe el orden consecutivo en Multideporte
-        vm.toggleFavoriteChannel("dazn1")
-        assertEquals(listOf("vamos", "dazn1", "dazn2"), vm.channelsForHome().map { it.channel.id })
+        // Marcar Multicanal 1 como favorito NO rompe el orden consecutivo en Multideporte
+        vm.toggleFavoriteChannel("arena1")
+        assertEquals(listOf("tenis", "arena1", "arena2"), vm.channelsForHome().map { it.channel.id })
 
         // Favoritos vive en su chip dedicado
         vm.selectChannelCategory(es.bootleague.tv.domain.ChannelCategoryFilter.Favorites)
-        assertEquals(listOf("dazn1"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("arena1"), vm.channelsForHome().map { it.channel.id })
 
         // Al quitar el último favorito vuelve limpiamente a Todos (incluyendo TDT HLS directo)
-        vm.toggleFavoriteChannel("dazn1")
+        vm.toggleFavoriteChannel("arena1")
         assertEquals(es.bootleague.tv.domain.ChannelCategoryFilter.All, vm.home.value.selectedChannelCategory)
         assertTrue(vm.channelsForHome().any { it.channel.id == "la1" })
 

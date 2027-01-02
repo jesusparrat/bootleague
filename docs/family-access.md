@@ -11,9 +11,10 @@ Para elegir y desplegar la exposición pública con Caddy (Opción A: DIGI Conex
 Cuando actives la exposición pública detrás de Caddy ([docs/public-exposure.md](./public-exposure.md)), ningún familiar necesita instalar Tailscale ni conocer la clave maestra `BOOTLEAGUE_TOKEN`:
 
 1. **Crear cuenta e invitación (propietario en listener privado):** desde **Ajustes -> Cuentas e invitaciones**, crea una cuenta para el familiar y pulsa **Crear invitación**. Se genera un enlace de **un solo uso** con caducidad de **72 horas** en el fragmento (`https://<dominio>[:8443]/#invite=<token>`, nunca en query string).
-2. **Activar en el móvil (canje manual):** el familiar abre el enlace en su navegador (en iPhone, siempre en **Safari**), pulsa **Activar mi acceso** (`POST /v1/invites/redeem`) y recibe una cookie de sesión `bootleague_session` de **30 días** (`HttpOnly`, `Secure`, `SameSite=Lax`). El canje nunca ocurre automáticamente al cargar la URL.
-3. **Vincular la tele sin escribir contraseñas (Device Flow):** en Android TV o Fire TV pulsa **Obtener código para vincular**. La tele muestra un código de **8 caracteres** sin caracteres ambiguos (por ejemplo `K7M9-P4X2`, caduca en 10 minutos). El familiar entra en BootLeague desde su móvil -> **Ajustes -> Vincular TV**, introduce ese código y la tele entra automáticamente como `lector` ligada a la misma cuenta.
+2. **Activar en el móvil (canje manual):** el familiar abre el enlace en su navegador (en iPhone, siempre en **Safari**), pulsa **Activar mi acceso** (`POST /v1/invites/redeem`) y recibe una cookie de sesión `bootleague_session` de **30 días** (`HttpOnly`, `Secure`, `SameSite=Lax`). El canje nunca ocurre automáticamente al cargar la URL. Al pulsar **Cerrar sesión** (`POST /v1/auth/logout`), el servidor revoca ese dispositivo al momento y cualquier cookie copiada deja de valer (`401`).
+3. **Vincular la tele sin escribir contraseñas (Device Flow):** el APK de TV no lleva el dominio público horneado. En el primer arranque, escribe la dirección HTTPS del servidor y pulsa **Obtener código para vincular**. La tele muestra un código de **8 caracteres** sin caracteres ambiguos (por ejemplo `K7M9-P4X2`, caduca en 10 minutos). El familiar entra en BootLeague desde su móvil -> **Ajustes -> Vincular TV**, introduce ese código y la tele entra automáticamente como `lector` ligada a la misma cuenta. Los televisores ya configurados conservan su URL y token cifrado tras cualquier actualización OTA.
 4. **Revocación instantánea en cascada:** si revocas la cuenta desde **Ajustes -> Cuentas e invitaciones**, se invalidan al instante todas sus invitaciones pendientes, todos sus dispositivos (móvil y TV), sus cookies y cualquier stream HLS en curso (`AbortController` por espectador), sin afectar al resto de familiares viendo el mismo canal.
+5. **Portada pública discreta y sin indexación:** sin sesión activa, la web solo muestra el nombre de la aplicación y el acceso. El listener público sirve `robots.txt` (`Disallow: /`) y la cabecera `X-Robots-Tag: noindex, nofollow`, y la build de producción no genera ni sirve archivos `.map`.
 
 ---
 
@@ -71,7 +72,7 @@ Al instalar un APK firmado con certificado independiente y con permiso `REQUEST_
 
 ### Actualizaciones OTA en ambos televisores
 
-Para futuras versiones, abre **Ajustes** en la app de TV y pulsa comprobar actualización: la app descarga solo por HTTPS, verifica el **SHA-256**, `applicationId`, `versionCode` superior y la continuidad de la firma antes de abrir el instalador del sistema.
+Para futuras versiones, abre **Ajustes** en la app de TV y pulsa comprobar actualización: la app consulta directamente `latest.json` en GitHub Releases por HTTPS (sin depender de ningún dominio horneado), verifica el **SHA-256**, `applicationId`, `versionCode` superior y la continuidad de la firma antes de abrir el instalador del sistema. Al actualizar, se conservan la dirección del servidor y la sesión guardada en el dispositivo.
 
 ---
 

@@ -50,7 +50,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.locator("#settings-open").click();
     await page.locator("#add-drawer > summary").click();
     const add = page.locator("#add");
-    await add.locator('input[name="name"]').fill("DAZN Motor");
+    await add.locator('input[name="name"]').fill("Red Motor");
     await add.locator('input[name="group"]').fill("Fórmula 1");
     await add.locator('input[name="ace"]').fill(ACE_ONE);
     await add.locator('select[name="quality"]').selectOption("HD");
@@ -62,7 +62,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await expect(page.locator("#channels .channel-remove")).toHaveCount(0);
 
     await page.locator("#manage-channels-drawer > summary").click();
-    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN Motor" }).click();
+    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar Red Motor" }).click();
     await expect(page.locator("#channel-dialog")).toBeVisible();
 
     // Intento de borrar la única fuente -> 409 visible en UI.
@@ -71,8 +71,8 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
 
     // Editar datos del canal (nombre, emisora y deporte).
     const editForm = page.locator("#edit-channel-form");
-    await editForm.locator('input[name="name"]').fill("DAZN F1");
-    await editForm.locator('input[name="broadcaster"]').fill("DAZN");
+    await editForm.locator('input[name="name"]').fill("Circuito F1");
+    await editForm.locator('input[name="broadcaster"]').fill("Red Motor");
     await editForm.locator('input[name="sports"][value="f1"]').check();
     await editForm.getByRole("button", { name: "Guardar canal" }).click();
     await expect(page.locator("#edit-channel-status")).toContainText("Canal actualizado");
@@ -108,11 +108,11 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await expect(page.locator("#channel-dialog")).toBeHidden();
     await page.locator("#settings-close").click();
     await expect(page.locator("#settings-dialog")).toBeHidden();
-    await expect(page.locator(".channel-play", { hasText: "DAZN F1" })).toBeVisible();
+    await expect(page.locator(".channel-play", { hasText: "Circuito F1" })).toBeVisible();
 
     // Favoritos locales en dispositivo con botón estrella accesible (nunca en catalog.json).
-    await page.getByRole("button", { name: "Añadir DAZN F1 a favoritos" }).click();
-    await expect(page.getByRole("button", { name: "Quitar DAZN F1 de favoritos" })).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Añadir Circuito F1 a favoritos" }).click();
+    await expect(page.getByRole("button", { name: "Quitar Circuito F1 de favoritos" })).toHaveAttribute("aria-pressed", "true");
     const storedFavs = await page.evaluate(() => localStorage.getItem("bootleague.channel-favorites.v1"));
     expect(storedFavs).toBeTruthy();
   });
@@ -123,11 +123,11 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await page.reload();
     await login(page);
 
-    // Crea un canal con emisora DAZN y deporte F1 para el matching.
+    // Crea un canal con emisora Red Motor y deporte F1 para el matching.
     await page.locator("#settings-open").click();
     await page.locator("#add-drawer > summary").click();
     const add = page.locator("#add");
-    await add.locator('input[name="name"]').fill("DAZN F1 Directo");
+    await add.locator('input[name="name"]').fill("Circuito F1 Directo");
     await add.locator('input[name="group"]').fill("Fórmula 1");
     await add.locator('input[name="ace"]').fill(ACE_ONE);
     await add.locator('select[name="quality"]').selectOption("FHD");
@@ -135,8 +135,8 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await expect(page.locator("#add-error")).toContainText("Canal añadido");
 
     await page.locator("#manage-channels-drawer > summary").click();
-    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar DAZN F1 Directo" }).click();
-    await page.locator('#edit-channel-form input[name="broadcaster"]').fill("DAZN");
+    await page.locator("#manage-channels-list").getByRole("button", { name: "Editar Circuito F1 Directo" }).click();
+    await page.locator('#edit-channel-form input[name="broadcaster"]').fill("Red Motor");
     await page.locator('#edit-channel-form input[name="sports"][value="f1"]').check();
     await page.locator("#edit-channel-form").getByRole("button", { name: "Guardar canal" }).click();
     await expect(page.locator("#edit-channel-status")).toContainText("Canal actualizado");
@@ -156,7 +156,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     await createForm.locator('input[name="date"]').fill(tomorrow);
     await createForm.locator('input[name="time"]').fill("20:00");
-    await createForm.locator('input[name="broadcasters"]').fill("DAZN");
+    await createForm.locator('input[name="broadcasters"]').fill("Red Motor");
     await createForm.getByRole("button", { name: "Guardar evento" }).click();
     await expect(page.locator("#agenda-create-status")).toContainText("Evento guardado");
 
@@ -165,7 +165,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
     await expect(eventItem).toContainText("20:00");
 
     // Lanzar reproducción en 1 clic desde el canal coincidente.
-    await eventItem.getByRole("button", { name: "Ver en DAZN F1 Directo" }).click();
+    await eventItem.getByRole("button", { name: "Ver en Circuito F1 Directo" }).click();
     await page.waitForFunction(
       () => {
         const video = document.querySelector("video");
@@ -190,7 +190,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
         title: "Partido importado",
         startsAt: tomorrow,
         timeKnown: false,
-        broadcasters: ["DAZN"],
+        broadcasters: ["Red Motor"],
       },
       {
         sport: "nfl",
@@ -198,7 +198,7 @@ test.describe("CRUD de canales/fuentes y Agenda", () => {
         title: "Partido terminado",
         startsAt: pastIso,
         timeKnown: true,
-        broadcasters: ["DAZN"],
+        broadcasters: ["Red Motor"],
       },
     ]));
     await importForm.getByRole("button", { name: "Importar eventos" }).click();

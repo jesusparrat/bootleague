@@ -152,20 +152,20 @@ describe("mando", () => {
 describe("mutaciones de canales, fuentes y salud", () => {
   it("actualiza canal, añade/edita/reordena fuentes y bloquea borrar la última con last_source", () => {
     const first = addChannel(emptyCatalog(), {
-      name: "DAZN F1",
+      name: "Circuito F1",
       group: "Fórmula 1",
       acestreamId: ACE,
       quality: "FHD",
     });
     const updated = updateChannel(first.catalog, first.channel.id, {
-      name: "DAZN Fórmula 1",
-      broadcaster: "DAZN",
+      name: "Circuito Fórmula 1",
+      broadcaster: "Red Motor",
       sports: ["f1", "motogp", "f1"],
     });
-    assert.equal(updated.channel.name, "DAZN Fórmula 1");
-    assert.equal(updated.channel.broadcaster, "DAZN");
+    assert.equal(updated.channel.name, "Circuito Fórmula 1");
+    assert.equal(updated.channel.broadcaster, "Red Motor");
     assert.deepEqual(updated.channel.sports, ["f1", "motogp"]);
-    assert.equal(updated.channel.aliases.includes("DAZN Fórmula 1"), true);
+    assert.equal(updated.channel.aliases.includes("Circuito Fórmula 1"), true);
 
     assert.throws(
       () => removeSource(updated.catalog, first.source.id),
@@ -240,7 +240,7 @@ describe("agenda y helpers de reproducción", () => {
       title: "Carrera",
       startsAt: "2026-12-22T19:00:00.000Z",
       timeKnown: true,
-      broadcasters: ["DAZN F1"],
+      broadcasters: ["Circuito F1"],
       source: "manual",
     });
 
@@ -254,7 +254,7 @@ describe("agenda y helpers de reproducción", () => {
       startsAt: "2026-12-22T21:25:00.000Z",
       timeKnown: true,
       durationEstMin: 180,
-      broadcasters: ["DAZN"],
+      broadcasters: ["Red Arena"],
     }];
 
     const imported = replaceEventsBySource(manual.catalog, "feed-nfl", batch);
@@ -298,30 +298,30 @@ describe("agenda y helpers de reproducción", () => {
   });
 
   it("matchChannelsForEvent empareja sin acentos por emisoras y deporte", () => {
-    const c1 = addChannel(emptyCatalog(), { name: "Movistar Fútbol HD", acestreamId: ACE, group: "Fútbol" });
-    const u1 = updateChannel(c1.catalog, c1.channel.id, { broadcaster: "Movistar", sports: ["football"] });
-    const c2 = addChannel(u1.catalog, { name: "DAZN 1 FHD", acestreamId: ACE_B, group: "Motor" });
-    const u2 = updateChannel(c2.catalog, c2.channel.id, { broadcaster: "DAZN", sports: ["f1"] });
-    const c3 = addChannel(u2.catalog, { name: "DAZN NFL", acestreamId: ACE_C, group: "NFL" });
-    const u3 = updateChannel(c3.catalog, c3.channel.id, { broadcaster: "DAZN", sports: ["nfl"] });
+    const c1 = addChannel(emptyCatalog(), { name: "Red Norte Fútbol HD", acestreamId: ACE, group: "Fútbol" });
+    const u1 = updateChannel(c1.catalog, c1.channel.id, { broadcaster: "Red Norte", sports: ["football"] });
+    const c2 = addChannel(u1.catalog, { name: "Red Arena 1 FHD", acestreamId: ACE_B, group: "Motor" });
+    const u2 = updateChannel(c2.catalog, c2.channel.id, { broadcaster: "Red Arena", sports: ["f1"] });
+    const c3 = addChannel(u2.catalog, { name: "Red Arena NFL", acestreamId: ACE_C, group: "NFL" });
+    const u3 = updateChannel(c3.catalog, c3.channel.id, { broadcaster: "Red Arena", sports: ["nfl"] });
 
     const byBroadcaster = matchChannelsForEvent(
-      { sport: "nfl", broadcasters: ["dazn"] },
+      { sport: "nfl", broadcasters: ["red arena"] },
       u3.catalog.channels,
     );
-    assert.deepEqual(byBroadcaster.map((ch) => ch.name), ["DAZN NFL", "DAZN 1 FHD"]);
+    assert.deepEqual(byBroadcaster.map((ch) => ch.name), ["Red Arena NFL", "Red Arena 1 FHD"]);
 
     const accentMatch = matchChannelsForEvent(
-      { sport: "football", broadcasters: ["Movistar Futbol"] },
+      { sport: "football", broadcasters: ["Red Norte Futbol"] },
       u3.catalog.channels,
     );
-    assert.deepEqual(accentMatch.map((ch) => ch.name), ["Movistar Fútbol HD"]);
+    assert.deepEqual(accentMatch.map((ch) => ch.name), ["Red Norte Fútbol HD"]);
 
     const sportFallback = matchChannelsForEvent(
       { sport: "f1", broadcasters: [] },
       u3.catalog.channels,
     );
-    assert.deepEqual(sportFallback.map((ch) => ch.name), ["DAZN 1 FHD"]);
+    assert.deepEqual(sportFallback.map((ch) => ch.name), ["Red Arena 1 FHD"]);
 
     const noMatch = matchChannelsForEvent(
       { sport: "tennis", broadcasters: ["Otra"] },

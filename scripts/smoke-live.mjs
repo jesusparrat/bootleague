@@ -260,8 +260,8 @@ async function fetchWithTimeout(url, init, timeoutMs, fetchImpl = fetch) {
   return fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
 }
 
-async function readHealth(baseUrl, timeoutMs, quiet = false) {
-  const res = await fetchWithTimeout(`${baseUrl}/health`, {}, timeoutMs);
+async function readHealth(baseUrl, token, timeoutMs, quiet = false) {
+  const res = await fetchWithTimeout(`${baseUrl}/health`, { headers: authHeaders(token) }, timeoutMs);
   const body = await res.json().catch(() => ({}));
   if (res.status !== 200) throw new Error(`/health respondió ${res.status}`);
   const engine = body.engine ?? {};
@@ -768,7 +768,7 @@ async function main() {
   const cycles = [];
 
   try {
-    health = await readHealth(args.baseUrl, args.timeoutMs, args.json);
+    health = await readHealth(args.baseUrl, args.token, args.timeoutMs, args.json);
     const catalog = await readCatalog(args.baseUrl, args.token, args.timeoutMs);
     const targets = pickTargets(catalog, {
       limit: args.limit,

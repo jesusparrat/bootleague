@@ -10,7 +10,7 @@ class AgendaViewTest {
     private fun event(
         id: String,
         sport: String = "football",
-        competition: String = "LaLiga",
+        competition: String = "Liga Nacional",
         title: String = "Evento $id",
         startsAt: String = "2026-12-30T19:30:00Z",
         timeKnown: Boolean = true,
@@ -59,7 +59,7 @@ class AgendaViewTest {
         assertEquals(AgendaSportGroup.Motor, AgendaView.classifyAgendaSportGroup("other", "Rally Dakar"))
         assertEquals(AgendaSportGroup.Motor, AgendaView.classifyAgendaSportGroup("other", "24h Le Mans"))
 
-        assertEquals(AgendaSportGroup.Football, AgendaView.classifyAgendaSportGroup("football", "LaLiga"))
+        assertEquals(AgendaSportGroup.Football, AgendaView.classifyAgendaSportGroup("football", "Liga Nacional"))
         assertEquals(AgendaSportGroup.Tennis, AgendaView.classifyAgendaSportGroup("tennis", "ATP 1000"))
         assertEquals(AgendaSportGroup.Nfl, AgendaView.classifyAgendaSportGroup("nfl", "NFL"))
         assertEquals(AgendaSportGroup.Other, AgendaView.classifyAgendaSportGroup("other", "Saltos de esquí"))
@@ -73,8 +73,8 @@ class AgendaViewTest {
             AgendaView.canonicalCompetitionDisplay("Liga Endesa · J14"),
         )
         assertEquals(
-            CanonicalCompetition("laliga", "LaLiga"),
-            AgendaView.canonicalCompetitionDisplay("LaLiga - Jornada 5"),
+            CanonicalCompetition("copa-del-rey", "Copa del Rey"),
+            AgendaView.canonicalCompetitionDisplay("Copa del Rey - Jornada 5"),
         )
         assertEquals(
             CanonicalCompetition("euroliga", "Euroliga"),
@@ -116,9 +116,9 @@ class AgendaViewTest {
         val now = Instant.parse("2026-12-30T15:00:00Z")
         val events = listOf(
             // Terminado hace 180 min (>= 150 min) -> oculto por defecto
-            event("finished", sport = "football", competition = "LaLiga", startsAt = "2026-12-30T12:00:00Z"),
+            event("finished", sport = "football", competition = "Copa del Rey", startsAt = "2026-12-30T12:00:00Z"),
             // Hoy noche (20:30 CET)
-            event("today-laliga", sport = "football", competition = "LaLiga · J12", startsAt = "2026-12-30T19:30:00Z"),
+            event("today-copa", sport = "football", competition = "Copa del Rey · J12", startsAt = "2026-12-30T19:30:00Z"),
             // Hoy noche (21:00 CET)
             event("today-ucl", sport = "football", competition = "UEFA Champions League", startsAt = "2026-12-30T20:00:00Z"),
             // Madrugada NBA (02:00 CET del 31 dic -> pertenece al día de servicio 2026-12-30)
@@ -135,7 +135,7 @@ class AgendaViewTest {
             sportGroup = AgendaSportGroup.All,
             now = now,
         )
-        assertEquals(listOf("today-laliga", "today-ucl", "today-nba"), todayView.visibleEvents.map { it.id })
+        assertEquals(listOf("today-copa", "today-ucl", "today-nba"), todayView.visibleEvents.map { it.id })
         // Deportes con 0 eventos en Hoy (Motor, Tenis, NFL, Otros) no aparecen
         assertEquals(
             listOf(AgendaSportGroup.All, AgendaSportGroup.Football, AgendaSportGroup.Basketball),
@@ -152,7 +152,7 @@ class AgendaViewTest {
             sportGroup = AgendaSportGroup.Football,
             now = now,
         )
-        assertEquals(listOf("champions-league", "laliga"), footballToday.competitionOptions.map { it.key })
+        assertEquals(listOf("champions-league", "copa-del-rey"), footballToday.competitionOptions.map { it.key })
         assertFalse(footballToday.competitionOptions.any { it.label.equals("Todas", ignoreCase = true) })
 
         // Con Baloncesto seleccionado solo hay 1 competición (NBA) -> no muestra barra de sub-chips

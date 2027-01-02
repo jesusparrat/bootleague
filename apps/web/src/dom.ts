@@ -1,3 +1,7 @@
+import { ensureAppShellMounted } from "./app-shell.ts";
+
+ensureAppShellMounted();
+
 export function must<T extends Element>(selector: string): T {
   const node = document.querySelector<T>(selector);
   if (!node) throw new Error(`Falta ${selector}`);

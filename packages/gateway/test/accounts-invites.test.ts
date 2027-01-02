@@ -342,6 +342,25 @@ describe("Fase 2: cuentas, invitaciones, cookie PWA de 30 días, CSRF y revocaci
       const cleared = extractCookies(logoutOk);
       assert.ok(cleared.some((c) => c.startsWith(`${SESSION_COOKIE_NAME}=;`) && /Max-Age=0/i.test(c) && /Secure/i.test(c)));
       assert.ok(cleared.some((c) => c.startsWith(`${HLS_COOKIE_NAME}=;`) && /Max-Age=0/i.test(c) && /Secure/i.test(c)));
+
+      // La cookie copiada antes de cerrar sesión queda revocada y devuelve 401
+      const copiedMe = await fetch(`${stack.publicBase}/v1/me`, {
+        headers: { cookie: sessionCookie },
+      });
+      assert.equal(copiedMe.status, 401);
+      const copiedCatalog = await fetch(`${stack.publicBase}/v1/catalog`, {
+        headers: { cookie: sessionCookie },
+      });
+      assert.equal(copiedCatalog.status, 401);
+
+      // El dispositivo figura como revocado y se liberó su sesión activa
+      const devicesAfterLogout = await (
+        await fetch(`${stack.adminBase}/v1/devices`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        })
+      ).json() as { devices: Array<{ id: string; revokedAt: string | null }> };
+      const loggedOutDevice = devicesAfterLogout.devices.find((d) => d.id === redeemedBody.deviceId);
+      assert.ok(loggedOutDevice?.revokedAt, "logout debe revocar el dispositivo en authStore");
     } finally {
       await stack.close();
     }

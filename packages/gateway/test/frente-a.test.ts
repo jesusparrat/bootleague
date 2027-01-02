@@ -77,7 +77,7 @@ describe("CRUD de canales y fuentes", () => {
         method: "POST",
         headers: headers({ "content-type": "application/json" }),
         body: JSON.stringify({
-          name: "DAZN F1",
+          name: "Circuito F1",
           group: "Fórmula 1",
           acestreamId: ace("a"),
           quality: "FHD",
@@ -92,16 +92,16 @@ describe("CRUD de canales y fuentes", () => {
         method: "PATCH",
         headers: headers({ "content-type": "application/json" }),
         body: JSON.stringify({
-          name: "DAZN Fórmula 1",
-          broadcaster: "DAZN",
+          name: "Circuito Fórmula 1",
+          broadcaster: "Red Motor",
           sports: ["f1", "motogp"],
-          aliases: ["DAZN F1", "DAZN Fórmula 1"],
+          aliases: ["Circuito F1", "Circuito Fórmula 1"],
         }),
       });
       assert.equal(patchChannelRes.status, 200);
       const patchedChannel = await patchChannelRes.json() as { catalog: Catalog; channel: Channel };
-      assert.equal(patchedChannel.channel.name, "DAZN Fórmula 1");
-      assert.equal(patchedChannel.channel.broadcaster, "DAZN");
+      assert.equal(patchedChannel.channel.name, "Circuito Fórmula 1");
+      assert.equal(patchedChannel.channel.broadcaster, "Red Motor");
       assert.deepEqual(patchedChannel.channel.sports, ["f1", "motogp"]);
 
       const badPatchChannel = await fetch(`${stack.base}/v1/channels/${channelId}`, {
@@ -457,7 +457,7 @@ describe("API de Agenda /v1/events", () => {
           startsAt: "2026-12-22T18:00:00.000Z",
           timeKnown: true,
           durationEstMin: 120,
-          broadcasters: ["DAZN F1"],
+          broadcasters: ["Circuito F1"],
           source: "manual",
         }),
       });
@@ -502,7 +502,7 @@ describe("API de Agenda /v1/events", () => {
             away: "Equipo B",
             startsAt: "2026-12-23T01:15:00.000Z",
             timeKnown: true,
-            broadcasters: ["DAZN"],
+            broadcasters: ["Red Arena"],
           },
           {
             id: "44444444-4444-4444-8444-444444444444",

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { Window as HappyWindow } from "happy-dom";
 import { createAdminDock } from "../src/admin-dock.ts";
+import { ensureAppShellMounted } from "../src/app-shell.ts";
 import { resolvePlayerLayoutMode } from "../src/layout-state.ts";
 import { applyAdminChrome, deskTabsBarVisible } from "../src/session-role.ts";
 
@@ -96,11 +97,12 @@ describe("layout-state y admin-dock", () => {
     win.close();
   });
 
-  it("index.html mantiene #continue-watching fuera de #stage y #sources-wrap para seguir accesible en idle", () => {
+  it("shell montado mantiene #continue-watching fuera de #stage y #sources-wrap para seguir accesible en idle", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const win = new HappyWindow({ url: "https://bootleague.test/" });
     const doc = win.document;
     doc.documentElement.innerHTML = html;
+    ensureAppShellMounted(doc as unknown as Document);
 
     const stage = doc.querySelector("#stage");
     const sourcesWrap = doc.querySelector("#sources-wrap");

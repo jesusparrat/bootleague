@@ -210,7 +210,10 @@ describe("PR #112: backup cifrado AES-256-GCM + Scrypt, restauración con rollba
       // 4. Cabecera manipulada (AAD protegido por GCM: cambiar un dígito de createdAt)
       const headerLen = validBytes.readUInt32BE(0);
       const headerStr = validBytes.subarray(4, 4 + headerLen).toString("utf8");
-      const tamperedHeaderStr = headerStr.replace("2026-", "2027-");
+      const tamperedHeaderStr = headerStr.replace(
+        /"createdAt":"(\d{4})-/,
+        (_, year) => `"createdAt":"${String(Number(year) + 1).padStart(4, "0")}-`,
+      );
       assert.notEqual(tamperedHeaderStr, headerStr);
       assert.equal(Buffer.byteLength(tamperedHeaderStr), headerLen);
       const tamperedHeader = Buffer.from(validBytes);
