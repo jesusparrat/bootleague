@@ -106,11 +106,12 @@ Si el manifiesto o un segmento todavía no están listos (o el motor supera el t
 
 ## API del gateway
 
-Salvo `/health*`, `POST /v1/pairing/redeem` y los estáticos de la PWA, todas las rutas bajo `/v1/` exigen `Authorization: Bearer` (las lecturas HLS admiten además la cookie `bootleague_hls`).
+Salvo `/health/live`, `POST /v1/pairing/redeem` y los estáticos de la PWA, las rutas de salud restantes y todas las rutas bajo `/v1/` exigen sesión. En el listener admin, `/health` y `/health/ready` aceptan `Authorization: Bearer` o cookie de sesión. Las lecturas HLS admiten además la cookie `bootleague_hls`.
 
 | Método y ruta | Función |
 |---|---|
-| `GET /health/live`, `/health`, `/health/ready` | Estado del proceso y del motor (sin exponer `aceId` ni estadísticas). |
+| `GET /health/live` | Liveness del proceso. Abierto en el listener admin y en el público. No consulta el motor. |
+| `GET /health`, `/health/ready` | Estado del proceso y del motor (sin exponer `aceId` ni estadísticas). En el listener admin exigen sesión. Ejemplos: `curl -fsS http://127.0.0.1:8080/health/live` y `curl -fsS -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" http://127.0.0.1:8080/health/ready`. |
 | `POST /v1/pairing` | Genera en memoria un código de 6 dígitos de un solo uso (TTL 5 min, máx. 5 activos, `201`). Exige Bearer. |
 | `POST /v1/pairing/redeem` | Canjea `{ "code": "123456" }` sin Bearer (`201 { token }`, `400 invalid_code`, `401 pairing_invalid_or_expired`, `429 too_many_attempts`). |
 | `GET /v1/stats` | Sesiones activas, espectadores y TTL restante. |

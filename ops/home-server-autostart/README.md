@@ -22,22 +22,23 @@ sudo systemctl enable --now bootleague.service
 sudo systemctl status bootleague.service
 ```
 
-Comprobación rápida sin mostrar secretos (el script ya viene ejecutable en el repo):
+Comprobación rápida sin mostrar secretos (el script ya viene ejecutable en el repo). Exporta `BOOTLEAGUE_TOKEN` en el entorno del host; el script no lee `.env` ni imprime la clave:
 
 ```bash
-BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
+BOOTLEAGUE_TOKEN=... BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
 ```
 
 Con overlay VPN del motor, añade `USE_GLUETUN=1` (carga `compose.gluetun.example.yaml`; no uses `COMPOSE_FILE_*` del watchdog, es otra convención):
 
 ```bash
-USE_GLUETUN=1 BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
+USE_GLUETUN=1 BOOTLEAGUE_TOKEN=... BOOTLEAGUE_DIR=/opt/bootleague ./ops/home-server-autostart/check-stack.sh
 ```
 
-El gateway publica en **`127.0.0.1:8080`**. Readiness:
+El gateway publica en **`127.0.0.1:8080`**. En el listener admin, `/health/live` es abierto; `/health` y `/health/ready` exigen sesión. Readiness:
 
 ```bash
-curl -fsS http://127.0.0.1:8080/health/ready
+curl -fsS http://127.0.0.1:8080/health/live
+curl -fsS -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" http://127.0.0.1:8080/health/ready
 ```
 
 ### Proxmox (VM o LXC opcional)
@@ -427,8 +428,9 @@ docker compose -f compose.yaml -f compose.engine.yaml start gateway
 ### 6. Verificación
 
 ```bash
-curl -fsS http://127.0.0.1:8080/health/ready
-./ops/home-server-autostart/check-stack.sh
+curl -fsS http://127.0.0.1:8080/health/live
+curl -fsS -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" http://127.0.0.1:8080/health/ready
+BOOTLEAGUE_TOKEN="${BOOTLEAGUE_TOKEN}" ./ops/home-server-autostart/check-stack.sh
 ```
 
 Desde fuera, abre la URL HTTPS de Tailscale Serve y comprueba la PWA.

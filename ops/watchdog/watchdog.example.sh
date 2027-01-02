@@ -127,9 +127,18 @@ container_health() {
   docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${cid}" 2>/dev/null || echo "unknown"
 }
 
+require_bootleague_token() {
+  if [[ -z "${BOOTLEAGUE_TOKEN:-}" ]]; then
+    echo "ERROR: falta BOOTLEAGUE_TOKEN en el entorno del host. /health/ready exige Authorization: Bearer." >&2
+    exit 1
+  fi
+}
+
 gateway_ready() {
   local code
-  code="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 "${GATEWAY_READY_URL}" 2>/dev/null || echo "000")"
+  code="$(curl -fsS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
+    -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" \
+    "${GATEWAY_READY_URL}" 2>/dev/null || echo "000")"
   [[ "${code}" == "200" ]]
 }
 
@@ -208,6 +217,7 @@ do_restart() {
 }
 
 main() {
+  require_bootleague_token
   mkdir -p "${STATE_DIR}"
   exec 9>"${LOCK_FILE}"
   if ! flock -n 9; then

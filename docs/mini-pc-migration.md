@@ -49,7 +49,13 @@ Los servicios del compose pueden repetir `logging` (como en `compose.gluetun.exa
 
 6. Comprueba **Tailscale Serve** hacia el puerto local del gateway (según tu `tailscale serve` / Funnel desactivado, como indica el proyecto).
 
-7. Gateway en local: `curl -fsS http://127.0.0.1:8080/health/ready` debe devolver 200.
+7. Gateway en local, en el listener admin (`127.0.0.1:8080`): `/health/live` es abierto y debe devolver 200; `/health` y `/health/ready` exigen sesión (`Authorization: Bearer` o cookie). Ejemplos:
+
+   ```bash
+   curl -fsS http://127.0.0.1:8080/health/live
+   curl -fsS -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" http://127.0.0.1:8080/health
+   curl -fsS -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" http://127.0.0.1:8080/health/ready
+   ```
 
 ## Firewall del host y puertos Docker
 
@@ -102,7 +108,7 @@ Opciones seguras:
 1. Exporta `catalog.json`, `.env` y backup de `auth.db*`.
 2. En el mini PC, crea `.env`, levanta la pila, detén gateway si vas a restaurar auth en frío.
 3. Importa catálogo por la API o sustituye `catalog.json` en el volumen con el servicio parado.
-4. Verifica `/health/ready` y un login de dispositivo.
+4. Verifica `/health/live` (abierto), `/health/ready` con `Authorization: Bearer` y un login de dispositivo.
 
 ## VPN opcional del motor
 

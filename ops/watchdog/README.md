@@ -8,7 +8,7 @@ Archivo: `watchdog.example.sh`
 
 | Comprobación | Acción |
 | --- | --- |
-| `GET /health/ready` en el gateway (por defecto `http://127.0.0.1:8080`) | Si falla y el motor está `healthy`, recrea `gateway` |
+| `GET /health/ready` en el gateway (por defecto `http://127.0.0.1:8080`), con `Authorization: Bearer` leído de `BOOTLEAGUE_TOKEN` | Si falla y el motor está `healthy`, recrea `gateway` |
 | Salud Docker del contenedor `engine` | Si `unhealthy` o ausente, recrea motor (y Gluetun si aplica) |
 | Salud Docker de `gluetun` (solo si el servicio existe en el proyecto) | Recrea `gluetun` y `engine` con `--force-recreate` |
 
@@ -29,6 +29,7 @@ Archivo: `watchdog.example.sh`
 | `COMPOSE_FILE_*` | `compose.yaml`, `compose.engine.yaml`, `compose.gluetun.example.yaml` | Rutas a overlays bajo `BOOTLEAGUE_DIR` |
 | `GLUETUN_OVERLAY` | `1`/`0` o detección (`ps -a gluetun`, etiquetas del contenedor `engine`) | Con overlay activo, los reinicios del motor siempre incluyen `compose.gluetun.example.yaml` |
 | `GATEWAY_READY_URL` | `http://127.0.0.1:8080/health/ready` | URL de readiness |
+| `BOOTLEAGUE_TOKEN` | (obligatorio) | Clave del host para `Authorization: Bearer`. Si falta, el script sale con error y no imprime el valor |
 | `LOG_FILE` | `/var/log/bootleague-watchdog.log` | Log append (si el directorio es escribible) |
 
 El script usa `compose.engine.yaml` si el fichero existe. Para omitir el motor real, renómbralo temporalmente o define rutas vacías no válidas: mejor ajusta `COMPOSE_FILE_ENGINE` a un path inexistente y exporta solo los ficheros que quieras (edita una copia local del script).

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Comprueba que la pila Compose está arriba y que el gateway responde en readiness.
-# No lee ni imprime .env ni secretos.
+# No lee ni imprime .env ni secretos. Exige BOOTLEAGUE_TOKEN en el entorno del host.
 # Overlay Gluetun opcional: USE_GLUETUN=1 (añade compose.gluetun.example.yaml).
 set -euo pipefail
 
@@ -20,6 +20,11 @@ if [[ "${USE_GLUETUN:-}" == "1" ]]; then
 fi
 
 cd "${BOOTLEAGUE_DIR}"
+
+if [[ -z "${BOOTLEAGUE_TOKEN:-}" ]]; then
+  echo "ERROR: falta BOOTLEAGUE_TOKEN en el entorno del host. /health/ready exige Authorization: Bearer." >&2
+  exit 1
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: docker no está en PATH" >&2
@@ -50,7 +55,9 @@ for svc in "${REQUIRED_SERVICES[@]}"; do
   fi
 done
 
-http_code="$(curl -fsS -o /dev/null -w '%{http_code}' "${GATEWAY_READY_URL}" || true)"
+http_code="$(curl -fsS -o /dev/null -w '%{http_code}' \
+  -H "Authorization: Bearer ${BOOTLEAGUE_TOKEN}" \
+  "${GATEWAY_READY_URL}" || true)"
 if [[ "${http_code}" != "200" ]]; then
   echo "ERROR: ${GATEWAY_READY_URL} respondió HTTP ${http_code:-sin conexión} (se esperaba 200)" >&2
   exit 1
