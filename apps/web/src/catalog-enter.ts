@@ -19,13 +19,13 @@ export function catalogEnterErrorMessage(error: unknown): string {
       return "La clave no vale.";
     }
     if (error.code === "timeout") {
-      return "El servidor tarda demasiado en responder. Comprueba que el equipo de casa esté encendido y Tailscale conectado.";
+      return "El servidor tarda demasiado en responder. Comprueba tu conexión y reintenta en unos segundos.";
     }
     if (error.code === "invalid_json") {
       return "Respuesta inesperada del servidor. Prueba a recargar sin caché.";
     }
     if (error.status === 0 || error.code === "network") {
-      return "Sin conexión con el servidor. Si estás fuera de casa, comprueba que Tailscale esté activo y desactiva Retransmisión privada de iCloud en Safari.";
+      return "Sin conexión con el servidor. Comprueba tu conexión y reintenta en unos segundos.";
     }
     if (error.status === 429) {
       return "El servidor está ocupado. Espera un momento y reintenta.";
@@ -38,7 +38,7 @@ export function catalogEnterErrorMessage(error: unknown): string {
     }
   }
   if (error instanceof TypeError) {
-    return "Sin conexión con el servidor. Si estás fuera de casa, comprueba que Tailscale esté activo y desactiva Retransmisión privada de iCloud en Safari.";
+    return "Sin conexión con el servidor. Comprueba tu conexión y reintenta en unos segundos.";
   }
   return "No se ha podido abrir el catálogo.";
 }

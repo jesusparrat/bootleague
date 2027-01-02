@@ -371,7 +371,7 @@ function capabilitiesBootErrorMessage(error: unknown): string {
     if (error.status === 429) return "El servidor está ocupado. Espera un momento y reintenta.";
     if (error.status === 408) return "El servidor ha tardado demasiado en responder. Reintenta en unos segundos.";
     if (error.status === 0 || error.code === "network" || error.code === "timeout") {
-      return "Sin conexión con el servidor. Si estás fuera de casa, comprueba que Tailscale esté activo y desactiva Retransmisión privada de iCloud en Safari.";
+      return "Sin conexión con el servidor. Comprueba tu conexión y reintenta en unos segundos.";
     }
     if (error.status >= 500) {
       return `El servidor no ha podido responder (HTTP ${error.status}). Reintenta en unos segundos.`;

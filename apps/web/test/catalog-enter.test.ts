@@ -29,21 +29,18 @@ describe("enter() ante fallo de catálogo", () => {
     assert.equal(isRecoverableCatalogError(new ApiError("x", 400)), false);
   });
 
-  it("diferencia clave inválida, timeout, fallo de red, respuesta inesperada y 5xx", () => {
+  it("diferencia clave inválida, timeout, fallo de red, respuesta inesperada y 5xx sin jerga de Tailscale ni iCloud", () => {
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 401)), "La clave no vale.");
     assert.equal(catalogEnterErrorMessage(new ApiError("x", 403)), "La clave no vale.");
-    assert.match(
-      catalogEnterErrorMessage(new ApiError("x", 0, "timeout")),
-      /tarda demasiado.*Tailscale/i,
-    );
-    assert.match(
-      catalogEnterErrorMessage(new ApiError("x", 0, "network")),
-      /Tailscale.*Retransmisión privada/i,
-    );
-    assert.match(
-      catalogEnterErrorMessage(new TypeError("Load failed")),
-      /Tailscale.*Retransmisión privada/i,
-    );
+    const timeoutMsg = catalogEnterErrorMessage(new ApiError("x", 0, "timeout"));
+    const networkMsg = catalogEnterErrorMessage(new ApiError("x", 0, "network"));
+    const typeErrorMsg = catalogEnterErrorMessage(new TypeError("Load failed"));
+    assert.match(timeoutMsg, /tarda demasiado.*conexión.*reintenta/i);
+    assert.match(networkMsg, /Sin conexión.*Comprueba tu conexión.*reintenta/i);
+    assert.match(typeErrorMsg, /Sin conexión.*Comprueba tu conexión.*reintenta/i);
+    for (const msg of [timeoutMsg, networkMsg, typeErrorMsg]) {
+      assert.doesNotMatch(msg, /tailscale|icloud|retransmisión privada/i);
+    }
     assert.match(
       catalogEnterErrorMessage(new ApiError("x", 200, "invalid_json")),
       /recargar sin caché/i,
