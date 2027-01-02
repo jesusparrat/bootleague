@@ -100,7 +100,7 @@ export const APP_SHELL_APP_HTML = `
           <button type="button" id="overlay-play" class="btn-overlay" hidden>Reproducir ahora</button>
           <button type="button" id="overlay-settings" class="btn-overlay" hidden>Añadir o importar canales</button>
           <button type="button" id="overlay-retry" class="btn-overlay" hidden>Reintentar</button>
-          <button type="button" id="overlay-next-source" class="btn-overlay-outline" hidden>Probar siguiente fuente</button>
+          <button type="button" id="overlay-next-source" class="btn-overlay-outline" hidden>Cambiar fuente</button>
         </div>
       </div>
     </div>
@@ -172,6 +172,18 @@ export const APP_SHELL_APP_HTML = `
         >×</button>
       </div>
       <div id="channel-subgroups" class="channel-subgroups" role="group" aria-label="Subcategorías de canales" hidden></div>
+      <details id="signal-legend" class="signal-legend" hidden>
+        <summary class="signal-legend-toggle">Qué significan las barras de señal</summary>
+        <div class="signal-legend-body">
+          <p class="signal-legend-intro">Cada una de las 8 barras refleja una comprobación real reciente de la fuente, sin cifras estimadas.</p>
+          <ul class="signal-legend-list">
+            <li><span class="signal-legend-swatch" data-state="ok" aria-hidden="true"></span><span><strong>Correcta:</strong> la fuente respondió al abrirse.</span></li>
+            <li><span class="signal-legend-swatch" data-state="warn" aria-hidden="true"></span><span><strong>Irregular:</strong> respondió solo en parte de las pruebas.</span></li>
+            <li><span class="signal-legend-swatch" data-state="fail" aria-hidden="true"></span><span><strong>Fallo:</strong> no respondió en esa comprobación.</span></li>
+            <li><span class="signal-legend-swatch" data-state="unchecked" aria-hidden="true"></span><span><strong>Sin probar:</strong> todavía no hay comprobación registrada.</span></li>
+          </ul>
+        </div>
+      </details>
       <p id="empty" class="empty" hidden>Todavía no hay canales disponibles.</p>
       <p id="catalog-error" class="form-note" role="alert" hidden></p>
       <ul id="channels" class="channels"></ul>
@@ -185,6 +197,18 @@ export const APP_SHELL_APP_HTML = `
 
     <div id="panel-agenda" role="tabpanel" aria-labelledby="tab-agenda" hidden>
       <form id="agenda-filters" class="agenda-filters">
+        <div class="agenda-search-row">
+          <label class="sr-only" for="agenda-search">Buscar en la agenda</label>
+          <input id="agenda-search" type="search" placeholder="Buscar equipo, competición o canal..." autocomplete="off" />
+          <button
+            type="button"
+            id="agenda-search-clear"
+            class="btn-outline agenda-search-clear"
+            aria-label="Limpiar búsqueda de agenda"
+            title="Limpiar búsqueda"
+            hidden
+          >×</button>
+        </div>
         <div class="agenda-chips-bar">
           <div id="agenda-day-chips" class="agenda-day-chips" role="group" aria-label="Día"></div>
           <span class="agenda-chips-divider" aria-hidden="true"></span>
@@ -389,8 +413,8 @@ export const APP_SHELL_DIALOGS_HTML = `
   <div class="settings-body">
     <section id="link-tv-section" class="link-tv-section" aria-labelledby="link-tv-section-title" hidden>
       <div class="link-tv-section-info">
-        <h3 id="link-tv-section-title">Vincular TV</h3>
-        <p class="session-note">Introduce el código de 8 caracteres que aparece en tu Android TV o Fire TV.</p>
+        <h3 id="link-tv-section-title">Acceso en TV</h3>
+        <p class="session-note">Vincula tu Android TV o Fire TV con su código de 8 caracteres.</p>
       </div>
       <div class="settings-actions">
         <button type="button" id="link-tv-open" class="btn-solid" hidden>Vincular TV</button>
@@ -401,7 +425,7 @@ export const APP_SHELL_DIALOGS_HTML = `
       <summary>Sesión y apariencia</summary>
       <section class="session-section settings-drawer-content" aria-labelledby="session-title">
         <h3 id="session-title" class="sr-only">Sesión y apariencia</h3>
-        <p id="session-note" class="session-note">Tu sesión se mantiene activa en este navegador mientras siga vigente. Puedes cerrarla desde Ajustes.</p>
+        <p id="session-note" class="session-note">Tu sesión se mantiene activa en este navegador mientras siga vigente.</p>
         <div id="theme-swatches" class="theme-swatches" role="group" aria-label="Temas de color"></div>
         <div class="settings-actions">
           <button type="button" id="theme" class="btn-outline" hidden>Pasar a claro</button>

@@ -121,6 +121,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     },
     renderStage() {
       renderStage(state, stageActions);
+      syncStageStickyHeight();
     },
     onUnauthorized(message: string) {
       signOutWithMessage(message);
@@ -226,7 +227,22 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     },
   });
 
+  function syncStageStickyHeight() {
+    const h = dom.app.dataset.playerLayout === "active" && state.activeDeskTab !== "admin"
+      ? Math.ceil(dom.stage.getBoundingClientRect().height)
+      : 0;
+    document.documentElement.style.setProperty("--stage-sticky-height", `${h}px`);
+  }
+
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(syncStageStickyHeight).observe(dom.stage);
+  }
+  window.addEventListener("resize", syncStageStickyHeight);
+
   function scrollStageIntoViewIfNeeded() {
+    if (typeof window.getComputedStyle === "function" && window.getComputedStyle(dom.stage).position === "sticky") {
+      return;
+    }
     const rect = dom.stageFrame.getBoundingClientRect();
     if (rect.top < 0 || rect.bottom > window.innerHeight) {
       dom.stageFrame.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -288,6 +304,14 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
       if (!channel || !source) return;
       scrollStageIntoViewIfNeeded();
       void playSource(state, ui, channel, source, { manual: false });
+    },
+    onOpenChannelAgenda(channelId: string, channelName: string) {
+      state.agendaDay = "today";
+      state.agendaSportGroup = "";
+      state.agendaCompetition = "";
+      state.agendaChannelId = channelId;
+      state.agendaQuery = channelName;
+      setDeskTab("agenda");
     },
     onToggleFavorite(channelId: string) {
       state.favoriteChannelIds = toggleFavoriteChannelId(state.favoriteChannelIds, channelId);
@@ -703,6 +727,8 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     state.agendaDay = "today";
     state.agendaSportGroup = "";
     state.agendaCompetition = "";
+    state.agendaQuery = "";
+    state.agendaChannelId = null;
     state.agendaFrom = "";
     state.agendaTo = "";
     state.agendaShowFinished = false;
@@ -1142,7 +1168,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
         dom.settingsTitle.textContent = isAdmin ? "Ajustes y canales" : "Ajustes";
         dom.sessionNote.textContent = isAdmin && host.getCapabilities().manualLogin
           ? "La clave se guarda en este dispositivo si lo marcaste al entrar. Si no, solo mientras la pestaña siga abierta."
-          : "Tu sesión se mantiene activa en este navegador mientras siga vigente. Puedes cerrarla desde Ajustes.";
+          : "Tu sesión se mantiene activa en este navegador mientras siga vigente.";
         syncAccountsPanel();
         syncDevicesPanel();
         syncAgendaTab();

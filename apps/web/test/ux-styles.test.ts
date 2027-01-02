@@ -150,14 +150,23 @@ describe("invariantes UX 8B-2", () => {
     assert.ok(sessionPos < settingsAdminSlotPos);
   });
 
-  it("copy público agnóstico, sin jerga 'diales' en UI y vigencia de sesión compatible con TTL", () => {
+  it("copy público agnóstico, sin jerga 'diales' en UI, sin Tailscale/iCloud en errores y vigencia de sesión limpia", () => {
     const renderChannelsTs = readFileSync(resolve(webRoot, "src/render-channels.ts"), "utf8");
+    const catalogEnterTs = readFileSync(resolve(webRoot, "src/catalog-enter.ts"), "utf8");
     assert.doesNotMatch(renderChannelsTs, /Mostrar más diales|Ocultar más diales/i);
     assert.doesNotMatch(fullHtml, /hasta que cierres sesión/i);
     assert.doesNotMatch(combinedAppTs, /hasta que cierres sesión/i);
-    assert.match(fullHtml, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
-    assert.match(combinedAppTs, /mientras siga vigente\. Puedes cerrarla desde Ajustes\./);
+    assert.doesNotMatch(fullHtml, /Puedes cerrarla desde Ajustes\./);
+    assert.doesNotMatch(combinedAppTs, /Puedes cerrarla desde Ajustes\./);
+    assert.match(fullHtml, /mientras siga vigente\./);
+    assert.match(combinedAppTs, /mientras siga vigente\./);
     assert.match(indexHtml, /Para entrar desde este dispositivo necesitas un enlace de invitación/);
     assert.doesNotMatch(indexHtml, /Para entrar desde este móvil/);
+    assert.doesNotMatch(mainTs, /tailscale|icloud|retransmisión privada/i);
+    assert.doesNotMatch(catalogEnterTs, /tailscale|icloud|retransmisión privada/i);
+    assert.match(fullHtml, /id="signal-legend"/);
+    assert.match(fullHtml, /id="agenda-search"/);
+    assert.match(stylesCss, /:root\[data-theme="light"\]\s+\.channel-logo/);
+    assert.match(stylesCss, /\.settings-admin-slot:empty\s*\{[\s\S]*?display:\s*none;/);
   });
 });

@@ -7,6 +7,7 @@ import { getLastIncidentSince } from "./diagnostics.ts";
 import { isExplicitStageError, stageDiagnosisMessage } from "./diagnosis-copy.ts";
 import { dom } from "./dom.ts";
 import { resolvePlayerLayoutMode, setElementInert } from "./layout-state.ts";
+import { formatSourceProgressLabel } from "./playback-controller.ts";
 import { canManageCatalog, shouldShowOverlaySettings } from "./session-role.ts";
 import { formatTelemetry } from "./format-telemetry.ts";
 
@@ -198,13 +199,24 @@ export function renderStage(state: AppState, actions: StageActions): void {
   dom.overlaySettings.hidden = true;
   dom.overlayPlay.hidden = true;
 
+  const sourceProgress = formatSourceProgressLabel(state);
+
   if (phase === "connecting") {
     dom.stageKicker.textContent = "Conectando señal";
     updateStagePeers(peersText);
     setStageStatusText("");
-    dom.overlayKicker.textContent = "Conectando señal";
+    dom.overlayKicker.textContent = sourceProgress
+      ? `Conectando señal · ${sourceProgress}`
+      : "Conectando señal";
     dom.overlayTitle.textContent = channel.name;
-    dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Conectando señal...";
+    const baseDetail = state.attemptedSourceIds.size > 1 && sourceProgress
+      ? `Probando otra fuente (${sourceProgress})...`
+      : (sourceProgress
+        ? `Conectando (${sourceProgress})...`
+        : (state.playerState.message || "Conectando señal..."));
+    dom.overlayDetail.textContent = detailTelemetry
+      ? (sourceProgress ? `${sourceProgress} · ${detailTelemetry}` : detailTelemetry)
+      : baseDetail;
     dom.overlayRetry.hidden = true;
     dom.overlayNextSource.hidden = sources.length <= 1;
   } else if (phase === "ready") {
@@ -245,9 +257,13 @@ export function renderStage(state: AppState, actions: StageActions): void {
       dom.stageKicker.textContent = "Conectando señal";
       updateStagePeers(peersText);
       setStageStatusText("");
-      dom.overlayKicker.textContent = "Conectando señal";
+      dom.overlayKicker.textContent = sourceProgress
+        ? `Conectando señal · ${sourceProgress}`
+        : "Conectando señal";
       dom.overlayTitle.textContent = channel.name;
-      dom.overlayDetail.textContent = detailTelemetry || state.playerState.message || "Esperando datos del directo.";
+      dom.overlayDetail.textContent = detailTelemetry
+        ? (sourceProgress ? `${sourceProgress} · ${detailTelemetry}` : detailTelemetry)
+        : (sourceProgress ? `Esperando datos del directo (${sourceProgress}).` : (state.playerState.message || "Esperando datos del directo."));
       dom.overlayRetry.hidden = true;
       dom.overlayNextSource.hidden = sources.length <= 1;
     }
@@ -265,7 +281,7 @@ export function renderStage(state: AppState, actions: StageActions): void {
     const incident = isExplicitStageError(stageMessage)
       ? null
       : getLastIncidentSince(state.playbackRoundAt);
-    const diagnosis = stageDiagnosisMessage(incident, stageMessage);
+    const diagnosis = stageDiagnosisMessage(incident, stageMessage, state.sessionRole);
     dom.stageKicker.textContent = "Error";
     updateStagePeers(null);
     setStageStatusText(diagnosis);
@@ -405,14 +421,18 @@ function renderSources(
     ? `Fuente ${activeIndex + 1} de ${activeCount}`
     : "Fuente única";
 
-  dom.sourcesToggleDot.dataset.tier = activeTier;
-  dom.sourcesToggleSummary.textContent = showTechnicalLabels
+  const summaryText = showTechnicalLabels
     ? `${summaryBase} (${activeTierLabel})`
     : summaryBase;
-  dom.sourcesToggleAction.textContent = activeCount > 1 ? "Cambiar" : "Detalle";
+  const actionText = activeCount > 1 ? "Cambiar" : "Detalle";
+  dom.sourcesToggleDot.dataset.tier = activeTier;
+  dom.sourcesToggleSummary.textContent = summaryText;
+  dom.sourcesToggleAction.textContent = actionText;
   dom.sourcesToggle.setAttribute(
     "aria-label",
-    `${summaryBase}, ${activeTierLabel}. ${activeCount > 1 ? "Cambiar fuente" : "Ver detalle de fuente"}`,
+    showTechnicalLabels
+      ? `${summaryText} ${actionText} fuente`
+      : `${summaryText} ${actionText} fuente, ${activeTierLabel}`,
   );
 
   selection.sources.forEach((source, index) => {

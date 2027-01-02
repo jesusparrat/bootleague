@@ -1,5 +1,6 @@
 import { sourceHealthTier } from "@bootleague/domain";
-import { formatDial, signalBarAriaLabel, signalBarSegments } from "./agenda-helpers.ts";
+import { formatDial, signalBarAriaLabel, signalBarSegments, signalBarTooltip } from "./agenda-helpers.ts";
+import { countTodayEventsByChannel } from "./agenda-view.ts";
 import type { AppState } from "./app-state.ts";
 import { channelSources } from "./catalog-view.ts";
 import {
@@ -16,6 +17,7 @@ import { canManageCatalog } from "./session-role.ts";
 
 export type ChannelListActions = {
   onPlayChannel(channelId: string, sourceId: string): void;
+  onOpenChannelAgenda?(channelId: string, channelName: string): void;
   onToggleFavorite?(channelId: string): void;
   onEditChannel(channelId: string): void;
   onRemoveChannel(id: string): void;
@@ -378,6 +380,9 @@ const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
   dom.channels.replaceChildren();
   const nothing = state.catalog.channels.length === 0;
   dom.empty.hidden = visible.length > 0;
+  if (dom.signalLegend) {
+    dom.signalLegend.hidden = visible.length === 0;
+  }
   dom.empty.textContent = nothing
     ? (canManageCatalog(state.sessionRole)
       ? "No hay canales todavía. Añádelos desde Admin o Ajustes."
@@ -391,7 +396,12 @@ const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
     dom.catalogError.textContent = "";
   }
 
-  visible.forEach((item, index) => {
+  const todayEventsByChannel = countTodayEventsByChannel(
+    state.catalog.events,
+    state.catalog.channels,
+  );
+
+  visible.forEach((item) => {
     const isFavorite = item.isFavorite;
     const row = document.createElement("li");
     row.className = item.channel.id === state.activeChannelId ? "channel is-on" : "channel";
@@ -407,7 +417,7 @@ const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
 
     const dial = document.createElement("span");
     dial.className = "channel-dial";
-    dial.textContent = formatDial(index);
+    dial.textContent = formatDial(item.channelNumber - 1);
 
     const textWrap = document.createElement("span");
     textWrap.className = "channel-text";
@@ -455,6 +465,7 @@ const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
     bar.dataset.tier = tier;
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", signalBarAriaLabel(item.primary.health));
+    bar.title = signalBarTooltip(item.primary.health);
     for (const seg of signalBarSegments(item.primary.health)) {
       const i = document.createElement("i");
       i.dataset.state = seg;
@@ -484,6 +495,25 @@ const MIN_OTHER_CATEGORY_CHIP_COUNT = 3;
     });
 
     row.append(play, favBtn);
+    const todayEventCount = todayEventsByChannel.get(item.channel.id) ?? 0;
+    if (todayEventCount > 0 && actions.onOpenChannelAgenda) {
+      const agendaLink = document.createElement("button");
+      agendaLink.type = "button";
+      agendaLink.className = "channel-agenda-link";
+      agendaLink.dataset.channelId = item.channel.id;
+      const countText = todayEventCount === 1
+        ? "1 evento en Agenda"
+        : `${todayEventCount} eventos en Agenda`;
+      agendaLink.textContent = countText;
+      agendaLink.setAttribute(
+        "aria-label",
+        `${countText} para ${item.channel.name}`,
+      );
+      agendaLink.addEventListener("click", () => {
+        actions.onOpenChannelAgenda?.(item.channel.id, item.channel.name);
+      });
+      row.append(agendaLink);
+    }
     dom.channels.append(row);
     if (safeLogo && logoPlaceholder && logoScheduler) {
       logoScheduler.schedule(logoPlaceholder, safeLogo);
