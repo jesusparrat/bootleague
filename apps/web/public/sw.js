@@ -1,5 +1,5 @@
 const CACHE_PREFIX = "bootleague-";
-const SHELL = `${CACHE_PREFIX}shell-v2`;
+const SHELL = `${CACHE_PREFIX}shell-v3`;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
@@ -15,8 +15,16 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/v1/") || url.pathname === "/v1" || url.pathname.startsWith("/health")) return;
   if (url.searchParams.has("pair")) return;
+  if (isAuthenticatedAsset(url.pathname)) {
+    event.respondWith(authenticatedAsset(event.request));
+    return;
+  }
   event.respondWith(networkThenCache(event.request));
 });
+
+function isAuthenticatedAsset(pathname) {
+  return pathname === "/assets/app" || pathname.startsWith("/assets/app/");
+}
 
 async function pruneOwnCaches() {
   const keys = await caches.keys();
@@ -29,6 +37,20 @@ async function networkThenCache(request) {
   try {
     const response = await fetch(request);
     if (response.ok) await cache.put(request, response.clone());
+    return response;
+  } catch {
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    throw new Error("sin red y sin copia");
+  }
+}
+
+async function authenticatedAsset(request) {
+  const cache = await caches.open(SHELL);
+  try {
+    const response = await fetch(request);
+    if (response.ok) await cache.put(request, response.clone());
+    else if (response.status === 401 || response.status === 404) await cache.delete(request);
     return response;
   } catch {
     const cached = await cache.match(request);

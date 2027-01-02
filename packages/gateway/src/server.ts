@@ -93,7 +93,7 @@ import {
   isMutatingMethod,
 } from "./publicIngress.ts";
 import { createSessions, type SessionManager } from "./sessions.ts";
-import { serveStatic } from "./static.ts";
+import { isAuthenticatedAssetPath, serveStatic } from "./static.ts";
 import { normalizeRateLimitIpKey, resolveClientIp } from "./trustedProxy.ts";
 
 const TOKEN_IN_QUERY = "La clave no se acepta en la query. Usa la cabecera Authorization: Bearer.";
@@ -442,6 +442,55 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       sessionCookies.issue(config.clock.now(), config.sessionCookieTtlSec, deviceId, tokenHash),
       { maxAge: config.sessionCookieTtlSec, secure: secureCookieFor(req, ingress) },
     );
+  }
+
+  function authorizeAuthenticatedAsset(
+    req: IncomingMessage,
+    res: ServerResponse,
+    ingress: IngressKind,
+  ): boolean {
+    const authHeader = headerOne(req.headers.authorization) ?? undefined;
+    const cookieHeader = headerOne(req.headers.cookie) ?? undefined;
+    const hasAuthHeader = Boolean(authHeader?.trim());
+
+    if (hasAuthHeader) {
+      const authResult = authStore.resolveBearer(authHeader, config.token);
+      if (!authResult.ok) {
+        sendJson(res, 401, { error: "No autorizado." });
+        return false;
+      }
+      if (
+        ingress === "public" &&
+        (authResult.ctx.isMaster || authResult.ctx.role !== "lector" || !authResult.ctx.accountId)
+      ) {
+        sendJson(res, 401, { error: "No autorizado." });
+        return false;
+      }
+      authStore.touchLastSeen(authResult.ctx.deviceId, config.clock.now());
+      return true;
+    }
+
+    const cookieResolved = resolveSessionCookie(req, res, cookieHeader, ingress);
+    if (cookieResolved) return true;
+
+    if (sessionCookies.hasCookie(cookieHeader)) {
+      appendSetCookie(res, clearSessionSetCookie(secureCookieFor(req, ingress)));
+    }
+    sendJson(res, 401, { error: "No autorizado." });
+    return false;
+  }
+
+  async function serveAuthenticatedAsset(
+    req: IncomingMessage,
+    res: ServerResponse,
+    pathname: string,
+    ingress: IngressKind,
+  ): Promise<void> {
+    if (!authorizeAuthenticatedAsset(req, res, ingress)) return;
+    const served = await serveStatic(config.webRoot!, pathname, res, {
+      cacheControl: "private, no-store",
+    });
+    if (!served) sendJson(res, 404, { error: "No existe." });
   }
 
   function resolveSessionCookie(
@@ -1148,6 +1197,10 @@ export function createApp(config: Config, deps: AppDeps = {}): AppServer {
       return;
     }
     if (route.kind === "static") {
+      if (isAuthenticatedAssetPath(url.pathname)) {
+        await serveAuthenticatedAsset(req, res, url.pathname, "public");
+        return;
+      }
       const served = await serveStatic(config.webRoot!, url.pathname, res);
       if (!served) sendJson(res, 404, { error: "No existe." });
       return;

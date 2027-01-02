@@ -17,7 +17,18 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-export async function serveStatic(root: string, urlPath: string, res: ServerResponse): Promise<boolean> {
+export const AUTHENTICATED_ASSET_PREFIX = "/assets/app/";
+
+export function isAuthenticatedAssetPath(pathname: string): boolean {
+  return pathname === "/assets/app" || pathname.startsWith(AUTHENTICATED_ASSET_PREFIX);
+}
+
+export async function serveStatic(
+  root: string,
+  urlPath: string,
+  res: ServerResponse,
+  opts: { cacheControl?: string } = {},
+): Promise<boolean> {
   let decoded = urlPath;
   try {
     decoded = decodeURIComponent(urlPath);
@@ -38,11 +49,12 @@ export async function serveStatic(root: string, urlPath: string, res: ServerResp
   if (!info.isFile()) return false;
   const ext = path.extname(file);
   if (ext.toLowerCase() === ".map") return false;
-  const cache = file.endsWith(`${path.sep}index.html`)
-    || file.endsWith(`${path.sep}sw.js`)
-    || file.endsWith(`${path.sep}manifest.webmanifest`)
-    ? "no-cache"
-    : "public, max-age=86400";
+  const cache = opts.cacheControl
+    ?? (file.endsWith(`${path.sep}index.html`)
+      || file.endsWith(`${path.sep}sw.js`)
+      || file.endsWith(`${path.sep}manifest.webmanifest`)
+      ? "no-cache"
+      : "public, max-age=86400");
   res.writeHead(200, {
     "content-type": TYPES[ext] ?? "application/octet-stream",
     "content-length": info.size,

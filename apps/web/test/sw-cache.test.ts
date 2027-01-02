@@ -10,7 +10,7 @@ describe("service worker y poda segura de cachés", () => {
     const code = readFileSync(swPath, "utf8");
 
     const listeners = new Map<string, (event: unknown) => void>();
-    const existingCaches = new Set(["bootleague-shell", "bootleague-shell-v1", "otra-app-cache", "workbox-precache"]);
+    const existingCaches = new Set(["bootleague-shell", "bootleague-shell-v1", "bootleague-shell-v2", "otra-app-cache", "workbox-precache"]);
     const deleted: string[] = [];
 
     const context = {
@@ -49,7 +49,7 @@ describe("service worker y poda segura de cachés", () => {
     });
     await waitPromise;
 
-    assert.deepEqual(deleted.sort(), ["bootleague-shell", "bootleague-shell-v1"]);
+    assert.deepEqual(deleted.sort(), ["bootleague-shell", "bootleague-shell-v1", "bootleague-shell-v2"]);
     assert.equal(existingCaches.has("otra-app-cache"), true);
     assert.equal(existingCaches.has("workbox-precache"), true);
 
@@ -83,5 +83,9 @@ describe("service worker y poda segura de cachés", () => {
     responded = false;
     fetchListener(mkFetchEvent("https://bootleague.local/index.html"));
     assert.equal(responded, true, "el shell GET propio sí se gestiona");
+
+    responded = false;
+    fetchListener(mkFetchEvent("https://bootleague.local/assets/app/authenticated-app.js"));
+    assert.equal(responded, true, "los chunks autenticados pasan por el SW sin precache");
   });
 });

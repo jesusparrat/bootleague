@@ -41,4 +41,30 @@ if (match) {
   process.exit(1);
 }
 
-console.log(`check-dist ok (${files.length} archivos, 0 source maps, portada neutra, robots.txt)`);
+const authDir = path.join(distDir, "assets", "app");
+const authJs = files.filter((file) => file.startsWith(`${authDir}${path.sep}`) && file.endsWith(".js"));
+if (authJs.length === 0) {
+  console.error("Faltan chunks autenticados en dist/assets/app/");
+  process.exit(1);
+}
+
+const publicChunkForbidden = /\bAgenda\b|\bAdmin\b|Fútbol|Futbol|\.m3u/;
+const publicJs = files.filter((file) => {
+  if (!file.endsWith(".js")) return false;
+  if (file.startsWith(`${authDir}${path.sep}`)) return false;
+  return true;
+});
+for (const file of publicJs) {
+  const text = readFileSync(file, "utf8");
+  const hit = publicChunkForbidden.exec(text);
+  if (hit) {
+    console.error(
+      `Chunk servible sin sesión ${path.relative(distDir, file)} contiene texto autenticado: "${hit[0]}"`,
+    );
+    process.exit(1);
+  }
+}
+
+console.log(
+  `check-dist ok (${files.length} archivos, 0 source maps, portada neutra, robots.txt, ${authJs.length} chunks autenticados)`,
+);
