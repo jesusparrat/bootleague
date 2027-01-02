@@ -2,6 +2,7 @@ package es.bootleague.tv
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -286,6 +287,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal var pollDeviceFlowOverride: (suspend (gatewayUrl: String, pollSecret: String) -> DeviceFlowPollOutcome)? = null
 
     @VisibleForTesting
+    internal var logoutOverride: (suspend (gatewayUrl: String, token: String) -> Unit)? = null
+
+    @VisibleForTesting
     internal var deviceFlowPollDelayMsOverride: Long? = null
 
     @VisibleForTesting
@@ -367,6 +371,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun hasSavedConnection(): Boolean = hasValidSavedConnection()
 
     fun unlinkDevice() {
+        val saved = readSavedCredentials()
+        if (saved != null) {
+            val (gatewayUrl, token) = saved
+            viewModelScope.launch {
+                val result = withContext(ioDispatcher) {
+                    runSuspendCatchingSuspend {
+                        val override = logoutOverride
+                        if (override != null) {
+                            override(gatewayUrl, token)
+                        } else {
+                            val normalized = GatewayUrl.normalize(gatewayUrl)
+                            GatewayClient(normalized, token, sharedHttpClient).logout()
+                        }
+                    }
+                }
+                if (result.isFailure) {
+                    Log.w(TAG, "No se ha podido revocar la sesión del dispositivo en el servidor.")
+                }
+            }
+        }
         invalidateConnectionAndReset(nextGatewayUrl = defaultServerUrl)
     }
 
@@ -1210,6 +1234,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
         private const val HOME_STALE_RELOAD_MS = 30_000L
+        private const val TAG = "AppViewModel"
         internal const val DEVICE_FLOW_EXPIRED_MESSAGE =
             "El código de vinculación ha caducado. Genera uno nuevo para continuar."
         internal const val TOKEN_STORAGE_ERROR_MESSAGE =

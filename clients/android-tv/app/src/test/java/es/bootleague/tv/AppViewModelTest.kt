@@ -469,4 +469,98 @@ class AppViewModelTest {
             Dispatchers.setMain(UnconfinedTestDispatcher())
         }
     }
+
+    @Test
+    fun unlinkDevice_llamaLogoutConBearerAntesDeBorrarPrefs() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"version":1,"channels":[],"sources":[],"events":[]}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"events":[]}""")
+                .setHeader("Content-Type", "application/json"),
+        )
+        server.enqueue(MockResponse().setBody("""{"ok":true}""").setHeader("Content-Type", "application/json"))
+        server.start()
+        try {
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val vm = AppViewModel(app)
+            val gatewayUrl = server.url("/").toString().trimEnd('/')
+            vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+            vm.updateGatewayUrl(gatewayUrl)
+            vm.updateToken("token-lector-tv")
+            vm.saveConnection()
+            withTimeout(5_000) {
+                while (!vm.hasSavedConnection()) {
+                    delay(10)
+                }
+            }
+
+            val catalogRequest = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(catalogRequest != null)
+            assertEquals("GET", catalogRequest!!.method)
+            assertEquals("/v1/catalog", catalogRequest.path)
+
+            val eventsRequest = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(eventsRequest != null)
+            assertEquals("GET", eventsRequest!!.method)
+            assertEquals("/v1/events", eventsRequest.path)
+
+            vm.unlinkDevice()
+            assertFalse(vm.hasSavedConnection())
+            assertEquals(AppScreen.Settings, vm.screen.value)
+
+            val recorded = withContext(Dispatchers.IO) {
+                server.takeRequest(5, TimeUnit.SECONDS)
+            }
+            assertTrue(recorded != null)
+            assertEquals("POST", recorded!!.method)
+            assertEquals("/v1/auth/logout", recorded.path)
+            assertEquals("Bearer token-lector-tv", recorded.getHeader("Authorization"))
+        } finally {
+            vmClear(appContext())
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun unlinkDevice_falloDeRedNoImpideElBorradoLocal() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        val gatewayUrl = server.url("/").toString().trimEnd('/')
+        server.shutdown()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = AppViewModel(app)
+        vm.setConnectionAuthMode(ConnectionAuthMode.Token)
+        vm.updateGatewayUrl(gatewayUrl)
+        vm.updateToken("token-lector-tv")
+        vm.saveConnection()
+        withTimeout(5_000) {
+            while (!vm.hasSavedConnection()) {
+                delay(10)
+            }
+        }
+
+        vm.unlinkDevice()
+        assertFalse(vm.hasSavedConnection())
+        assertEquals(AppScreen.Settings, vm.screen.value)
+        assertEquals("", vm.connection.value.token)
+        vmClear(app)
+    }
+
+    private fun appContext(): Application = ApplicationProvider.getApplicationContext()
+
+    private fun vmClear(app: Application) {
+        app.getSharedPreferences("bootleague_connection", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
 }

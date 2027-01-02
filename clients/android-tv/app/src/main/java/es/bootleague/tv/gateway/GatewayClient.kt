@@ -58,6 +58,10 @@ class GatewayClient(
 
     fun authorizationHeader(): String = "Bearer ${token.trim()}"
 
+    suspend fun logout() {
+        postRaw("/v1/auth/logout", "{}")
+    }
+
     suspend fun getCatalog(): Catalog = get("/v1/catalog", Catalog.serializer())
 
     suspend fun getEvents(): List<es.bootleague.tv.domain.AgendaEvent> {
