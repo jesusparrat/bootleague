@@ -24,6 +24,8 @@ export type AppState = {
   agendaDay: AgendaDayFilter;
   agendaSportGroup: AgendaSportGroup;
   agendaCompetition: string;
+  agendaQuery: string;
+  agendaChannelId: string | null;
   agendaFrom: string;
   agendaTo: string;
   agendaShowFinished: boolean;
@@ -73,6 +75,8 @@ export function createAppState(): AppState {
     agendaDay: "today",
     agendaSportGroup: "",
     agendaCompetition: "",
+    agendaQuery: "",
+    agendaChannelId: null,
     agendaFrom: "",
     agendaTo: "",
     agendaShowFinished: false,

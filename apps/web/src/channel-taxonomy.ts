@@ -436,6 +436,8 @@ export type ChannelRowItem = {
   sources: Source[];
   classification: ChannelClassification;
   isFavorite: boolean;
+  /** Número estable del canal (1-based) en el orden completo del catálogo; no cambia al filtrar ni buscar. */
+  channelNumber: number;
 };
 
 export type ChannelListViewInput = {
@@ -514,8 +516,30 @@ export function buildChannelListView(input: ChannelListViewInput): ChannelListVi
       sources,
       classification,
       isFavorite,
+      channelNumber: 0,
       catalogIndex,
     });
+  });
+
+  // Numeración estable: cada canal conserva su número del orden canónico completo
+  // independientemente de la categoría, subcategoría, favoritos o búsqueda activa.
+  const canonicalOrder = [...playable].sort((a, b) => {
+    if (a.classification.isSecondaryDial !== b.classification.isSecondaryDial) {
+      return a.classification.isSecondaryDial ? 1 : -1;
+    }
+    const catA = CATEGORY_ORDER_INDEX.get(a.classification.category) ?? 99;
+    const catB = CATEGORY_ORDER_INDEX.get(b.classification.category) ?? 99;
+    if (catA !== catB) return catA - catB;
+    if (a.classification.priorityRank !== b.classification.priorityRank) {
+      return a.classification.priorityRank - b.classification.priorityRank;
+    }
+    const orderA = typeof a.channel.order === "number" ? a.channel.order : Number.POSITIVE_INFINITY;
+    const orderB = typeof b.channel.order === "number" ? b.channel.order : Number.POSITIVE_INFINITY;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.catalogIndex - b.catalogIndex;
+  });
+  canonicalOrder.forEach((item, idx) => {
+    item.channelNumber = idx + 1;
   });
 
   const effectiveCategory: ChannelCategoryFilter =

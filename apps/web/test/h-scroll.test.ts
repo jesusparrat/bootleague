@@ -113,4 +113,45 @@ describe("attachHorizontalScrollControls", () => {
 
     ctrl.destroy();
   });
+
+  it("actualiza data-can-scroll-left/right y permite arrastrar con ratón sin romper clics ni táctil", () => {
+    const env = installDom();
+    restoreDom = env.restore;
+    const scroller = env.doc.querySelector("#groups") as unknown as HTMLElement;
+
+    let scrollLeft = 0;
+    Object.defineProperty(scroller, "scrollWidth", { get: () => 500, configurable: true });
+    Object.defineProperty(scroller, "clientWidth", { get: () => 200, configurable: true });
+    Object.defineProperty(scroller, "scrollLeft", {
+      get: () => scrollLeft,
+      set: (v: number) => { scrollLeft = Math.max(0, Math.min(300, v)); },
+      configurable: true,
+    });
+
+    const ctrl = attachHorizontalScrollControls(scroller, "deportes");
+    const wrap = scroller.parentElement!;
+    assert.equal(wrap.dataset.canScrollLeft, "false");
+    assert.equal(wrap.dataset.canScrollRight, "true");
+
+    // Arrastre con ratón hacia la izquierda desplaza scrollLeft a la derecha
+    const makePointer = (type: string, init: Record<string, unknown>) => {
+      const ev = new env.win.Event(type, { bubbles: true, cancelable: true }) as Event & Record<string, unknown>;
+      Object.assign(ev, init);
+      return ev;
+    };
+    scroller.dispatchEvent(makePointer("pointerdown", { pointerType: "mouse", button: 0, pointerId: 1, clientX: 150 }));
+    env.win.dispatchEvent(makePointer("pointermove", { pointerType: "mouse", pointerId: 1, clientX: 50 }));
+    assert.equal(scrollLeft, 100);
+    assert.equal(wrap.dataset.canScrollLeft, "true");
+    assert.equal(wrap.dataset.canScrollRight, "true");
+    env.win.dispatchEvent(makePointer("pointerup", { pointerType: "mouse", pointerId: 1, clientX: 50 }));
+
+    // Eventos táctiles no son interceptados por el arrastre de ratón
+    const beforeTouch = scrollLeft;
+    scroller.dispatchEvent(makePointer("pointerdown", { pointerType: "touch", button: 0, pointerId: 2, clientX: 150 }));
+    env.win.dispatchEvent(makePointer("pointermove", { pointerType: "touch", pointerId: 2, clientX: 50 }));
+    assert.equal(scrollLeft, beforeTouch);
+
+    ctrl.destroy();
+  });
 });

@@ -113,8 +113,8 @@ describe("helpers de agenda y salud", () => {
     assert.equal(formatDial(9), "10");
   });
 
-  it("genera etiquetas accesibles honestas para las 8 barras de señal", async () => {
-    const { signalBarAriaLabel } = await import("../src/agenda-helpers.ts");
+  it("genera etiquetas accesibles y tooltips honestos para las 8 barras de señal", async () => {
+    const { signalBarAriaLabel, signalBarTooltip } = await import("../src/agenda-helpers.ts");
     assert.equal(
       signalBarAriaLabel({ checks: 0, ok: 0, lastOkAt: null }),
       "Disponibilidad sin pruebas registradas",
@@ -122,6 +122,14 @@ describe("helpers de agenda y salud", () => {
     assert.equal(
       signalBarAriaLabel({ checks: 4, ok: 3, lastOkAt: "2026-12-23T12:00:00.000Z" }),
       "Disponibilidad observada: 3 de 4 comprobaciones correctas",
+    );
+    assert.match(
+      signalBarTooltip({ checks: 0, ok: 0, lastOkAt: null }),
+      /Sin pruebas.*comprobación real/i,
+    );
+    assert.match(
+      signalBarTooltip({ checks: 4, ok: 3, lastOkAt: "2026-12-23T12:00:00.000Z" }),
+      /3 de 4 comprobaciones correctas/i,
     );
   });
 });

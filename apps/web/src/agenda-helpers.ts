@@ -95,6 +95,16 @@ export function signalBarAriaLabel(health: SourceHealth): string {
   return `Disponibilidad observada: ${ok} de ${checks} comprobaciones correctas`;
 }
 
+/** Tooltip accesible con contexto breve de las 8 barras de señal. */
+export function signalBarTooltip(health: SourceHealth): string {
+  const checks = Math.max(0, Math.floor(health.checks));
+  if (checks <= 0) {
+    return "Sin pruebas registradas aún (cada barra refleja una comprobación real reciente)";
+  }
+  const ok = Math.max(0, Math.min(Math.floor(health.ok), checks));
+  return `Disponibilidad observada: ${ok} de ${checks} comprobaciones correctas (cada barra es una comprobación real)`;
+}
+
 /** Formatea un índice 1-based como dial numérico de dos dígitos (01, 02...). */
 export function formatDial(index: number): string {
   const value = Math.max(1, Math.floor(index) + 1);
