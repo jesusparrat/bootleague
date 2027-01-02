@@ -7,6 +7,10 @@ import { pickFailoverSource } from "./failover.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE, isPlayableSource } from "./playable-source.ts";
 import type { PlayerFailure, PlayerState } from "./player.ts";
 
+export const MAX_AUTO_FAILOVER_SOURCES = 3;
+export const AUTO_FAILOVER_BUDGET_MESSAGE =
+  "Se han probado 3 fuentes sin respuesta. Pulsa Reintentar o Cambiar fuente.";
+
 export type SessionProbeResult = "valid" | "invalid" | "unknown";
 
 export type PlaybackUi = {
@@ -211,8 +215,12 @@ export async function handlePlaybackFailure(
 
   const selection = activeSelection(state);
   const failedSourceId = selection?.source.id ?? state.activeSourceId;
-  if (failedSourceId && state.api) {
-    void state.api.reportSourceHealth(failedSourceId, false);
+  if (failedSourceId) {
+    // Un timeout de arranque (sin respuesta a tiempo) no penaliza la salud de la fuente;
+    // solo se registra salud negativa ante errores reales del motor o del stream.
+    if (state.api && kind !== "timeout") {
+      void state.api.reportSourceHealth(failedSourceId, false);
+    }
     state.failedSourceIds.add(failedSourceId);
   }
 
@@ -236,6 +244,20 @@ export async function handlePlaybackFailure(
     failedSourceIds: state.failedSourceIds,
     manualSourcePick: state.manualSourcePick,
   });
+
+  if (next && state.attemptedSourceIds.size >= MAX_AUTO_FAILOVER_SOURCES) {
+    state.playerState = {
+      phase: "error",
+      message: AUTO_FAILOVER_BUDGET_MESSAGE,
+      telemetry,
+      hasPlayedCurrentGeneration: false,
+      rebufferStalled: false,
+      rebufferAnnounced: false,
+    };
+    state.failoverInFlight = false;
+    ui.renderStage();
+    return;
+  }
 
   if (!next) {
     const playableCount = selection.sources.filter(isPlayableSource).length;

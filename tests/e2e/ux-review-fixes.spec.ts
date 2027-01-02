@@ -294,4 +294,103 @@ test.describe("Revisión UX: Agenda pulsable y búsqueda, tira desplazable en PC
     const lightAxe = await new AxeBuilder({ page }).include("main").analyze();
     expect(lightAxe.violations).toEqual([]);
   });
+
+  test("failover automático con fuente muerta seguida de fuente buena muestra Fuente 2 de 2 y reproduce vídeo", async ({
+    page,
+  }) => {
+    const DEAD_ACE = "3000000000000000000000000000000000000001";
+    const GOOD_ACE = "3000000000000000000000000000000000000002";
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await loginAdmin(page);
+    await clearCatalog(page);
+
+    await page.evaluate(
+      async ({ token, deadAce, goodAce }) => {
+        const headers = {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        };
+        const created = await fetch("/v1/channels", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name: "Canal Failover E2E",
+            group: "LIGA",
+            acestreamId: deadAce,
+            quality: "FHD",
+          }),
+        });
+        const data = await created.json() as { channel: { id: string } };
+        await fetch(`/v1/channels/${data.channel.id}/sources`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            acestreamId: goodAce,
+            quality: "HD",
+            label: "Respaldo sano",
+          }),
+        });
+      },
+      { token: TOKEN, deadAce: DEAD_ACE, goodAce: GOOD_ACE },
+    );
+
+    const openAttempts: string[] = [];
+    let releaseGoodSource!: () => void;
+    const goodSourceGate = new Promise<void>((resolve) => {
+      releaseGoodSource = resolve;
+    });
+    let goodSourceReached!: () => void;
+    const goodSourceStarted = new Promise<void>((resolve) => {
+      goodSourceReached = resolve;
+    });
+
+    await page.route("**/v1/sessions", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as { aceId?: string } | null;
+      const aceId = body?.aceId ?? "";
+      openAttempts.push(aceId);
+      if (aceId === DEAD_ACE) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json; charset=utf-8",
+          body: JSON.stringify({ error: "El motor ha rechazado el canal." }),
+        });
+        return;
+      }
+      goodSourceReached();
+      await goodSourceGate;
+      await route.continue();
+    });
+
+    await page.reload();
+    await expect(page.locator("#app")).toBeVisible();
+
+    const channelBtn = page.locator("#channels .channel-play", { hasText: "Canal Failover E2E" });
+    await expect(channelBtn).toBeVisible();
+    await channelBtn.click();
+
+    await goodSourceStarted;
+    await expect(page.locator("#app")).toHaveAttribute("data-player-layout", "active");
+    await expect(page.locator("#overlay-kicker")).toContainText("Fuente 2 de 2");
+    await expect(page.locator("#overlay-detail")).toContainText("Fuente 2 de 2");
+
+    releaseGoodSource();
+
+    await page.waitForFunction(
+      () => {
+        const video = document.querySelector("video");
+        return Boolean(video && video.readyState >= 2 && !video.paused && video.currentTime > 0);
+      },
+      { timeout: 60_000 },
+    );
+
+    await expect(page.locator("#stage-kicker")).toHaveText("En directo");
+    await page.locator("#sources-toggle").click();
+    await expect(page.locator('.source-chip[aria-pressed="true"]')).toContainText("Respaldo sano");
+    expect(openAttempts.slice(0, 2)).toEqual([DEAD_ACE, GOOD_ACE]);
+  });
 });

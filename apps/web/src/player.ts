@@ -16,7 +16,7 @@ import {
   resetNativeWatchdog,
   type NativeWatchdogSnapshot,
 } from "./native-watchdog.ts";
-import { waitForPlayableManifest } from "./manifest-wait.ts";
+import { waitForPlayableManifest, type ManifestWaitFailureReason } from "./manifest-wait.ts";
 import { statPollIntervalMs, readStatError } from "./stat-poll.ts";
 import { createPeersTracker, readUpstreamReason, recordIncident } from "./diagnostics.ts";
 import {
@@ -39,8 +39,14 @@ export type PlayerPhase =
 
 export const REBUFFER_STALL_MS = 4500;
 export const REBUFFER_ANNOUNCE_MS = 1500;
-export const HLS_STARTUP_TIMEOUT_MS = 18_000;
+export const HLS_STARTUP_TIMEOUT_MS = 28_000;
 const HLS_STARTUP_TICK_MS = 1_000;
+const HLS_STARTUP_503_RETRY_MS = 1_000;
+
+const STARTUP_TIMEOUT_HLS_DETAILS = new Set([
+  "manifestLoadTimeOut",
+  "levelLoadTimeOut",
+]);
 
 const STARTUP_FATAL_HLS_DETAILS = new Set([
   "manifestLoadError",
@@ -65,6 +71,7 @@ export type PlayerFailureKind =
   | "forbidden"
   | "rate_limit"
   | "network"
+  | "timeout"
   | "stream"
   | "unsupported"
   | "unknown";
@@ -368,7 +375,7 @@ export function createPlayer(
       void invokeFatal(
         mine,
         "La fuente no ha respondido a tiempo.",
-        "stream",
+        "timeout",
       );
     }, tickMs);
   }
@@ -386,6 +393,7 @@ export function createPlayer(
       void invokeFatal(
         mine,
         "El directo no ha arrancado a tiempo. Prueba otra fuente o vuelve a intentarlo.",
+        "timeout",
       );
     }, NATIVE_WATCHDOG_TICK_MS);
   }
@@ -939,12 +947,12 @@ export function createPlayer(
 
             const player = new Hls({
               enableWorker: true,
-              manifestLoadingTimeOut: 8_000,
-              manifestLoadingMaxRetry: 4,
+              manifestLoadingTimeOut: 12_000,
+              manifestLoadingMaxRetry: 6,
               manifestLoadingRetryDelay: 1_000,
               manifestLoadingMaxRetryTimeout: 2_000,
-              levelLoadingTimeOut: 8_000,
-              levelLoadingMaxRetry: 3,
+              levelLoadingTimeOut: 12_000,
+              levelLoadingMaxRetry: 4,
               fragLoadingMaxRetry: 4,
               xhrSetup(xhr) {
                 xhr.withCredentials = true;
@@ -1026,6 +1034,40 @@ export function createPlayer(
                 );
                 return;
               }
+              if (!hasPlayedCurrentGeneration && status === 503) {
+                const elapsed = Date.now() - hlsStartupAt;
+                const remaining = startupTimeoutMs > 0 ? startupTimeoutMs - elapsed : 0;
+                if (startupTimeoutMs > 0 && (document.hidden || remaining > 0)) {
+                  const baseRetryMs = Math.min(
+                    HLS_STARTUP_503_RETRY_MS,
+                    Math.max(25, Math.floor(startupTimeoutMs / 4)),
+                  );
+                  const delayMs = document.hidden
+                    ? HLS_STARTUP_503_RETRY_MS
+                    : Math.min(baseRetryMs, remaining);
+                  const isManifestError =
+                    details.details === "manifestLoadError"
+                    || details.details === "manifestLoadTimeOut";
+                  stopNetworkRetry();
+                  networkRetryTimer = window.setTimeout(() => {
+                    networkRetryTimer = null;
+                    if (mine !== generation || !current || hasPlayedCurrentGeneration) return;
+                    if (isManifestError) {
+                      player.loadSource(current.manifestUrl);
+                    } else {
+                      player.startLoad();
+                    }
+                  }, delayMs);
+                  return;
+                }
+                void invokeFatal(
+                  mine,
+                  "La fuente no ha respondido a tiempo.",
+                  "timeout",
+                  status,
+                );
+                return;
+              }
               const isStartupUpstreamFailure =
                 !hasPlayedCurrentGeneration
                 && (
@@ -1033,10 +1075,16 @@ export function createPlayer(
                   || (details.details !== undefined && STARTUP_FATAL_HLS_DETAILS.has(details.details))
                 );
               if (isStartupUpstreamFailure) {
+                const isStartupTimeout =
+                  (status === undefined || status === 0)
+                  && details.details !== undefined
+                  && STARTUP_TIMEOUT_HLS_DETAILS.has(details.details);
                 void invokeFatal(
                   mine,
-                  "La fuente no ha entregado vídeo a tiempo.",
-                  "stream",
+                  isStartupTimeout
+                    ? "La fuente no ha respondido a tiempo."
+                    : "La fuente no ha entregado vídeo a tiempo.",
+                  isStartupTimeout ? "timeout" : "stream",
                   status,
                 );
                 return;
@@ -1102,8 +1150,13 @@ export function createPlayer(
         preheatAbort = abort;
 
         let ready = false;
+        const manifestFailure: { reason: ManifestWaitFailureReason } = { reason: "timeout" };
         try {
-          ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
+          ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal, {
+            onFailureReason: (reason) => {
+              manifestFailure.reason = reason;
+            },
+          });
         } catch (error) {
           if (mine !== generation) return;
           preheatAbort = null;
@@ -1137,7 +1190,7 @@ export function createPlayer(
           await invokeFatal(
             mine,
             "El motor no ha entregado vídeo a tiempo. Prueba otra fuente o vuelve a intentarlo.",
-            "stream",
+            manifestFailure.reason === "error" ? "stream" : "timeout",
           );
           return;
         }
@@ -1184,11 +1237,12 @@ export function createPlayer(
   return playerApi;
 }
 
-function classifyOpenError(error: unknown): PlayerFailureKind {
+export function classifyOpenError(error: unknown): PlayerFailureKind {
   if (error instanceof ApiError) {
     if (error.status === 401) return "auth";
     if (error.status === 403) return "forbidden";
     if (error.status === 429) return "rate_limit";
+    if (error.code === "timeout" || error.status === 408) return "timeout";
     if (error.status === 0) return "network";
     return "stream";
   }
@@ -1202,6 +1256,9 @@ function formatOpenErrorMessage(error: unknown, kind: PlayerFailureKind): string
     return error instanceof Error && error.message
       ? error.message
       : "Demasiadas peticiones o límite de sesiones alcanzado. Espera un momento.";
+  }
+  if (kind === "timeout") {
+    return "La fuente no ha respondido a tiempo.";
   }
   if (kind === "network") {
     return "Sin conexión con el servidor. Comprueba la red y vuelve a intentarlo.";

@@ -1,11 +1,14 @@
 import { getIncidentPlaybackRound, recordIncident } from "./diagnostics.ts";
 
-export const MANIFEST_DEADLINE_MS = 18_000;
+export const MANIFEST_DEADLINE_MS = 28_000;
+
+export type ManifestWaitFailureReason = "timeout" | "error";
 
 export type ManifestWaitOptions = {
   deadlineMs?: number;
   retryMs?: number;
   maxAttempts?: number;
+  onFailureReason?: (reason: ManifestWaitFailureReason) => void;
 };
 
 export function hasPlayableSegment(playlist: string): boolean {
@@ -48,7 +51,7 @@ export async function waitForPlayableManifest(
 ): Promise<boolean> {
   const deadlineMs = options.deadlineMs ?? MANIFEST_DEADLINE_MS;
   const retryMs = options.retryMs ?? 1_000;
-  const maxAttempts = options.maxAttempts ?? 15;
+  const maxAttempts = options.maxAttempts ?? 30;
   const playbackRound = getIncidentPlaybackRound();
 
   const deadline = new AbortController();
@@ -60,8 +63,9 @@ export async function waitForPlayableManifest(
 
   let lastStatus: number | undefined;
   let lastReason: string | undefined;
-  const fail = (): false => {
+  const fail = (reason: ManifestWaitFailureReason = "timeout"): false => {
     if (!signal.aborted) {
+      options.onFailureReason?.(reason);
       recordIncident({
         source: "manifest",
         status: lastStatus,
@@ -94,7 +98,7 @@ export async function waitForPlayableManifest(
           error.status = response.status;
           throw error;
         } else if (response.status !== 503 && response.status !== 504) {
-          return fail();
+          return fail("error");
         }
       } catch (error) {
         if (inner.aborted) return fail();

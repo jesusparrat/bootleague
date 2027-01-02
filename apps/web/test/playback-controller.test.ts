@@ -4,11 +4,14 @@ import type { Channel, Source } from "@bootleague/domain";
 import type { Api } from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
 import { clearIncidents, getIncidentPlaybackRound, setIncidentPlaybackRound } from "../src/diagnostics.ts";
+import { stageDiagnosisMessage } from "../src/diagnosis-copy.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "../src/playable-source.ts";
 import {
+  AUTO_FAILOVER_BUDGET_MESSAGE,
   formatSourceProgressLabel,
   handlePlaybackFailure,
   handlePlayerState,
+  MAX_AUTO_FAILOVER_SOURCES,
   playSource,
   resetPlaybackRound,
   stopPlayback,
@@ -474,5 +477,97 @@ describe("continuar viendo y failover automático en playback-controller", () =>
     assert.equal(state.playerState.phase, "error");
     assert.equal(state.playerState.message, "Ninguna fuente de este canal ha respondido.");
     assert.deepEqual(playedAces, [src1.acestreamId, src2.acestreamId, src3.acestreamId]);
+  });
+
+  it("un timeout de arranque dispara failover pero NO reporta reportSourceHealth(false), a diferencia de un error del motor", async () => {
+    const src1 = makeSource("88888881-8888-4888-8888-888888888881", "a");
+    const src2 = makeSource("88888882-8888-4888-8888-888888888882", "b");
+    const src3 = makeSource("88888883-8888-4888-8888-888888888883", "c");
+    src2.priority = 1;
+    src3.priority = 2;
+
+    const healthReports: Array<{ sourceId: string; ok: boolean }> = [];
+    const playedAces: string[] = [];
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources: [src1, src2, src3], events: [] };
+    state.api = {
+      reportSourceHealth: async (sourceId: string, ok: boolean) => {
+        healthReports.push({ sourceId, ok });
+        return null;
+      },
+    } as unknown as Api;
+    state.player = {
+      play: async (aceId: string) => { playedAces.push(aceId); },
+      resume: async () => undefined,
+      stop: async () => undefined,
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, src1, { manual: false });
+    // Timeout de arranque en src1: salta a src2 SIN penalizar la salud de src1.
+    await handlePlaybackFailure(state, ui, {
+      kind: "timeout",
+      message: "La fuente no ha respondido a tiempo.",
+      telemetry: null,
+    });
+    assert.equal(state.activeSourceId, src2.id);
+    assert.deepEqual(healthReports, []);
+
+    // Error real del motor en src2: salta a src3 Y reporta salud negativa para src2.
+    await handlePlaybackFailure(state, ui, {
+      kind: "stream",
+      status: 502,
+      message: "Error del motor.",
+      telemetry: null,
+    });
+    assert.equal(state.activeSourceId, src3.id);
+    assert.deepEqual(healthReports, [{ sourceId: src2.id, ok: false }]);
+    assert.deepEqual(playedAces, [src1.acestreamId, src2.acestreamId, src3.acestreamId]);
+  });
+
+  it("respeta el tope de 3 fuentes automáticas por ronda y ofrece Reintentar y Cambiar fuente", async () => {
+    const sources = [
+      makeSource("99999991-9999-4999-8999-999999999991", "1"),
+      makeSource("99999992-9999-4999-8999-999999999992", "2"),
+      makeSource("99999993-9999-4999-8999-999999999993", "3"),
+      makeSource("99999994-9999-4999-8999-999999999994", "4"),
+      makeSource("99999995-9999-4999-8999-999999999995", "5"),
+    ];
+    sources.forEach((src, i) => { src.priority = i; });
+
+    const playedAces: string[] = [];
+    const state = createAppState();
+    state.catalog = { version: 1, channels: [CHANNEL], sources, events: [] };
+    state.api = { reportSourceHealth: async () => null } as unknown as Api;
+    state.player = {
+      play: async (aceId: string) => { playedAces.push(aceId); },
+      resume: async () => undefined,
+      stop: async () => undefined,
+      destroy: async () => undefined,
+      currentAce: () => null,
+    } as Player;
+    const ui = { renderList() {}, renderStage() {} };
+
+    await playSource(state, ui, CHANNEL, sources[0]!, { manual: false });
+    await handlePlaybackFailure(state, ui, { kind: "timeout", message: "Timeout 1", telemetry: null });
+    await handlePlaybackFailure(state, ui, { kind: "timeout", message: "Timeout 2", telemetry: null });
+    await handlePlaybackFailure(state, ui, { kind: "timeout", message: "Timeout 3", telemetry: null });
+
+    assert.equal(MAX_AUTO_FAILOVER_SOURCES, 3);
+    assert.equal(playedAces.length, 3);
+    assert.equal(state.playerState.phase, "error");
+    assert.equal(state.playerState.message, AUTO_FAILOVER_BUDGET_MESSAGE);
+    assert.match(state.playerState.message, /Reintentar/);
+    assert.match(state.playerState.message, /Cambiar fuente/);
+    assert.equal(
+      stageDiagnosisMessage(
+        { at: Date.now(), playbackRound: 1, cause: "engine_error", source: "api", detail: "503" },
+        state.playerState.message,
+        "lector",
+      ),
+      AUTO_FAILOVER_BUDGET_MESSAGE,
+    );
   });
 });

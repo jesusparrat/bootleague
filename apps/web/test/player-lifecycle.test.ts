@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { emptyCatalog, addChannel } from "@bootleague/domain";
-import { ApiError, type Api, type SessionTelemetry } from "../src/api.ts";
+import {
+  ApiError,
+  createApi,
+  OPEN_SESSION_TIMEOUT_MS,
+  type Api,
+  type SessionTelemetry,
+} from "../src/api.ts";
 import { createAppState } from "../src/app-state.ts";
+import { MANIFEST_DEADLINE_MS } from "../src/manifest-wait.ts";
 import { handlePlaybackFailure } from "../src/playback-controller.ts";
-import { createPlayer, type PlayerFailure, type PlayerState } from "../src/player.ts";
+import {
+  classifyOpenError,
+  createPlayer,
+  HLS_STARTUP_TIMEOUT_MS,
+  type PlayerFailure,
+  type PlayerState,
+} from "../src/player.ts";
 
 class FakeEventTarget {
   private listeners = new Map<string, Set<(...args: unknown[]) => void>>();
@@ -552,16 +565,17 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
     await new Promise((resolve) => setTimeout(resolve, 140));
 
     assert.equal(failures.length, 1);
-    assert.equal(failures[0]?.kind, "stream");
+    assert.equal(failures[0]?.kind, "timeout");
     assert.match(failures[0]?.message ?? "", /no ha respondido a tiempo/i);
     assert.deepEqual(released, [["sess-1", "pb-1"]]);
     await player.destroy();
   });
 
-  it("HLS.js ante 503 de manifiesto en arranque escala de inmediato a onFatal para failover", async () => {
+  it("HLS.js ante 503 de manifiesto en arranque reintenta hasta agotar el plazo y solo entonces hace failover", async () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
+    let loadSourceCalls = 0;
     let startLoadCalls = 0;
-    class FailingStartupHls {
+    class PrebufferingStartupHls {
       static isSupported() {
         return true;
       }
@@ -573,7 +587,7 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
       on(event: string, fn: (...args: unknown[]) => void) {
         listeners.set(event, fn);
       }
-      loadSource() { /* noop */ }
+      loadSource() { loadSourceCalls += 1; }
       attachMedia() { /* noop */ }
       destroy() { /* noop */ }
       startLoad() { startLoadCalls += 1; }
@@ -588,24 +602,145 @@ describe("ciclo de vida del reproductor y errores de apertura", () => {
       "tok",
       () => undefined,
       {
-        loadHls: async () => ({ default: FailingStartupHls as never }),
+        loadHls: async () => ({ default: PrebufferingStartupHls as never }),
+        startupTimeoutMs: 140,
         onFatal: (failure) => failures.push(failure),
       },
     );
 
-    await player.play("a".repeat(40), "Canal 503");
+    await player.play("a".repeat(40), "Canal 503 prebuffer");
+    assert.equal(loadSourceCalls, 1);
+
+    // 503 buscando pares en arranque: NO debe escalar de inmediato a onFatal, debe reintentar loadSource.
     listeners.get("error")?.("error", {
       type: "networkError",
       details: "manifestLoadError",
       fatal: true,
       response: { code: 503 },
     });
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await new Promise((resolve) => setTimeout(resolve, 60));
 
+    assert.equal(failures.length, 0);
+    assert.ok(loadSourceCalls >= 2, `Se esperaba reintento de loadSource, hubo ${loadSourceCalls}`);
     assert.equal(startLoadCalls, 0);
+
+    // Al agotarse el plazo de arranque, escala a onFatal con kind "timeout".
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0]?.kind, "timeout");
+    await player.destroy();
+  });
+
+  it("HLS.js ante 502 no recuperable en arranque escala de inmediato a onFatal con kind stream", async () => {
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    let loadSourceCalls = 0;
+    class BrokenStartupHls {
+      static isSupported() {
+        return true;
+      }
+      static Events = {
+        MANIFEST_PARSED: "manifestParsed",
+        FRAG_BUFFERED: "fragBuffered",
+        ERROR: "error",
+      };
+      on(event: string, fn: (...args: unknown[]) => void) {
+        listeners.set(event, fn);
+      }
+      loadSource() { loadSourceCalls += 1; }
+      attachMedia() { /* noop */ }
+      destroy() { /* noop */ }
+      startLoad() { /* noop */ }
+      recoverMediaError() { /* noop */ }
+    }
+
+    const video = new FakeVideo();
+    const failures: PlayerFailure[] = [];
+    const player = createPlayer(
+      video as unknown as HTMLVideoElement,
+      makeApi(),
+      "tok",
+      () => undefined,
+      {
+        loadHls: async () => ({ default: BrokenStartupHls as never }),
+        startupTimeoutMs: 500,
+        onFatal: (failure) => failures.push(failure),
+      },
+    );
+
+    await player.play("a".repeat(40), "Canal 502");
+    listeners.get("error")?.("error", {
+      type: "networkError",
+      details: "manifestLoadError",
+      fatal: true,
+      response: { code: 502 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(loadSourceCalls, 1);
     assert.equal(failures.length, 1);
     assert.equal(failures[0]?.kind, "stream");
-    assert.equal(failures[0]?.status, 503);
+    assert.equal(failures[0]?.status, 502);
     await player.destroy();
+  });
+
+  it("classifyOpenError trata el timeout de apertura como timeout (failover) y no como fallo de red", () => {
+    assert.equal(classifyOpenError(new ApiError("Tiempo agotado", 0, "timeout")), "timeout");
+    assert.equal(classifyOpenError(new ApiError("Request Timeout", 408)), "timeout");
+    assert.equal(classifyOpenError(new ApiError("Sin red", 0, "network")), "network");
+    assert.equal(classifyOpenError(new TypeError("Failed to fetch")), "network");
+    assert.equal(classifyOpenError(new ApiError("No auth", 401)), "auth");
+    assert.equal(classifyOpenError(new ApiError("Prohibido", 403)), "forbidden");
+    assert.equal(classifyOpenError(new ApiError("Cuota", 429)), "rate_limit");
+    assert.equal(classifyOpenError(new ApiError("Motor", 503)), "stream");
+  });
+
+  it("api.open() rechaza con timeout y libera la sesión huérfana si el gateway termina creándola tarde", async () => {
+    const releasedUrls: string[] = [];
+    let resolveOpen!: (res: Response) => void;
+    const openFetchPromise = new Promise<Response>((resolve) => {
+      resolveOpen = resolve;
+    });
+
+    const api = createApi("secret-tok", {
+      openTimeoutMs: 30,
+      openHardAbortGraceMs: 300,
+      fetch: async (input, init) => {
+        if (input === "/v1/sessions" && init?.method === "POST") {
+          return openFetchPromise;
+        }
+        if (init?.method === "DELETE" && input.startsWith("/v1/sessions/")) {
+          releasedUrls.push(input);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response("{}", { status: 404 });
+      },
+    });
+
+    await assert.rejects(
+      () => api.open("a".repeat(40)),
+      (error: unknown) =>
+        error instanceof ApiError && error.status === 0 && error.code === "timeout",
+    );
+
+    // El gateway responde tarde con la sesión recién creada: debe liberarse sola.
+    resolveOpen(
+      new Response(
+        JSON.stringify({
+          sessionId: "orphan-sess",
+          playbackId: "orphan-pb",
+          manifestUrl: "/v1/hls/orphan-sess/index.m3u8",
+        }),
+        { status: 201 },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    assert.deepEqual(releasedUrls, ["/v1/sessions/orphan-sess/viewers/orphan-pb"]);
+  });
+
+  it("topes de arranque del cliente alineados con los 25 s del gateway (25-28 s)", () => {
+    assert.ok(OPEN_SESSION_TIMEOUT_MS >= 25_000 && OPEN_SESSION_TIMEOUT_MS <= 28_000);
+    assert.ok(MANIFEST_DEADLINE_MS >= 25_000 && MANIFEST_DEADLINE_MS <= 28_000);
+    assert.ok(HLS_STARTUP_TIMEOUT_MS >= 25_000 && HLS_STARTUP_TIMEOUT_MS <= 28_000);
   });
 });

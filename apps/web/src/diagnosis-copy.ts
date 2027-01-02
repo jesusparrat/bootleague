@@ -1,11 +1,13 @@
 import type { Incident } from "./diagnostics.ts";
 import { sanitizeDetail } from "./diagnostics.ts";
 import { DIRECT_HLS_NOT_CONNECTED_MESSAGE } from "./playable-source.ts";
+import { AUTO_FAILOVER_BUDGET_MESSAGE } from "./playback-controller.ts";
 import type { SessionRole } from "./session-role.ts";
 
 const EXPLICIT_STAGE_ERRORS = new Set([
   DIRECT_HLS_NOT_CONNECTED_MESSAGE,
   "Ninguna fuente de este canal ha respondido.",
+  AUTO_FAILOVER_BUDGET_MESSAGE,
 ]);
 
 export function isExplicitStageError(message: string): boolean {
