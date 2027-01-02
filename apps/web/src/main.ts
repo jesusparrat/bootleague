@@ -6,7 +6,7 @@ import "@fontsource/ibm-plex-mono/600.css";
 import "./styles.css";
 import "./devices-panel.css";
 import type { CapabilitiesResponse, Catalog } from "@bootleague/domain";
-import { createApi, fetchCapabilities, redeemInviteToken } from "./api.ts";
+import { ApiError, createApi, loadCapabilitiesUntilReady, redeemInviteToken } from "./api.ts";
 import type { AuthenticatedAppController } from "./authenticated-app.ts";
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES } from "./capabilities.ts";
 import {
@@ -22,7 +22,12 @@ import {
   takeInviteTokenFromLocation,
   type PendingInvite,
 } from "./invite-link.ts";
-import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
+import {
+  AUTH_CHUNK_RELOAD_KEY,
+  BOOT_RETRY_DELAYS_MS,
+  clearBootLeagueCachesAndReload,
+  retryWaitMs,
+} from "./net-retry.ts";
 import { suggestDeviceName } from "./pairing-dialog-flow.ts";
 import { type EnterOutcome } from "./pairing-link.ts";
 import { clearToken, loadToken, saveToken } from "./session.ts";
@@ -218,8 +223,7 @@ async function enter(
   opts: { silentUnauthorized?: boolean } = {},
 ): Promise<EnterOutcome> {
   stopGateAutoRetry();
-  gateDom.boot.hidden = false;
-  gateDom.gatePanel.hidden = true;
+  showConnecting();
   gateDom.gateError.textContent = "";
 
   let prefetchedCatalog: Catalog | undefined;
@@ -241,12 +245,22 @@ async function enter(
       showGate(!opts.silentUnauthorized ? message : undefined);
       return "unauthorized";
     }
-    const mod = await import("./authenticated-app.ts");
-    authenticatedApp = mod.createAuthenticatedApp({
-      getCapabilities: () => serverCapabilities,
-      onShowGate: showGate,
-      syncMastHeight,
-    });
+    try {
+      const mod = await loadAuthenticatedAppChunk(token);
+      authenticatedApp = mod.createAuthenticatedApp({
+        getCapabilities: () => serverCapabilities,
+        onShowGate: showGate,
+        syncMastHeight,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        clearToken();
+        showGate(!opts.silentUnauthorized ? "Tu sesión ha caducado o ha sido revocada." : undefined);
+        return "unauthorized";
+      }
+      showGateRetryNotice(token, "No se ha podido cargar la aplicación. Reintenta en unos segundos.");
+      return "network-error";
+    }
   }
 
   return authenticatedApp.enter(token, { ...opts, prefetchedCatalog });
@@ -343,8 +357,141 @@ const pendingInviteAtLoad = takeInviteTokenFromLocation(window.location, window.
 
 void bootApp();
 
+function showConnecting() {
+  stopGateAutoRetry();
+  gateDom.pairLandingNotice.hidden = true;
+  gateDom.boot.hidden = false;
+  gateDom.gatePanel.hidden = true;
+  const label = gateDom.boot.querySelector("#boot-status");
+  if (label) label.textContent = "Conectando con el servidor...";
+}
+
+function capabilitiesBootErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 429) return "El servidor está ocupado. Espera un momento y reintenta.";
+    if (error.status === 408) return "El servidor ha tardado demasiado en responder. Reintenta en unos segundos.";
+    if (error.status === 0 || error.code === "network" || error.code === "timeout") {
+      return "Sin conexión con el servidor. Si estás fuera de casa, comprueba que Tailscale esté activo y desactiva Retransmisión privada de iCloud en Safari.";
+    }
+    if (error.status >= 500) {
+      return `El servidor no ha podido responder (HTTP ${error.status}). Reintenta en unos segundos.`;
+    }
+    return "No se han podido leer las capacidades del servidor. Reintenta en unos segundos.";
+  }
+  return "No se ha podido contactar con el servidor. Reintenta en unos segundos.";
+}
+
+function showCapabilitiesRetryNotice(message: string) {
+  stopGateAutoRetry();
+  gateDom.pairLandingNotice.hidden = false;
+  gateDom.pairLandingNotice.classList.add("is-dismissible");
+  gateDom.pairLandingNotice.replaceChildren();
+  const text = document.createElement("span");
+  text.textContent = message;
+
+  const actions = document.createElement("span");
+  actions.className = "pair-notice-actions";
+
+  let retrying = false;
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "btn-quiet";
+  retryBtn.textContent = "Reintentar";
+
+  const runRetry = () => {
+    if (retrying) return;
+    retrying = true;
+    retryBtn.disabled = true;
+    retryBtn.textContent = "Reintentando...";
+    void bootApp().finally(() => {
+      retrying = false;
+      retryBtn.disabled = false;
+      retryBtn.textContent = "Reintentar";
+    });
+  };
+  retryBtn.addEventListener("click", runRetry);
+
+  const clearCacheBtn = document.createElement("button");
+  clearCacheBtn.type = "button";
+  clearCacheBtn.className = "btn-quiet";
+  clearCacheBtn.textContent = "Recargar sin caché";
+  clearCacheBtn.addEventListener("click", () => {
+    clearCacheBtn.disabled = true;
+    retryBtn.disabled = true;
+    clearCacheBtn.textContent = "Limpiando caché...";
+    stopGateAutoRetry();
+    void clearBootLeagueCachesAndReload();
+  });
+
+  actions.append(retryBtn, clearCacheBtn);
+  gateDom.pairLandingNotice.append(text, actions);
+  gateDom.boot.hidden = true;
+}
+
+async function probeSession(token: string | null): Promise<"valid" | "invalid" | "unknown"> {
+  try {
+    await createApi(token).me();
+    return "valid";
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return "invalid";
+    return "unknown";
+  }
+}
+
+function reloadOnceForAuthChunk(): boolean {
+  try {
+    if (sessionStorage.getItem(AUTH_CHUNK_RELOAD_KEY) === "1") return false;
+    sessionStorage.setItem(AUTH_CHUNK_RELOAD_KEY, "1");
+  } catch {
+    return false;
+  }
+  window.location.reload();
+  return true;
+}
+
+function clearAuthChunkReloadGuard() {
+  try {
+    sessionStorage.removeItem(AUTH_CHUNK_RELOAD_KEY);
+  } catch {
+    // sessionStorage puede estar bloqueado; la recarga única no es imprescindible.
+  }
+}
+
+async function loadAuthenticatedAppChunk(token: string | null) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= BOOT_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      const mod = await import("./authenticated-app.ts");
+      clearAuthChunkReloadGuard();
+      return mod;
+    } catch (error) {
+      lastError = error;
+      const session = await probeSession(token);
+      if (session === "invalid") {
+        throw new ApiError("Tu sesión ha caducado o ha sido revocada.", 401);
+      }
+      if (attempt >= BOOT_RETRY_DELAYS_MS.length) {
+        if (reloadOnceForAuthChunk()) {
+          await new Promise(() => undefined);
+        }
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryWaitMs(BOOT_RETRY_DELAYS_MS[attempt] ?? 5_000)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("No se ha podido cargar la aplicación.");
+}
+
 async function bootApp() {
-  serverCapabilities = await fetchCapabilities();
+  showConnecting();
+  try {
+    serverCapabilities = await loadCapabilitiesUntilReady((input, init) => fetch(input, init), {
+      onConnecting: showConnecting,
+    });
+  } catch (error) {
+    showCapabilitiesRetryNotice(capabilitiesBootErrorMessage(error));
+    return;
+  }
   if (pendingInviteAtLoad) {
     pendingInvite = pendingInviteAtLoad;
     showGate();

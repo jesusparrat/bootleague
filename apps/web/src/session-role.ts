@@ -1,4 +1,6 @@
+import { ApiError } from "./api.ts";
 import type { DeskTab } from "./app-state.ts";
+import { retryWaitMs } from "./net-retry.ts";
 
 export type SessionRole = "admin" | "lector";
 
@@ -88,7 +90,22 @@ export function shouldShowOverlaySettings(role: SessionRole | null, hasChannels:
 
 export type FailClosedEnterResult =
   | { status: "ok"; role: SessionRole | null; meFailed: boolean }
-  | { status: "catalog-error"; error: unknown };
+  | { status: "catalog-error"; error: unknown }
+  | { status: "unauthorized"; error: unknown };
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Solo 401 de /v1/me invalida la sesión. Un 403 es un error de permiso, no una revocación. */
+function isUnauthorizedMeError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+function isTransientMeError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500;
+}
 
 /**
  * Ejecuta la transición de sesión siempre en fail-closed: limpia el rol y los
@@ -99,6 +116,8 @@ export async function enterWithFailClosedRole(opts: {
   applyChrome: (role: SessionRole | null) => void;
   loadCatalog: () => Promise<void>;
   loadMe: () => Promise<unknown>;
+  retryDelaysMs?: readonly number[];
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<FailClosedEnterResult> {
   opts.setRole(null);
   opts.applyChrome(null);
@@ -109,13 +128,37 @@ export async function enterWithFailClosedRole(opts: {
     opts.applyChrome(null);
     return { status: "catalog-error", error };
   }
+  const delays = opts.retryDelaysMs ?? [];
+  const sleep = opts.sleep ?? defaultSleep;
   let role: SessionRole | null = null;
   let meFailed = false;
-  try {
-    role = parseSessionRole(await opts.loadMe());
-  } catch {
-    role = null;
-    meFailed = true;
+  let lastMeError: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      role = parseSessionRole(await opts.loadMe());
+      meFailed = false;
+      lastMeError = undefined;
+      break;
+    } catch (error) {
+      lastMeError = error;
+      role = null;
+      meFailed = true;
+      if (isUnauthorizedMeError(error)) {
+        opts.setRole(null);
+        opts.applyChrome(null);
+        return { status: "unauthorized", error };
+      }
+      if (!isTransientMeError(error) || attempt >= delays.length) {
+        break;
+      }
+      const retryAfterSec = error instanceof ApiError ? error.retryAfterSec : undefined;
+      await sleep(retryWaitMs(delays[attempt] ?? 0, retryAfterSec));
+    }
+  }
+  if (meFailed && lastMeError && isUnauthorizedMeError(lastMeError)) {
+    opts.setRole(null);
+    opts.applyChrome(null);
+    return { status: "unauthorized", error: lastMeError };
   }
   opts.setRole(role);
   opts.applyChrome(role);

@@ -93,7 +93,7 @@ test.describe("Ajustes: jerarquía por roles, desplegables y scroll estable de d
       await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "fallo" }) });
     });
     await page.reload();
-    await expect(page.locator("#app")).toBeVisible();
+    await expect(page.locator("#app")).toBeVisible({ timeout: 20_000 });
     await page.locator("#settings-open").click();
     await expect(page.locator("#session-drawer")).toBeVisible();
     await expect(page.locator("#accounts-panel-slot")).toBeHidden();

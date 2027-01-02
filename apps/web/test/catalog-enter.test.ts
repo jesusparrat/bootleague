@@ -21,6 +21,8 @@ describe("enter() ante fallo de catálogo", () => {
     assert.equal(isRecoverableCatalogError(new ApiError("x", 0, "network")), true);
     assert.equal(isRecoverableCatalogError(new ApiError("x", 0, "timeout")), true);
     assert.equal(isRecoverableCatalogError(new ApiError("x", 502)), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 408)), true);
+    assert.equal(isRecoverableCatalogError(new ApiError("x", 429)), true);
     assert.equal(isRecoverableCatalogError(new ApiError("x", 200, "invalid_json")), true);
     assert.equal(isRecoverableCatalogError(new TypeError("Load failed")), true);
     assert.equal(isRecoverableCatalogError(new ApiError("x", 401)), false);

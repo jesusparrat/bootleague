@@ -992,7 +992,35 @@ export function createPlayer(
         const abort = new AbortController();
         preheatAbort = abort;
 
-        const ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
+        let ready = false;
+        try {
+          ready = await waitForPlayableManifest(session.manifestUrl, token, abort.signal);
+        } catch (error) {
+          if (mine !== generation) return;
+          preheatAbort = null;
+          const status = error && typeof error === "object" && "status" in error
+            ? Number((error as { status?: unknown }).status)
+            : undefined;
+          if (status === 401) {
+            await invokeFatal(
+              mine,
+              "Tu sesión ha caducado o no es válida. Vuelve a entrar.",
+              "auth",
+              status,
+            );
+            return;
+          }
+          if (status === 403) {
+            await invokeFatal(
+              mine,
+              "No tienes permiso para reproducir este canal.",
+              "forbidden",
+              status,
+            );
+            return;
+          }
+          throw error;
+        }
         if (mine !== generation) return;
         preheatAbort = null;
 
