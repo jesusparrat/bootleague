@@ -60,7 +60,7 @@ class ChannelTaxonomyTest {
             Triple(fixture("c6", "Pista MotoGP", "MOTOR").first, ChannelCategory.Motor, listOf(ChannelCategory.Motor)),
             Triple(fixture("c7", "Cancha Baloncesto", "BALONCESTO").first, ChannelCategory.Basketball, listOf(ChannelCategory.Basketball)),
             Triple(fixture("c8", "NBA TV", "BALONCESTO").first, ChannelCategory.Basketball, listOf(ChannelCategory.Basketball, ChannelCategory.Usa)),
-            Triple(fixture("c11", "Tennis Channel", "TENIS").first, ChannelCategory.Multisport, listOf(ChannelCategory.Multisport)),
+            Triple(fixture("c11", "Pista Tenis", "TENIS").first, ChannelCategory.Multisport, listOf(ChannelCategory.Multisport)),
             Triple(fixture("c12", "Arena Deportes", "DEPORTES").first, ChannelCategory.Multisport, listOf(ChannelCategory.Multisport)),
             Triple(fixture("c13", "Club Golf", "DEPORTES").first, ChannelCategory.Multisport, listOf(ChannelCategory.Multisport)),
             Triple(fixture("c14b", "Red Norte 1", "USA").first, ChannelCategory.Usa, listOf(ChannelCategory.Usa)),
@@ -127,15 +127,15 @@ class ChannelTaxonomyTest {
         val keys = ChannelTaxonomy.SECONDARY_DIAL_RULES.map { it.familyKey }
         assertEquals(keys.size, keys.toSet().size)
 
-        for (name in listOf("Multicanal 3", "Multicanal 4", "Multicanal 10")) {
+        for (name in listOf("Eurosport 3", "Eurosport 4", "Eurosport 10")) {
             val match = ChannelTaxonomy.detectSecondaryDial(name)
             assertTrue("$name debe ser secundario", match.isSecondary)
-            assertEquals("multicanal", match.familyKey)
+            assertEquals("eurosport-multidial", match.familyKey)
         }
 
         for (name in listOf(
-            "Multicanal 1",
-            "Multicanal 2",
+            "Eurosport 1",
+            "Eurosport 2",
             "Estadio Liga",
             "Estadio Liga 2",
             "Circuito F1 4K",
@@ -149,12 +149,12 @@ class ChannelTaxonomyTest {
     @Test
     fun ordenaPrincipalesPlegaSecundariosSinDialesYOcultaOtrosMenorDeTres() {
         val entries = listOf(
-            fixture("multi10", "Multicanal 10", "LIGA"),
-            fixture("multi3", "Multicanal 3", "LIGA"),
+            fixture("multi10", "Eurosport 10", "EUROSPORT"),
+            fixture("multi3", "Eurosport 3", "EUROSPORT"),
             fixture("liga1", "Estadio Liga", "LIGA", order = 1L),
-            fixture("arena2", "Multicanal 2", "DEPORTES", order = 2L),
-            fixture("arena1", "Multicanal 1", "DEPORTES", order = 1L),
-            fixture("multi4", "Multicanal 4", "DEPORTES"),
+            fixture("arena2", "Arena 2", "DEPORTES", order = 2L),
+            fixture("arena1", "Arena 1", "DEPORTES", order = 1L),
+            fixture("multi4", "Eurosport 4", "EUROSPORT"),
             fixture("f1", "Circuito F1", "MOTOR"),
             fixture("other1", "Infantil Norte", "INFANTIL"),
             fixture("other2", "Infantil Sur", "INFANTIL"),
@@ -223,7 +223,7 @@ class ChannelTaxonomyTest {
     fun ordenEnMultideporteNoSeRompePorFavoritosYSubcategoriasSinTodos() {
         val entries = listOf(
             fixture("deporte2", "Arena Deportes 2", "DEPORTES", order = 2L),
-            fixture("tennis", "Tennis Channel", "TENIS"),
+            fixture("tennis", "Pista Tenis", "TENIS"),
             fixture("deporte1", "Arena Deportes 1", "DEPORTES", order = 1L),
             fixture("golf", "Club Golf", "DEPORTES", order = 3L),
             fixture("nbatv", "NBA TV", "BALONCESTO"),

@@ -34,16 +34,16 @@ async function clearCatalog(page: Page) {
 
 async function seedTaxonomyFixture(page: Page) {
   const synthChannels = [
-    { name: "Multicanal 10", group: "LIGA", ace: "1000000000000000000000000000000000000001" },
-    { name: "Multicanal 3", group: "LIGA", ace: "1000000000000000000000000000000000000002" },
+    { name: "Eurosport 10", group: "EUROSPORT", ace: "1000000000000000000000000000000000000001" },
+    { name: "Eurosport 3", group: "EUROSPORT", ace: "1000000000000000000000000000000000000002" },
     { name: "Estadio Liga", group: "LIGA", ace: "1000000000000000000000000000000000000003" },
-    { name: "Multicanal 5", group: "LIGA DE CAMPEONES", ace: "1000000000000000000000000000000000000004" },
+    { name: "Eurosport 5", group: "EUROSPORT", ace: "1000000000000000000000000000000000000004" },
     { name: "Red Arena 1", group: "FUTBOL", ace: "1000000000000000000000000000000000000005" },
     { name: "Red Arena 2", group: "FUTBOL", ace: "1000000000000000000000000000000000000006" },
     { name: "Circuito F1", group: "MOTOR", ace: "1000000000000000000000000000000000000007" },
-    { name: "Tennis Channel", group: "TENIS", ace: "1000000000000000000000000000000000000008" },
+    { name: "Pista Tenis", group: "TENIS", ace: "1000000000000000000000000000000000000008" },
     { name: "Arena Deportes", group: "DEPORTES", ace: "1000000000000000000000000000000000000011" },
-    { name: "Multicanal 4", group: "DEPORTES", ace: "1000000000000000000000000000000000000012" },
+    { name: "Eurosport 4", group: "EUROSPORT", ace: "1000000000000000000000000000000000000012" },
     { name: "La 1", group: "TDT", ace: "1000000000000000000000000000000000000013" },
     { name: "Canal Local 2", group: "Otros", ace: "1000000000000000000000000000000000000014" },
   ];
@@ -88,7 +88,7 @@ async function seedTaxonomyFixture(page: Page) {
           title: "Equipo A - Equipo B",
           startsAt: in2h,
           timeKnown: true,
-          broadcasters: ["Multicanal 4"],
+          broadcasters: ["Eurosport 4"],
         },
         {
           sport: "nba",
@@ -339,14 +339,14 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     // Sin favoritos, el chip Favoritos no aparece
     await expect(page.locator('#groups button[data-category="favorites"]')).toHaveCount(0);
 
-    // 4 canales secundarios plegados: Multicanal 10, Multicanal 3, Multicanal 5, Multicanal 4
+    // 4 canales secundarios plegados: Eurosport 10, Eurosport 3, Eurosport 5, Eurosport 4
     await expect(page.locator("#channels-more-btn")).toBeVisible();
     await expect(page.locator("#channels-more-btn")).toHaveText("Mostrar 4 canales más");
     await expect(page.locator("#channels-more-btn")).toHaveAttribute("aria-expanded", "false");
     await expect(page.locator(".channel-play", { hasText: "Red Arena 1" })).toBeVisible();
     await expect(page.locator(".channel-play", { hasText: "Red Arena 2" })).toBeVisible();
     await expect(page.locator(".channel-play", { hasText: "Canal Local 2" })).toBeVisible();
-    await expect(page.locator(".channel-play", { hasText: "Multicanal 10" })).toHaveCount(0);
+    await expect(page.locator(".channel-play", { hasText: "Eurosport 10" })).toHaveCount(0);
 
     // TDT solo incluye La 1
     await page.locator('#groups button[data-category="tdt"]').click();
@@ -356,36 +356,36 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     await page.locator('#groups button[data-category="motor"]').click();
     await expect(page.locator("#channels .channel-name")).toHaveText(["Circuito F1"]);
 
-    // Multideporte incluye Arena Deportes y Tennis Channel con subfiltros discretos
+    // Multideporte incluye Arena Deportes y Pista Tenis con subfiltros discretos
     await page.locator('#groups button[data-category="multisport"]').click();
     const multisportNames = await page.locator("#channels .channel-name").allTextContents();
     expect(multisportNames).toContain("Arena Deportes");
-    expect(multisportNames).toContain("Tennis Channel");
+    expect(multisportNames).toContain("Pista Tenis");
     await expect(page.locator("#channel-subgroups")).toBeVisible();
     await page.locator('#channel-subgroups button[data-subcategory="tennis-golf"]').click();
-    await expect(page.locator("#channels .channel-name")).toHaveText(["Tennis Channel"]);
+    await expect(page.locator("#channels .channel-name")).toHaveText(["Pista Tenis"]);
 
     // Volver a Todos y expandir canales secundarios (4)
     await page.locator('#groups button[data-category="all"]').click();
     await page.locator("#channels-more-btn").click();
     await expect(page.locator("#channels-more-btn")).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator(".channel-play", { hasText: "Multicanal 4" })).toBeVisible();
+    await expect(page.locator(".channel-play", { hasText: "Eurosport 4" })).toBeVisible();
 
-    // Marcar Multicanal 4 como favorito y volver a plegar: Favoritos aparece y muestra el secundario
-    await page.getByRole("button", { name: "Añadir Multicanal 4 a favoritos" }).click();
+    // Marcar Eurosport 4 como favorito y volver a plegar: Favoritos aparece y muestra el secundario
+    await page.getByRole("button", { name: "Añadir Eurosport 4 a favoritos" }).click();
     await page.locator("#channels-more-btn").click();
     await expect(page.locator('#groups button[data-category="favorites"]')).toBeVisible();
     await page.locator('#groups button[data-category="favorites"]').click();
-    await expect(page.locator("#channels .channel-name")).toHaveText(["Multicanal 4"]);
+    await expect(page.locator("#channels .channel-name")).toHaveText(["Eurosport 4"]);
 
     // Quitar de favoritos y comprobar que la lupa despliega la búsqueda y revela un canal secundario plegado
-    await page.getByRole("button", { name: "Quitar Multicanal 4 de favoritos" }).click();
+    await page.getByRole("button", { name: "Quitar Eurosport 4 de favoritos" }).click();
     await expect(page.locator('#groups button[data-category="favorites"]')).toHaveCount(0);
     await expect(page.locator("#search-box")).toBeHidden();
     await page.locator("#search-toggle").click();
     await expect(page.locator("#search-box")).toBeVisible();
-    await page.locator("#search").fill("Multicanal 10");
-    await expect(page.locator("#channels .channel-name")).toHaveText(["Multicanal 10"]);
+    await page.locator("#search").fill("Eurosport 10");
+    await expect(page.locator("#channels .channel-name")).toHaveText(["Eurosport 10"]);
     await page.locator("#search-clear").click();
     await expect(page.locator("#search-box")).toBeHidden();
 
@@ -407,7 +407,7 @@ test.describe("PR 2 Web: layout adaptativo, Admin dock, Agenda y taxonomía de C
     await page.locator('#agenda-sport-chips button[data-sport-group="basketball"]').click();
     await expect(page.locator(".agenda-item")).toHaveCount(2);
     await expect(page.locator("#agenda-competition-chips")).toBeVisible();
-    await expect(page.locator(".agenda-item", { hasText: "Equipo A - Equipo B" }).getByRole("button", { name: "Ver en Multicanal 4" })).toBeVisible();
+    await expect(page.locator(".agenda-item", { hasText: "Equipo A - Equipo B" }).getByRole("button", { name: "Ver en Eurosport 4" })).toBeVisible();
     // Sin línea "Emisoras:" duplicada cuando hay canal coincidente y sin "(Madrid)" en Hoy
     await expect(page.locator(".agenda-item .agenda-broadcasters")).toHaveCount(0);
     const metaText = await page.locator(".agenda-item .agenda-meta").first().textContent();

@@ -285,10 +285,10 @@ class AppViewModelTest {
     fun channelsForHome_respetaOrdenYFavoritosEnChipDedicado() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val vm = AppViewModel(app)
-        val chArena2 = es.bootleague.tv.domain.Channel(id = "arena2", name = "Multicanal 2", group = "DEPORTES", order = 2)
-        val chTenis = es.bootleague.tv.domain.Channel(id = "tenis", name = "Tennis Channel", group = "TENIS")
-        val chArena1 = es.bootleague.tv.domain.Channel(id = "arena1", name = "Multicanal 1", group = "DEPORTES", order = 1)
-        val chMulti3 = es.bootleague.tv.domain.Channel(id = "multi3", name = "Multicanal 3", group = "DEPORTES")
+        val chArena2 = es.bootleague.tv.domain.Channel(id = "arena2", name = "Arena 2", group = "DEPORTES", order = 2)
+        val chTenis = es.bootleague.tv.domain.Channel(id = "tenis", name = "Pista Tenis", group = "TENIS")
+        val chArena1 = es.bootleague.tv.domain.Channel(id = "arena1", name = "Arena 1", group = "DEPORTES", order = 1)
+        val chMulti3 = es.bootleague.tv.domain.Channel(id = "multi3", name = "Eurosport 3", group = "EUROSPORT")
         val chLa1 = es.bootleague.tv.domain.Channel(id = "la1", name = "La 1", group = "TDT", section = "tdt")
         val sources = listOf(
             es.bootleague.tv.domain.Source(id = "s-a2", channelId = "arena2", acestreamId = "sintetico-a2"),
@@ -310,16 +310,22 @@ class AppViewModelTest {
             ),
         )
 
-        // En Multideporte: Tennis Channel (rank 45) -> Multicanal 1 (order 1) -> Multicanal 2 (order 2); Multicanal 3 queda plegado
+        // En Multideporte: Arena 1 (order 1) -> Arena 2 (order 2) -> Pista Tenis; Eurosport 3 queda plegado en Eurosport
         vm.selectChannelCategory(
             es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Multisport),
         )
-        assertEquals(listOf("tenis", "arena1", "arena2"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("arena1", "arena2", "tenis"), vm.channelsForHome().map { it.channel.id })
+        vm.selectChannelCategory(
+            es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Eurosport),
+        )
         assertEquals(1, vm.channelListView().hiddenSecondaryCount)
+        vm.selectChannelCategory(
+            es.bootleague.tv.domain.ChannelCategoryFilter.Category(es.bootleague.tv.domain.ChannelCategory.Multisport),
+        )
 
-        // Marcar Multicanal 1 como favorito NO rompe el orden consecutivo en Multideporte
+        // Marcar Arena 1 como favorito NO rompe el orden consecutivo en Multideporte
         vm.toggleFavoriteChannel("arena1")
-        assertEquals(listOf("tenis", "arena1", "arena2"), vm.channelsForHome().map { it.channel.id })
+        assertEquals(listOf("arena1", "arena2", "tenis"), vm.channelsForHome().map { it.channel.id })
 
         // Favoritos vive en su chip dedicado
         vm.selectChannelCategory(es.bootleague.tv.domain.ChannelCategoryFilter.Favorites)

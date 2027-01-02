@@ -100,11 +100,6 @@ export type SecondaryDialRule = {
  */
 export const SECONDARY_DIAL_RULES: readonly SecondaryDialRule[] = [
   {
-    familyKey: "multicanal",
-    pattern: /^multicanal\s+(\d+)$/,
-    minSecondaryNumber: 3,
-  },
-  {
     familyKey: "laliga-hypermotion",
     pattern: /^(?:laliga|la liga)\s+(?:tv\s+)?hypermotion\s+(?:m\s*)?(\d+)$/,
     minSecondaryNumber: 2,

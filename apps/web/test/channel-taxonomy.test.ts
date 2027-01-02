@@ -45,7 +45,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
       [makeFixtureChannel("c6", "Pista MotoGP", "MOTOR").channel, "motor", ["motor"]],
       [makeFixtureChannel("c7", "Cancha Baloncesto", "BALONCESTO").channel, "basketball", ["basketball"]],
       [makeFixtureChannel("c8", "NBA TV", "BALONCESTO").channel, "basketball", ["basketball", "usa"]],
-      [makeFixtureChannel("c11", "Tennis Channel", "TENIS").channel, "multisport", ["multisport"]],
+      [makeFixtureChannel("c11", "Pista Tenis", "TENIS").channel, "multisport", ["multisport"]],
       [makeFixtureChannel("c12", "Arena Deportes", "DEPORTES").channel, "multisport", ["multisport"]],
       [makeFixtureChannel("c13", "Club Golf", "DEPORTES").channel, "multisport", ["multisport"]],
       [makeFixtureChannel("c14b", "Red Norte 1", "USA").channel, "usa", ["usa"]],
@@ -118,17 +118,17 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
       seenKeys.add(rule.familyKey);
     }
 
-    // Secundarios positivos en la familia genérica multicanal (>= 3)
-    for (const name of ["Multicanal 3", "Multicanal 4", "Multicanal 10"]) {
+    // Secundarios positivos en familias de producción ya existentes
+    for (const name of ["Eurosport 3", "Eurosport 4", "Eurosport 10"]) {
       const match = detectSecondaryDial(name);
       assert.equal(match.isSecondary, true, `${name} debe ser secundario`);
-      assert.equal(match.familyKey, "multicanal");
+      assert.equal(match.familyKey, "eurosport-multidial");
     }
 
     // Principales y fail-open (NO plegar)
     for (const name of [
-      "Multicanal 1",
-      "Multicanal 2",
+      "Eurosport 1",
+      "Eurosport 2",
       "Estadio Liga",
       "Estadio Liga 2",
       "Circuito F1 4K",
@@ -141,12 +141,12 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
 
   it("ordena principales primero, pliega secundarios con N exacto, soporta favoritos/búsqueda/activo y nunca muta el catálogo", () => {
     const entries = [
-      makeFixtureChannel("multi10", "Multicanal 10", "LIGA"),
-      makeFixtureChannel("multi3", "Multicanal 3", "LIGA"),
+      makeFixtureChannel("multi10", "Eurosport 10", "EUROSPORT"),
+      makeFixtureChannel("multi3", "Eurosport 3", "EUROSPORT"),
       makeFixtureChannel("liga1", "Estadio Liga", "LIGA", { order: 1 }),
-      makeFixtureChannel("arena2", "Multicanal 2", "DEPORTES", { order: 2 }),
-      makeFixtureChannel("arena1", "Multicanal 1", "DEPORTES", { order: 1 }),
-      makeFixtureChannel("multi4", "Multicanal 4", "DEPORTES"),
+      makeFixtureChannel("arena2", "Arena 2", "DEPORTES", { order: 2 }),
+      makeFixtureChannel("arena1", "Arena 1", "DEPORTES", { order: 1 }),
+      makeFixtureChannel("multi4", "Eurosport 4", "EUROSPORT"),
       makeFixtureChannel("f1", "Circuito F1", "MOTOR"),
       makeFixtureChannel("tdt1", "La 1", "TDT"),
     ];
@@ -168,7 +168,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
     // Ninguna mutación del catálogo
     assert.equal(JSON.stringify(channels), snapshotBefore);
 
-    // 3 secundarios plegados: Multicanal 10, Multicanal 3, Multicanal 4
+    // 3 secundarios plegados: Eurosport 10, Eurosport 3, Eurosport 4
     assert.equal(view.hiddenSecondaryCount, 3);
     assert.equal(view.isAutoExpanded, false);
     assert.deepEqual(
@@ -183,7 +183,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
       pickPrimarySource: (list) => list[0],
       favoriteChannelIds: new Set(),
       category: "all",
-      query: "Multicanal 10",
+      query: "Eurosport 10",
       activeChannelId: null,
       expandedSecondary: false,
     });
@@ -220,7 +220,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
     assert.equal(activeSecondary.hiddenSecondaryCount, 0);
     assert.ok(activeSecondary.visibleRows.some((r) => r.channel.id === "multi4"));
 
-    // matchChannelsForEvent sobre catálogo completo sigue encontrando el canal plegado Multicanal 4
+    // matchChannelsForEvent sobre catálogo completo sigue encontrando el canal plegado Eurosport 4
     const ev: AgendaEvent = {
       id: "ev-1",
       sport: "other",
@@ -231,7 +231,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
       startsAt: "2026-12-30T19:30:00Z",
       timeKnown: true,
       durationEstMin: null,
-      broadcasters: ["Multicanal 4"],
+      broadcasters: ["Eurosport 4"],
       source: "manual",
       confidence: "confirmed",
     };
@@ -242,7 +242,7 @@ describe("channel-taxonomy (clasificación pura, whitelist TDT, prioridad y cana
     const multiEntries = [
       makeFixtureChannel("champ", "Liga De Campeones", "LIGA DE CAMPEONES"),
       makeFixtureChannel("footother", "Estadio Fútbol", "FUTBOL"),
-      makeFixtureChannel("tenis", "Tennis Channel", "TENIS"),
+      makeFixtureChannel("tenis", "Pista Tenis", "TENIS"),
       makeFixtureChannel("deporte", "Arena Deportes", "DEPORTES"),
       makeFixtureChannel("nbatv", "NBA TV", "BALONCESTO"),
       makeFixtureChannel("usa1", "Red Norte 1", "USA"),

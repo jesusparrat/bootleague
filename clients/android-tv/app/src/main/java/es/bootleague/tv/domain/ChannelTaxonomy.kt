@@ -126,11 +126,6 @@ object ChannelTaxonomy {
      */
     val SECONDARY_DIAL_RULES: List<SecondaryDialRule> = listOf(
         SecondaryDialRule(
-            familyKey = "multicanal",
-            pattern = Regex("^multicanal\\s+(\\d+)$"),
-            minSecondaryNumber = 3,
-        ),
-        SecondaryDialRule(
             familyKey = "laliga-hypermotion",
             pattern = Regex("^(?:laliga|la liga)\\s+(?:tv\\s+)?hypermotion\\s+(?:m\\s*)?(\\d+)$"),
             minSecondaryNumber = 2,
