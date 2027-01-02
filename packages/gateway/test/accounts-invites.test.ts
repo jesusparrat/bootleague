@@ -366,6 +366,64 @@ describe("Fase 2: cuentas, invitaciones, cookie PWA de 30 días, CSRF y revocaci
     }
   });
 
+  it("logout con Bearer de un dispositivo lector de TV revoca el token y el mismo Bearer pasa a 401", async () => {
+    const stack = await startAccountStack();
+    try {
+      const { account } = await stack.createAccountAndInvite("Casa TV");
+      const started = await (
+        await fetch(`${stack.publicBase}/v1/device-flow/start`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ deviceName: "TV Salón" }),
+        })
+      ).json() as { userCode: string; pollSecret: string };
+
+      const approved = await fetch(`${stack.adminBase}/v1/device-flow/approve`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ code: started.userCode, accountId: account.id, deviceName: "TV Salón" }),
+      });
+      assert.equal(approved.status, 200);
+
+      stack.clock.advance(5_000);
+      const polled = await (
+        await fetch(`${stack.publicBase}/v1/device-flow/poll`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pollSecret: started.pollSecret }),
+        })
+      ).json() as { status: string; token: string; deviceId: string; role: string };
+      assert.equal(polled.status, "approved");
+      assert.equal(polled.role, "lector");
+      assert.ok(polled.token.length >= 40);
+
+      const tvAuth = { authorization: `Bearer ${polled.token}` };
+      const meBefore = await fetch(`${stack.publicBase}/v1/me`, { headers: tvAuth });
+      assert.equal(meBefore.status, 200);
+
+      const logoutTv = await fetch(`${stack.publicBase}/v1/auth/logout`, {
+        method: "POST",
+        headers: tvAuth,
+      });
+      assert.equal(logoutTv.status, 200);
+
+      const meAfter = await fetch(`${stack.publicBase}/v1/me`, { headers: tvAuth });
+      assert.equal(meAfter.status, 401);
+      const catalogAfter = await fetch(`${stack.publicBase}/v1/catalog`, { headers: tvAuth });
+      assert.equal(catalogAfter.status, 401);
+
+      const devicesAfterLogout = await (
+        await fetch(`${stack.adminBase}/v1/devices`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        })
+      ).json() as { devices: Array<{ id: string; revokedAt: string | null }> };
+      const loggedOutTv = devicesAfterLogout.devices.find((d) => d.id === polled.deviceId);
+      assert.ok(loggedOutTv?.revokedAt, "logout Bearer de TV debe revocar el dispositivo lector");
+    } finally {
+      await stack.close();
+    }
+  });
+
   it("aplica límite fail-closed por IP (/64 en IPv6) y por invitación: bloquea aunque el token sea correcto tras agotarse", async () => {
     const stack = await startAccountStack({
       trustedProxyIps: "127.0.0.1/32",
