@@ -44,11 +44,14 @@ import type {
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES, parseCapabilities } from "./capabilities.ts";
 import {
   BOOT_RETRY_DELAYS_MS,
+  CAPABILITIES_BOOT_CAP_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   fetchWithTimeout,
+  isRecoverableCapabilitiesStatus,
   isRecoverableLoadStatus,
   isTimeoutError,
   READ_RETRY_DELAYS_MS,
+  readRetryAfterSec,
   retryTransient,
   retryWaitMs,
   type FetchLike,
@@ -130,6 +133,17 @@ export type FetchCapabilitiesOptions = {
   maxAttempts?: number;
 };
 
+export type LoadCapabilitiesUntilReadyOptions = FetchCapabilitiesOptions & {
+  capMs?: number;
+  now?: () => number;
+  onConnecting?: () => void;
+};
+
+export function isRecoverableCapabilitiesError(error: unknown): boolean {
+  if (error instanceof ApiError) return isRecoverableCapabilitiesStatus(error.status);
+  return error instanceof TypeError;
+}
+
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -190,6 +204,46 @@ export async function fetchCapabilities(
       }
       const retryAfterSec = error instanceof ApiError ? error.retryAfterSec : undefined;
       await sleep(retryWaitMs(delays[attempt - 1] ?? delays[delays.length - 1] ?? 0, retryAfterSec));
+    }
+  }
+  if (lastError instanceof ApiError) throw lastError;
+  throw new ApiError("No se ha podido contactar con el servidor.", 0, "network");
+}
+
+/**
+ * Reintenta /v1/capabilities solo ante fallos recuperables y con tope de tiempo.
+ * Un 4xx permanente o el tope (~60 s) se propagan para mostrar el aviso con Reintentar.
+ */
+export async function loadCapabilitiesUntilReady(
+  fetchImpl: FetchLike = (input, init) => fetch(input, init),
+  options: LoadCapabilitiesUntilReadyOptions = {},
+): Promise<CapabilitiesResponse> {
+  const sleep = options.sleep ?? defaultSleep;
+  const now = options.now ?? Date.now;
+  const capMs = options.capMs ?? CAPABILITIES_BOOT_CAP_MS;
+  const started = now();
+  let round = 0;
+  let lastError: unknown;
+  options.onConnecting?.();
+  while (now() - started < capMs) {
+    try {
+      return await fetchCapabilities(fetchImpl, {
+        retryDelaysMs: options.retryDelaysMs,
+        sleep,
+        maxAttempts: options.maxAttempts,
+      });
+    } catch (error) {
+      lastError = error;
+      if (!isRecoverableCapabilitiesError(error)) {
+        throw error;
+      }
+      const remaining = capMs - (now() - started);
+      if (remaining <= 0) break;
+      const delays = options.retryDelaysMs ?? BOOT_RETRY_DELAYS_MS;
+      const delay = delays[Math.min(round, delays.length - 1)] ?? 5_000;
+      round += 1;
+      options.onConnecting?.();
+      await sleep(Math.min(retryWaitMs(delay, readRetryAfterSec(error)), remaining));
     }
   }
   if (lastError instanceof ApiError) throw lastError;
@@ -325,6 +379,7 @@ export function createApi(token: string | null, options: CreateApiOptions = {}) 
 
   return {
     me: () => send<MeResponse>("/v1/me", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
+    meOnce: () => sendOnce<MeResponse>("/v1/me", undefined, READ_TIMEOUT_MS),
     catalog: () => send<Catalog>("/v1/catalog", undefined, { timeoutMs: READ_TIMEOUT_MS, retryTransient: true }),
     checkCatalog: (input: CatalogCheckRequest = {}) =>
       send<CatalogCheckResponse>(

@@ -105,4 +105,88 @@ test.describe("La sesión sobrevive a un reinicio del gateway", () => {
       await guestContext.close();
     }
   });
+
+  test("un 401 real de /v1/me cierra la sesión sin llamar a /v1/auth/logout", async ({ page }) => {
+    let logoutCalls = 0;
+    await page.route("**/v1/auth/logout", async (route) => {
+      logoutCalls += 1;
+      await route.continue();
+    });
+
+    await enterWithKey(page);
+    await page.route("**/v1/me", async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Sesión no válida." }),
+      });
+    });
+    await page.reload();
+    await expect(page.locator("#gate-panel")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator("#app")).toBeHidden();
+    expect(logoutCalls).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("bootleague.token"))).toBeNull();
+  });
+
+  test("un 401 del reproductor con /v1/me válido reintenta una sola vez y deja Reintentar", async ({ page }) => {
+    const ace = "0123456789abcdef0123456789abcdef01234567";
+    const channelName = "Señal auth e2e";
+    let logoutCalls = 0;
+    let sessionPosts = 0;
+    await page.route("**/v1/auth/logout", async (route) => {
+      logoutCalls += 1;
+      await route.continue();
+    });
+    await page.route("**/v1/sessions", async (route) => {
+      if (route.request().method() === "POST") sessionPosts += 1;
+      await route.continue();
+    });
+
+    await enterWithKey(page);
+    await page.locator("#settings-open").click();
+    await expect(page.locator("#settings-dialog")).toBeVisible();
+    const addDrawer = page.locator("#add-drawer");
+    if (!(await addDrawer.evaluate((el) => (el as HTMLDetailsElement).open))) {
+      await addDrawer.locator("> summary").click();
+    }
+    const add = page.locator("#add");
+    await add.locator('input[name="name"]').fill(channelName);
+    await add.locator('input[name="ace"]').fill(ace);
+    await add.getByRole("button", { name: "Añadir canal" }).click();
+    await expect(page.locator("#add-error")).toContainText("Canal añadido");
+    await page.locator("#settings-close").click();
+
+    await page.route("**/v1/hls/**", async (route) => {
+      await route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "HLS no autorizado." }),
+      });
+    });
+
+    await page.locator(".channel-play", { hasText: channelName }).click();
+    await expect(page.locator("#overlay-retry")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator("#app")).toBeVisible();
+    await expect(page.locator("#gate-panel")).toBeHidden();
+    expect(sessionPosts).toBe(2);
+    expect(logoutCalls).toBe(0);
+
+    await page.waitForTimeout(1_500);
+    expect(sessionPosts).toBe(2);
+    expect(logoutCalls).toBe(0);
+
+    const channelId = await page.evaluate(async ({ token, name }) => {
+      const res = await fetch("/v1/catalog", { headers: { authorization: `Bearer ${token}` } });
+      const catalog = await res.json() as { channels: Array<{ id: string; name: string }> };
+      return catalog.channels.find((channel) => channel.name === name)?.id ?? null;
+    }, { token: TOKEN, name: channelName });
+    if (channelId) {
+      await page.evaluate(async ({ token, id }) => {
+        await fetch(`/v1/channels/${id}`, {
+          method: "DELETE",
+          headers: { authorization: `Bearer ${token}` },
+        });
+      }, { token: TOKEN, id: channelId });
+    }
+  });
 });

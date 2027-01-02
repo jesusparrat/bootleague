@@ -31,7 +31,7 @@ import {
   isRecoverableCatalogError,
   shouldClearTokenOnCatalogError,
 } from "./catalog-enter.ts";
-import { clearBootLeagueCachesAndReload } from "./net-retry.ts";
+import { BOOT_RETRY_DELAYS_MS, clearBootLeagueCachesAndReload } from "./net-retry.ts";
 import { createFullscreenAdapter, restoreAfterFullscreenExit } from "./fullscreen.ts";
 import { type EnterOutcome } from "./pairing-link.ts";
 import { createPlayerControls } from "./player-controls.ts";
@@ -131,7 +131,7 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
         await state.api.me();
         return "valid" as const;
       } catch (error) {
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        if (error instanceof ApiError && error.status === 401) {
           return "invalid" as const;
         }
         return "unknown" as const;
@@ -140,7 +140,10 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
     async recoverPlaybackAuth() {
       const pair = activeSelection(state);
       if (!pair || !state.api) return;
-      await playSource(state, ui, pair.channel, pair.source, { manual: state.manualSourcePick });
+      await playSource(state, ui, pair.channel, pair.source, {
+        manual: state.manualSourcePick,
+        keepRound: true,
+      });
     },
   };
 
@@ -1149,11 +1152,12 @@ export function createAuthenticatedApp(host: AuthenticatedAppHost): Authenticate
         state.agendaEvents = state.catalog.events;
       },
       loadMe: async () => {
-        const me = await state.api!.me();
+        const me = await state.api!.meOnce();
         state.currentDeviceId = typeof me.deviceId === "string" && me.deviceId ? me.deviceId : null;
         state.currentAccountId = typeof me.accountId === "string" && me.accountId ? me.accountId : null;
         return me;
       },
+      retryDelaysMs: BOOT_RETRY_DELAYS_MS,
     });
 
     if (flow.status === "unauthorized") {

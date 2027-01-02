@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ApiError, createApi, fetchCapabilities } from "../src/api.ts";
+import { ApiError, createApi, fetchCapabilities, loadCapabilitiesUntilReady } from "../src/api.ts";
 import { isRecoverableCatalogError } from "../src/catalog-enter.ts";
 import { DEFAULT_FAIL_CLOSED_CAPABILITIES } from "../src/capabilities.ts";
 import { enterWithFailClosedRole } from "../src/session-role.ts";
@@ -147,6 +147,95 @@ describe("sesión web ante reinicio del gateway", () => {
     );
     assert.equal(unauthorized.length, 0);
     assert.equal(recovered, 1);
+    assert.equal(state.hlsAuthRecoveryUsed, true);
+  });
+
+  it("un segundo 401 de reproducción con sesión válida no reintenta ni cierra la sesión", async () => {
+    const added = addChannel(emptyCatalog(), { name: "Canal 1", acestreamId: "a".repeat(40) });
+    const state = createAppState();
+    state.catalog = added.catalog;
+    state.hlsAuthRecoveryUsed = true;
+    const unauthorized: string[] = [];
+    let recovered = 0;
+    let rendered = 0;
+    await handlePlaybackFailure(
+      state,
+      {
+        renderList: () => undefined,
+        renderStage: () => {
+          rendered += 1;
+        },
+        onUnauthorized: (msg) => unauthorized.push(msg),
+        confirmSession: async () => "valid",
+        recoverPlaybackAuth: async () => {
+          recovered += 1;
+        },
+      },
+      {
+        kind: "auth",
+        status: 401,
+        message: "Tu sesión ha caducado o no es válida. Vuelve a entrar.",
+        telemetry: null,
+      },
+    );
+    assert.equal(unauthorized.length, 0);
+    assert.equal(recovered, 0);
+    assert.equal(rendered, 1);
+    assert.equal(state.playerState.phase, "error");
+  });
+
+  it("un 403 de /v1/me no cierra la sesión", async () => {
+    let meCalls = 0;
+    const result = await enterWithFailClosedRole({
+      setRole: () => undefined,
+      applyChrome: () => undefined,
+      loadCatalog: async () => undefined,
+      loadMe: async () => {
+        meCalls += 1;
+        throw new ApiError("Permiso denegado.", 403);
+      },
+      retryDelaysMs: [1],
+      sleep: async () => undefined,
+    });
+    assert.equal(meCalls, 1);
+    assert.equal(result.status, "ok");
+    if (result.status === "ok") {
+      assert.equal(result.role, null);
+      assert.equal(result.meFailed, true);
+    }
+  });
+
+  it("loadCapabilitiesUntilReady no reintenta un 404 permanente", async () => {
+    let calls = 0;
+    await assert.rejects(
+      () => loadCapabilitiesUntilReady(async () => {
+        calls += 1;
+        return new Response("no", { status: 404 });
+      }, { retryDelaysMs: [1], maxAttempts: 1, sleep: async () => undefined, capMs: 50 }),
+      (error: unknown) => error instanceof ApiError && error.status === 404,
+    );
+    assert.equal(calls, 1);
+  });
+
+  it("loadCapabilitiesUntilReady reintenta 503 hasta el tope y luego falla", async () => {
+    let now = 0;
+    let calls = 0;
+    await assert.rejects(
+      () => loadCapabilitiesUntilReady(async () => {
+        calls += 1;
+        return new Response("bad gateway", { status: 503 });
+      }, {
+        retryDelaysMs: [10],
+        maxAttempts: 1,
+        capMs: 25,
+        now: () => now,
+        sleep: async (ms) => {
+          now += ms;
+        },
+      }),
+      (error: unknown) => error instanceof ApiError && error.status === 503,
+    );
+    assert.ok(calls >= 2, `debía reintentar antes del tope, llamadas=${calls}`);
   });
 
   it("fetchCapabilities no devuelve fail-closed público si el primer intento es de red", async () => {

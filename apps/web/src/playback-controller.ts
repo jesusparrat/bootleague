@@ -92,6 +92,7 @@ export async function playSource(
   if (!options.keepRound) {
     resetPlaybackRound(state, manual);
     state.playbackRoundAt += 1;
+    state.hlsAuthRecoveryUsed = false;
     setIncidentPlaybackRound(state.playbackRoundAt);
   } else {
     state.manualSourcePick = manual;
@@ -163,7 +164,8 @@ export async function handlePlaybackFailure(
       if (ui.confirmSession) {
         const session = await ui.confirmSession();
         if (session === "valid") {
-          if (ui.recoverPlaybackAuth) {
+          if (ui.recoverPlaybackAuth && !state.hlsAuthRecoveryUsed) {
+            state.hlsAuthRecoveryUsed = true;
             await ui.recoverPlaybackAuth();
             return;
           }

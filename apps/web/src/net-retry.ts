@@ -2,6 +2,8 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 export const READ_RETRY_DELAYS_MS = [600, 1_400] as const;
 export const BOOT_RETRY_DELAYS_MS = [400, 800, 1_600, 3_200, 5_000] as const;
 export const MAX_RETRY_WAIT_MS = 15_000;
+export const CAPABILITIES_BOOT_CAP_MS = 60_000;
+export const AUTH_CHUNK_RELOAD_KEY = "bootleague.authChunkReload";
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -12,6 +14,11 @@ export function isTransientStatus(status: number): boolean {
 /** Fallos de carga que no invalidan la sesión: timeout, cuota, proxy caído o red. */
 export function isRecoverableLoadStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+/** Arranque: solo 408, 429, 502, 503 y red. El resto es permanente. */
+export function isRecoverableCapabilitiesStatus(status: number): boolean {
+  return status === 0 || status === 408 || status === 429 || status === 502 || status === 503;
 }
 
 export function retryWaitMs(baseDelayMs: number, retryAfterSec?: number): number {

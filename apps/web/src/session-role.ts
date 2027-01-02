@@ -97,8 +97,9 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Solo 401 de /v1/me invalida la sesión. Un 403 es un error de permiso, no una revocación. */
 function isUnauthorizedMeError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+  return error instanceof ApiError && error.status === 401;
 }
 
 function isTransientMeError(error: unknown): boolean {

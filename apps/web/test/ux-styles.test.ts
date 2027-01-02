@@ -82,6 +82,9 @@ describe("invariantes UX 8B-2", () => {
     assert.match(stylesCss, /\.agenda-list\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
     assert.match(stylesCss, /\.settings-body\s*\{[\s\S]*?scrollbar-width:\s*thin;/);
     assert.match(indexHtml, /class="boot-skeleton-stage"/);
+    assert.match(indexHtml, /id="boot-status"/);
+    assert.match(indexHtml, /Conectando con el servidor\.\.\./);
+    assert.doesNotMatch(indexHtml, /class="sr-only">Conectando con el servidor/);
 
     const chipBase = stylesCss.match(/\.sections-bar button,\s*\.groups button\s*\{[^}]*\}/)?.[0] ?? "";
     const chipActive = stylesCss.match(/\.sections-bar button\[aria-pressed="true"\],\s*\.groups button\[aria-pressed="true"\]\s*\{[^}]*\}/)?.[0] ?? "";

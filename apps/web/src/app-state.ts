@@ -44,6 +44,8 @@ export type AppState = {
   playbackRoundAt: number;
   /** Identificador del intento de playSource en curso (evita carreras con stop() lento). */
   playbackAttemptId: number;
+  /** Un solo reintento de auth HLS por ronda de reproducción (nuevo canal o Reintentar). */
+  hlsAuthRecoveryUsed: boolean;
   /** Rol devuelto por GET /v1/me; null si aún no se conoce o la respuesta no es válida. */
   sessionRole: SessionRole | null;
   /** Identificador del dispositivo actual devuelto por GET /v1/me (null para clave maestra o si no se conoce). */
@@ -96,6 +98,7 @@ export function createAppState(): AppState {
     healthReportedForAttempt: false,
     playbackRoundAt: 0,
     playbackAttemptId: 0,
+    hlsAuthRecoveryUsed: false,
     sessionRole: null,
     currentDeviceId: null,
     currentAccountId: null,
